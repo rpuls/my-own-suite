@@ -1,0 +1,36 @@
+#!/bin/sh
+# MOS account command: one JSON line {username, email, password} on stdin.
+set -u
+db=/data/navidrome.db
+api=http://127.0.0.1:4533
+
+fail() { printf '{"error":"%s","detail":"%s"}\n' "$1" "$2"; exit 1; }
+
+IFS= read -r line || [ -n "$line" ] || fail failed 'no input'
+
+field() {
+  { printf "select coalesce(json_extract('"; printf '%s' "$line" | sed "s/'/''/g"; printf "', '\$.%s'), '');" "$1"; } | sqlite3
+}
+
+username=$(field username)
+[ -n "$username" ] || fail username-rejected 'username is empty'
+case "$username" in *[!A-Za-z0-9@._+-]*) fail username-rejected 'username has unsupported characters' ;; esac
+[ -n "$(field password)" ] || fail password-rejected 'password is empty'
+
+curl -fsS --max-time 3 -o /dev/null "$api/ping" || fail not-ready 'Navidrome is not answering'
+
+users=$(sqlite3 "$db" 'SELECT count(*) FROM user;' 2>/dev/null) || fail not-ready 'database is not ready'
+
+if [ "$users" = 0 ]; then
+  status=$(printf '%s' "$line" | curl -sS --max-time 30 -o /dev/null -w '%{http_code}' \
+    -H 'Content-Type: application/json' --data-binary @- "$api/auth/createAdmin") || fail not-ready 'createAdmin did not answer'
+  [ "$status" = 200 ] || fail failed "createAdmin answered $status"
+  echo '{"result":"created"}'
+  exit 0
+fi
+
+status=$(printf '%s' "$line" | curl -sS --max-time 30 -o /dev/null -w '%{http_code}' \
+  -H 'Content-Type: application/json' --data-binary @- "$api/auth/login") || fail not-ready 'login did not answer'
+# Navidrome changes a password only in a signed-in session or on a terminal, so a repeat must already match.
+[ "$status" = 200 ] || fail failed 'reset-not-supported'
+echo '{"result":"updated"}'

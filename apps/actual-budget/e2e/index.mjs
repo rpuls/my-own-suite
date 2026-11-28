@@ -17,10 +17,7 @@ async function openBudget(page, env, { firstVisit }) {
     await expect(page.locator('body')).not.toContainText('Initializing the connection', { timeout: 60000 });
     if (await addAccount.isVisible().catch(() => false)) break;
     if (/\/bootstrap/u.test(page.url())) {
-      if (!firstVisit) throw new Error('Actual is back at first-run setup, so the server lost its password and budgets.');
-      await password.fill(serverPassword(env));
-      await page.getByRole('textbox', { name: 'Confirm password' }).fill(serverPassword(env));
-      await page.getByRole('button', { name: 'OK' }).click();
+      throw new Error(firstVisit ? 'Actual offers its set-a-password screen, so MOS did not set the server password.' : 'Actual is back at first-run setup, so the server lost its password and budgets.');
     } else if (/\/login/u.test(page.url())) {
       await password.fill(serverPassword(env));
       await page.getByRole('button', { name: 'Sign in' }).click();
@@ -56,6 +53,16 @@ function budgetedCell(page) {
 }
 
 export default {
+  account({ env }) {
+    return { password: serverPassword(env) };
+  },
+
+  // Whether the app accepts this password, asked the way its own clients sign in.
+  async signsIn({ password, request, url }) {
+    const answer = await request.post(new URL('/account/login', url).toString(), { data: { loginMethod: 'password', password } });
+    return Boolean(answer.ok() && (await answer.json()).data?.token);
+  },
+
   secrets({ env }) {
     return [{ label: 'server password', value: serverPassword(env) }];
   },
@@ -71,7 +78,7 @@ export default {
   },
 
   async journey({ env, page, shot, state, step }) {
-    await step('set the server password and open a budget', () => openBudget(page, env, { firstVisit: true }));
+    await step('sign in with the password MOS set and open a budget', () => openBudget(page, env, { firstVisit: true }));
     const stamp = Date.now().toString(36);
     const account = `MOS E2E Checking ${stamp}`;
     const payee = `MOS E2E Grocer ${stamp}`;

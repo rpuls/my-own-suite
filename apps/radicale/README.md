@@ -10,7 +10,7 @@ Only `radicale` is routed through Caddy. `mcp` has no route; the host publishes 
 ## Environment Variables
 
 - `RADICALE_ADMIN_USERNAME`: Required bootstrap username for the first htpasswd user.
-- `RADICALE_ADMIN_PASSWORD`: Bootstrap password for the first htpasswd user, set only on the app's first start. The `adminPassword` field is `forgetAfterStart`: once that start passes the health check, Suite Manager deletes its copy and starts the app again without the variable, and every later start runs without it. An install made before this keeps the value until it updates to this package, and loses it after that update.
+- No password variable. The owner's htpasswd line is written by [mos-account](./mos-account), which the app agent runs inside the running `radicale` container once it is healthy, with the sign-in name and password as one JSON line on stdin. It sets the bcrypt hash with passlib, leaves an unchanged password alone, and refuses `mos-service`, the usernames Radicale 3.9 rejects, and passwords over bcrypt's 72 bytes. Radicale reads the file on every request, so the new user works at once. Running it again with a new password is how MOS resets it. An install made before this keeps its stored `adminPassword` until it updates to this package, which deletes it.
 - `RADICALE_SERVICE_USERNAME` (`mos-service`, fixed in the manifest) and `RADICALE_SERVICE_PASSWORD` (the generated `servicePassword` setup secret): MOS's own Radicale login, used by the `mcp` service and the internal iCal bridge instead of the owner's password. Required; an update to this package generates `servicePassword` for an existing install.
 - `RADICALE_CALENDAR_DISPLAYNAME`: Display name written to the seeded default calendar's `D:displayname` prop (falls back to `My Calendar` when unset). Applied when the collection is created, and backfilled once onto an existing collection whose props carry no displayname; a calendar the owner renamed is never touched.
 - `icalToken`: Generated setup secret used in the tokenized Homepage calendar widget URL.
@@ -33,7 +33,7 @@ The MOS app agent maps this to the package loopback port and treats an HTTP resp
 
 - The package uses the upstream `tomsquest/docker-radicale` image pinned by digest.
 - `entrypoint.sh` configures Radicale htpasswd authentication with bcrypt.
-- The entrypoint creates the configured admin user when missing and `RADICALE_ADMIN_PASSWORD` is set, and never changes an existing user's password. With the variable absent, an existing user starts as normal and a missing one stops the start with an `ERROR:` line naming it, so a changed `adminUsername` cannot come up without a password.
+- The entrypoint never creates or changes the owner's user; it starts with or without one. Until `mos-account` has run, the app's address shows MOS's "being set up" page.
 - On every start the entrypoint sets `mos-service`'s bcrypt hash from `RADICALE_SERVICE_PASSWORD` when it no longer matches, and refuses to start if `RADICALE_ADMIN_USERNAME` is `mos-service`.
 - The entrypoint writes `[rights] type = from_file` with a `/config/rights` file rewritten on every start: Radicale's default `owner_only` rules for every user, preceded by `mos-service` rules giving it `R` on the owner's principal and `rw` plus `d` and `o` (never delete or replace a whole collection) on the collections directly under it, and nothing anywhere else.
 - The entrypoint refuses to start when the username starts or ends with `@`, contains more than one `@`, or contains any character of Radicale's default `minimal` blacklist (`,` `:` `'` `"` `*` `?` `` ` `` `$`). Radicale 3.9 rejects such logins and the collection paths named after them, so an install that kept one would start but lock the owner and the Homepage calendar widget out; failing at start makes the per-app update roll back instead.
@@ -58,3 +58,15 @@ If `mos-service`'s entry in `/data/users` is changed outside MOS, the tools stop
 
 - This package creates one bootstrap Radicale user.
 - MOS owner identity reuse, password rotation, show-once secret reveal, DAV auto-discovery, and multi-user client onboarding are future package-contract work.
+
+## Manageability
+
+The best way MOS has for each need, from the four it may use: a setting declared at start, a command the package ships, an API call with a key the app issued, and an API call with a password the owner typed once (only ever inside a package command).
+
+| Need | Best way |
+| --- | --- |
+| Settings | A setting declared at start |
+| First account | A command the package ships (the htpasswd line) |
+| Storage | A setting declared at start |
+| Password reset | A command the package ships |
+| AI token | Not needed: the AI tools sign in with MOS's own `mos-service` login |

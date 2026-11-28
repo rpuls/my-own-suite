@@ -5,7 +5,7 @@
   "expiresAt": "2027-01-23T00:00:00.000Z",
   "scope": {
     "packageVersion": "0.4.1",
-    "packageDigest": "sha256:02aac1f31a613884a1f811e533b8f55c66e43527fe38ba8eff4886e115d48b6e",
+    "packageDigest": "sha256:73d3b98e7667f5d165e2178e398d646eed843bfd9b3b265794f5a50cc2370181",
     "source": {
       "kind": "official-git",
       "repository": "https://github.com/rpuls/my-own-suite",
@@ -61,7 +61,7 @@
     },
     {
       "type": "configured",
-      "claim": "The mcp service, which offers the owner's AI read-only tools to list libraries, find files by name and read text files, has no route and no volume. Only Suite Manager reaches it, with the aiKey secret MOS generates. It holds no password: the first time the owner lets an assistant into Seafile, Suite Manager posts the owner's Seafile password to its /sign-in once, which exchanges it at /api2/auth-token/ for the admin's own API token, and Suite Manager keeps only that token. Its server uses only the Python standard library and connects to nothing but http://seafile on the package network, downloads included; encrypted libraries are left out and no tool writes, deletes, shares or creates links.",
+      "claim": "The mcp service, which offers the owner's AI read-only tools to list libraries, find files by name and read text files, has no route and no volume. Only Suite Manager reaches it, with the aiKey secret MOS generates. It holds no password: when the owner switches AI tools on for Seafile, the package's mos-ai-token command issues the admin's own API token inside the seafile container, Suite Manager keeps only that token, and switching AI tools off revokes it in Seafile. Its server uses only the Python standard library and connects to nothing but http://seafile on the package network, downloads included; encrypted libraries are left out and no tool writes, deletes, shares or creates links.",
       "source": "apps/seafile/manifest.json, apps/seafile/mcp-server.py and apps/seafile/ai-tools.json"
     },
     {

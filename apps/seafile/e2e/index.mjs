@@ -161,16 +161,20 @@ export default {
 
   setupValue({ env, field }) {
     if (field.id === 'adminEmail') return adminEmail(env);
-    if (field.id === 'adminPassword') return adminPassword(env);
     return undefined;
+  },
+
+  account({ env }) {
+    return { password: adminPassword(env) };
+  },
+
+  // Whether the app accepts this password, asked the way its own clients sign in.
+  async signsIn({ env, password, request, url }) {
+    return (await request.post(new URL('/api2/auth-token/', url).toString(), { form: { password, username: adminEmail(env) } })).ok();
   },
 
   secrets({ env }) {
     return [{ label: 'admin password', value: adminPassword(env) }];
-  },
-
-  aiPassword({ env }) {
-    return adminPassword(env);
   },
 
   async landed({ page }) {

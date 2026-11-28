@@ -31,6 +31,7 @@ export function catalogApps() {
         needsHttps: manifest.requirements?.https === true,
         readsAiService: readsAiService(manifest),
         offersAiTools: Object.values(manifest.exports || {}).some((item) => item?.type === 'mcp-server'),
+        hasAccount: Boolean(manifest.account),
         keepsFilesOnDrive: Array.isArray(manifest.storage?.folders) && manifest.storage.folders.length > 0,
         provides: Object.values(manifest.exports || {}).map((item) => item.type),
         role: manifest.role || 'standalone',

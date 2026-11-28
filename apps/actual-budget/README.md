@@ -25,9 +25,7 @@ The server reads `/data/config.json` if present, and environment variables overr
 
 The image ships no credentials. Until someone calls `POST /account/bootstrap`, `GET /account/needs-bootstrap` reports `bootstrapped: false` and the first visitor to the app URL is offered the "set a password" screen with no authentication in front of it.
 
-The route is public as soon as the install finishes, and app hostnames are visible in certificate transparency logs, so this is a real if short window. Open `actual.<base-domain>` and set the password immediately after install.
-
-The package deliberately collects no password as a setup field: the server has no environment variable that presets one, and the only startup-time bootstrap path upstream supports is OpenID. Closing the window properly needs an upstream credential-seeding mechanism, not manifest fields.
+MOS closes that window. The install form asks for the server password, the app's address shows MOS's "being set up" page, and the app agent runs [mos-account](./mos-account) inside the container once it is healthy, with the password as one JSON line on stdin (Actual has no username, so the command ignores the name and email). While the server is not bootstrapped it calls `POST /account/bootstrap` on loopback. Run again with the same password it only signs in. With a new one it runs Actual's own documented rescue, `actual-server --reset-password`, under the image's `script` so the tool has the terminal it reads: the command types each answer once its prompt appears, and sets `ACTUAL_DATA_DIR=/data`, because the tool otherwise opens `/app`. That reset signs every device out, as it does when run by hand. The password is never a setup field, an environment variable or a file.
 
 ## Volumes And Persistence
 
@@ -80,3 +78,15 @@ Actual's own guidance is to keep the sync server and the client in step; because
 ## Import And Export
 
 Actual imports YNAB4 and nYNAB budgets and reads CSV, OFX/QFX and CAMT.053 transaction files, all through the web interface. Export produces a `.zip` of the budget file that can be re-imported into any Actual instance; it is the portable copy to keep alongside MOS volume backups.
+
+## Manageability
+
+The best way MOS has for each need, from the four it may use: a setting declared at start, a command the package ships, an API call with a key the app issued, and an API call with a password the owner typed once (only ever inside a package command).
+
+| Need | Best way |
+| --- | --- |
+| Settings | A setting declared at start |
+| First account | A command the package ships (`POST /account/bootstrap`) |
+| Storage | A setting declared at start |
+| Password reset | A command the package ships: Actual's own `--reset-password` tool, under `script` |
+| AI token | None: no AI tools |

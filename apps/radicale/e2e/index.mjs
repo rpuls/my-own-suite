@@ -76,8 +76,18 @@ export default {
 
   setupValue({ env, field }) {
     if (field.id === 'adminUsername') return username(env);
-    if (field.id === 'adminPassword') return password(env);
     return undefined;
+  },
+
+  account({ env }) {
+    return { password: password(env) };
+  },
+
+  // Whether the app accepts this password, asked the way its own clients sign in.
+  async signsIn({ env, password, request, url }) {
+    const auth = Buffer.from(`${username(env)}:${password}`).toString('base64');
+    const answer = await request.fetch(new URL(`/${encodeURIComponent(username(env))}/`, url).toString(), { headers: { Authorization: `Basic ${auth}`, Depth: '0' }, method: 'PROPFIND' });
+    return answer.status() === 207;
   },
 
   secrets({ env }) {

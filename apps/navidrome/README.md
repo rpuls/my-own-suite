@@ -2,7 +2,7 @@
 
 ## Environment variables
 
-- `MOS_ADMIN_NAME`, `MOS_ADMIN_PASSWORD`: Administrator credentials from install. The wrapper creates the account through `/auth/createAdmin` while Navidrome listens only on loopback, then restarts it on the container network. The password field is marked `forgetAfterStart`: MOS forgets it once the health check first passes, which cannot happen before the account exists, and every later start finds the account in the database and starts without the password. Existing accounts are never reset; later changes belong in Navidrome.
+- No administrator variables. The administrator is made by [mos-account](./mos-account), which the app agent runs inside the running container once it is healthy, with the sign-in as one JSON line on stdin: `POST /auth/createAdmin` on loopback while Navidrome has no users, the JSON read with the image's `sqlite3`. Until it has run, the app's address shows MOS's "being set up" page, because `createAdmin` is open to anyone while there are no users. Run again, it only checks that the same password still signs in. Navidrome changes a password only inside a signed-in session or on a terminal (`navidrome user edit --set-password` refuses piped input), so the package declares `"reset": false` and MOS offers no "Set a new password"; later changes belong in Navidrome.
 - `ND_DATAFOLDER=/data`, `ND_MUSICFOLDER=/music`: Database/cache and read-only music library.
 - `ND_SCANNER_SCHEDULE=@every 1m`: Finds files uploaded through MOS; startup scanning also finds files copied while the drive was disconnected.
 - `ND_ENABLEINSIGHTSCOLLECTOR=false`: Disables anonymous usage reporting.
@@ -34,3 +34,15 @@ The package uses the upstream image's root user to create its named-volume data.
 After adding files through MOS's drive browser, allow one minute for scanning. For music copied with the drive attached to another computer, eject it through MOS first; reconnecting starts Navidrome and scans again. Tags determine album and artist grouping; embedded artwork and local cover files work without online lookups.
 
 Administrator provisioning failures stop the container with an error rather than exposing an unclaimed first-run account. Credentials set in Suite Manager are initial credentials; change an existing account's password inside Navidrome.
+
+## Manageability
+
+The best way MOS has for each need, from the four it may use: a setting declared at start, a command the package ships, an API call with a key the app issued, and an API call with a password the owner typed once (only ever inside a package command).
+
+| Need | Best way |
+| --- | --- |
+| Settings | A setting declared at start |
+| First account | A command the package ships (`POST /auth/createAdmin` while it has no users) |
+| Storage | A setting declared at start |
+| Password reset | None: only inside Navidrome (`"reset": false`) |
+| AI token | None: no AI tools |

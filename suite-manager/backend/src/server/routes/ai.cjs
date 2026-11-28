@@ -4,7 +4,14 @@ const SIGN_IN = 'Sign in to manage your AI.';
 const ACTIVITY_SIGN_IN = 'Sign in to see what your AI did.';
 const CLIENT = '\\/settings\\/ai\\/clients\\/([^/]+)';
 
-function aiRoutes({ aiConnections, chatGptTunnel }) {
+// Adding an assistant lets a new program into the owner's data, so it asks for the Suite Manager password.
+async function ownerConfirmed(setup, input, response) {
+  if (typeof input?.ownerPassword === 'string' && await setup.verifyOwnerPassword(input.ownerPassword)) return true;
+  jsonResponse(response, 400, { code: 'INVALID_PASSWORD', error: 'Your Suite Manager password is incorrect.' });
+  return false;
+}
+
+function aiRoutes({ aiConnections, chatGptTunnel, setup }) {
   const fullStatus = async () => ({ ...await aiConnections.status(), tunnel: await chatGptTunnel.status() });
   const answerStatus = async (response) => jsonResponse(response, 200, await fullStatus());
   return [
@@ -20,7 +27,9 @@ function aiRoutes({ aiConnections, chatGptTunnel }) {
       signIn: SIGN_IN,
       bodyLimit: 4 * 1024,
       handler: async ({ body, response }) => {
-        const { client, token } = aiConnections.createClient(await body());
+        const input = await body();
+        if (!await ownerConfirmed(setup, input, response)) return;
+        const { client, token } = aiConnections.createClient(input);
         jsonResponse(response, 200, { client, status: await fullStatus(), token });
       },
     },
@@ -30,7 +39,9 @@ function aiRoutes({ aiConnections, chatGptTunnel }) {
       signIn: SIGN_IN,
       bodyLimit: 8 * 1024,
       handler: async ({ body, response }) => {
-        const client = await chatGptTunnel.connect(await body());
+        const input = await body();
+        if (!await ownerConfirmed(setup, input, response)) return;
+        const client = await chatGptTunnel.connect(input);
         jsonResponse(response, 200, { client, status: await fullStatus() });
       },
     },
@@ -113,11 +124,10 @@ function aiRoutes({ aiConnections, chatGptTunnel }) {
     },
     {
       method: 'POST',
-      pattern: /^\/settings\/ai\/sources\/([^/]+)\/sign-in$/u,
+      pattern: /^\/settings\/ai\/sources\/([^/]+)\/connect$/u,
       signIn: SIGN_IN,
-      bodyLimit: 8 * 1024,
-      handler: async ({ body, params: [sourceId], response }) => {
-        await aiConnections.signInToSource(sourceId, (await body())?.password);
+      handler: async ({ params: [sourceId], response }) => {
+        await aiConnections.connectSource(sourceId);
         await answerStatus(response);
       },
     },
@@ -126,7 +136,7 @@ function aiRoutes({ aiConnections, chatGptTunnel }) {
       pattern: /^\/settings\/ai\/sources\/([^/]+)\/token$/u,
       signIn: SIGN_IN,
       handler: async ({ params: [sourceId], response }) => {
-        aiConnections.removeSourceToken(sourceId);
+        await aiConnections.removeSourceToken(sourceId);
         await answerStatus(response);
       },
     },

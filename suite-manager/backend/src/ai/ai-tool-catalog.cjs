@@ -5,6 +5,7 @@ const fs = require('node:fs');
 const { TOOL_KINDS } = require('../apps/ai-tools-file.cjs');
 const { digestFor, loopbackPortFor, readSecretValue, secretFilePath } = require('../apps/app-package-internals.cjs');
 const { listAllTools } = require('./mcp-upstream.cjs');
+const { aiTokenCommandsOf } = require('../../../../shared/app-account-contract.cjs');
 
 const MCP_EXPORT_TYPE = 'mcp-server';
 const OFFERABLE_KINDS = new Set(['read', 'add', 'change']);
@@ -42,7 +43,7 @@ function mcpExportOf(manifest, aiTools) {
     packageSecret,
     path: found.path,
     service: found.service,
-    signIn: packageSecret && typeof found.auth.signIn === 'string' ? found.auth.signIn : null,
+    issuer: aiTokenCommandsOf(manifest),
     tokenPage: typeof found.auth?.tokenPage === 'string' ? found.auth.tokenPage : null,
     tools: new Map(tools),
     verifyTool: typeof found.auth?.verifyTool === 'string' ? found.auth.verifyTool : null,
@@ -121,10 +122,10 @@ class AiToolCatalog {
     return source.instance ? readTrimmed(this.secretDir, this.tokenPath(source)) : null;
   }
 
-  // The token the app itself gave MOS for the owner, pasted or got by signing in once.
+  // The token the app itself gave MOS for the owner, pasted or issued by the package's command.
   // Null path for an app MOS reaches with its own key alone.
   ownerTokenPath(source) {
-    if (!source.instance || (source.mcp.packageSecret && !source.mcp.signIn)) return null;
+    if (!source.instance || (source.mcp.packageSecret && !source.mcp.issuer)) return null;
     return secretFilePath(this.secretDir, source.instance.id, APP_TOKEN_KEY);
   }
 

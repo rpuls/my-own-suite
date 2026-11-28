@@ -17,7 +17,8 @@
     "screenshots/albums.png",
     "screenshots/album.png",
     "screenshots/playlist.png",
-    "screenshots/artists.png"
+    "screenshots/artists.png",
+    "mos-account"
   ],
   "catalog": {
     "description": "Give the music you have collected over the years the streaming-service experience. Navidrome turns your albums, downloads and ripped CDs into a personal music service, with an artwork-rich library, instant search, playlists and favourites. Listen from your browser, phone or compatible speakers, with your files on your own server and no music subscription needed for your collection.",
@@ -115,15 +116,6 @@
         "default": "${owner.email}"
       },
       {
-        "id": "adminPassword",
-        "type": "password",
-        "label": "Navidrome administrator password",
-        "required": true,
-        "secret": true,
-        "forgetAfterStart": true,
-        "redactedLabel": "Navidrome administrator password"
-      },
-      {
         "id": "onlineMetadata",
         "type": "boolean",
         "label": "Fetch online metadata and artwork. Allow music services to receive artist and album lookups; music playback and ListenBrainz sharing work without these lookups.",
@@ -131,14 +123,23 @@
       }
     ]
   },
+  "account": {
+    "service": "navidrome",
+    "command": [
+      "/usr/local/bin/mos-account"
+    ],
+    "username": {
+      "field": "adminName",
+      "pattern": "[A-Za-z0-9@._+-]+"
+    },
+    "reset": false
+  },
   "resources": {
     "services": {
       "navidrome": {
         "dockerfile": "Dockerfile",
         "internalPort": 4533,
         "env": {
-          "MOS_ADMIN_NAME": "${config.adminName}",
-          "MOS_ADMIN_PASSWORD": "${secret.adminPassword}",
           "ND_DATAFOLDER": "/data",
           "ND_MUSICFOLDER": "/music",
           "ND_SCANNER_SCHEDULE": "@every 1m",

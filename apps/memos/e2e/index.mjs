@@ -8,16 +8,15 @@ const password = (env) => env.read('MOS_E2E_MEMOS_PASSWORD', 'memos-test-passwor
 // The editor holds the same text until the save lands, so a saved note is matched on its card.
 const savedNote = (page, text) => page.locator('[data-memo-content]').filter({ hasText: text }).first();
 
-// A fresh install opens on the first-run screen; every later visit on the sign-in form.
-async function signIn(page, env, { firstVisit }) {
+// MOS created the administrator before the address opened, so every visit is a sign-in.
+async function signIn(page, env) {
   const create = page.getByRole('button', { name: 'Create admin account' });
   const signInButton = page.getByRole('button', { exact: true, name: 'Sign in' });
   await expect(create.or(signInButton)).toBeVisible({ timeout: 60000 });
-  const setup = await create.isVisible();
-  if (setup && !firstVisit) throw new Error('Memos is back at first-run setup, so the server lost its accounts and notes.');
+  if (await create.isVisible()) throw new Error('Memos offers its first-run screen, so it has no administrator: MOS did not create it, or the server lost its accounts.');
   await page.getByPlaceholder('Username').fill(username(env));
   await page.getByPlaceholder('Password').fill(password(env));
-  await (setup ? create : signInButton).click();
+  await signInButton.click();
   await expect(page.locator('.memo-editor-root').first(), 'Memos should open the timeline').toBeVisible({ timeout: 60000 });
   await page.getByRole('button', { name: 'Skip' }).click({ timeout: 3000 }).catch(() => undefined);
 }
@@ -26,6 +25,19 @@ async function signIn(page, env, { firstVisit }) {
 const memoIn = (text) => JSON.parse(/<untrusted-data[^>]*>\n([\s\S]*)\n<\/untrusted-data>/u.exec(text)?.[1] || 'null');
 
 export default {
+  setupValue({ env, field }) {
+    return field.id === 'adminUsername' ? username(env) : undefined;
+  },
+
+  account({ env }) {
+    return { password: password(env) };
+  },
+
+  // Whether the app accepts this password, asked the way its own clients sign in.
+  async signsIn({ env, password, request, url }) {
+    return (await request.post(new URL('/api/auth/signin', url).toString(), { data: { passwordCredentials: { password, username: username(env) } } })).ok();
+  },
+
   secrets({ env }) {
     return [{ label: 'admin password', value: password(env) }];
   },
@@ -36,7 +48,7 @@ export default {
   },
 
   async journey({ env, page, shot, state, step }) {
-    await step('create the admin account', () => signIn(page, env, { firstVisit: true }));
+    await step('sign in as the administrator MOS created', () => signIn(page, env));
     const stamp = Date.now().toString(36);
     const note = `MOS E2E note ${stamp}`;
     const item = `Bin bags ${stamp}`;
@@ -57,18 +69,6 @@ export default {
     });
     Object.assign(state, { item, note });
     await shot('timeline');
-  },
-
-  // A personal access token made the way the owner would, through Memos's own API.
-  async aiToken({ env, request, url }) {
-    const signedIn = await request.post(new URL('/api/auth/signin', url).toString(), { data: { passwordCredentials: { password: password(env), username: username(env) } } });
-    expect(signedIn.ok(), 'Memos signs the E2E user in').toBe(true);
-    const created = await request.post(new URL(`/api/users/${encodeURIComponent(username(env))}/personalAccessTokens`, url).toString(), {
-      data: { description: 'MOS E2E assistant' },
-      headers: { Authorization: `Bearer ${(await signedIn.json()).accessToken}` },
-    });
-    expect(created.ok(), 'Memos makes an access token').toBe(true);
-    return (await created.json()).token;
   },
 
   // The journey's note is found and read; a note the assistant asks to make public is saved private.
@@ -113,7 +113,7 @@ export default {
       await expect(page.getByRole('button', { exact: true, name: 'Sign in' })).toBeVisible({ timeout: 60000 });
       await expect(page.getByRole('link', { name: 'Sign up' }), 'MOS ships Memos with sign-up turned off').toHaveCount(0);
     });
-    await step('sign in', () => signIn(page, env, { firstVisit: false }));
+    await step('sign in', () => signIn(page, env));
     const saved = savedNote(page, state.note);
     await expect(saved, 'the note should still be there').toBeVisible({ timeout: 30000 });
     await expect(saved, 'the checklist item should still be there').toContainText(state.item);

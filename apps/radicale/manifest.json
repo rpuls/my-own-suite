@@ -7,7 +7,8 @@
   "minimumMosVersion": "0.24.0",
   "packageFiles": [
     "entrypoint.sh",
-    "mcp-server.py"
+    "mcp-server.py",
+    "mos-account"
   ],
   "update": {
     "backupRequired": false,
@@ -94,15 +95,6 @@
         "default": "${owner.name}'s calendar"
       },
       {
-        "id": "adminPassword",
-        "type": "password",
-        "label": "Radicale password",
-        "required": true,
-        "secret": true,
-        "forgetAfterStart": true,
-        "redactedLabel": "Radicale admin password"
-      },
-      {
         "id": "icalToken",
         "type": "password",
         "label": "Calendar widget token",
@@ -143,6 +135,19 @@
       }
     ]
   },
+  "account": {
+    "service": "radicale",
+    "command": [
+      "/usr/local/bin/mos-account"
+    ],
+    "username": {
+      "field": "adminUsername",
+      "pattern": "[^@,:'\"*?`$\\s]+(?:@[^@,:'\"*?`$\\s]+)?"
+    },
+    "password": {
+      "maxBytes": 72
+    }
+  },
   "resources": {
     "services": {
       "radicale": {
@@ -150,7 +155,6 @@
         "internalPort": 5232,
         "env": {
           "RADICALE_ADMIN_USERNAME": "${config.adminUsername}",
-          "RADICALE_ADMIN_PASSWORD": "${secret.adminPassword}",
           "RADICALE_SERVICE_USERNAME": "mos-service",
           "RADICALE_SERVICE_PASSWORD": "${secret.servicePassword}",
           "RADICALE_CALENDAR_DISPLAYNAME": "${config.calendarName}",

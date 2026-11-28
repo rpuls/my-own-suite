@@ -65,6 +65,7 @@ const {
   publicPackageSummary,
   readAppPackageManifest,
 } = require('./package-manifest.cjs');
+const { accountInputProblem, accountOf } = require('../../../../shared/app-account-contract.cjs');
 const { baseHostOf } = require('../../../../shared/suite-address.cjs');
 const { buildOperationDiagnostics } = require('../diagnostics/operation-diagnostics.cjs');
 const { readStoredRelay, smtpTemplateValues } = require('../settings/smtp-relay.cjs');
@@ -332,6 +333,7 @@ class AppPackageService {
     try {
       result = await this.agent.apply({
         appHost,
+        ...(instance.awaitingAccountSince ? { awaitingAccount: true } : {}),
         caddy: materializeRuntimeCaddy(caddyProjection.content, configRows),
         compose: materializeRuntimeCompose(composeProjection.content, configRows, envRows, { ai: this.aiRuntimeValues(packageId), smtp: this.smtpRuntimeValues() }),
         health: runtimeHealthFor(manifest, healthProjection),
@@ -383,23 +385,87 @@ class AppPackageService {
       },
     });
 
-    // Started again at once, so the forgotten value leaves the running container too.
-    if (this.forgetStartedSecrets(instance, manifest)) return this.applyPackageRuntime(packageId, requestContext, options);
     return {
       agent: result,
       instance: this.publicView(this.store.getAppInstanceByPackageId(packageId)),
     };
   }
 
-  // A secret the package marks forgetAfterStart is for the app's first start only:
-  // once a start has passed the health check, MOS deletes its copy.
-  forgetStartedSecrets(instance, manifest) {
-    const forgettable = new Set(setupFields(manifest).filter((field) => field.secret === true && field.forgetAfterStart === true).map((field) => field.id));
-    const keys = this.store.getAppConfig(instance.id).map((row) => row.key).filter((key) => forgettable.has(key));
-    if (!keys.length) return false;
+  // A setup field the new package no longer declares has nothing left to read it.
+  // Integration values live in the same table, so only former setup fields go.
+  dropRetiredConfig(instance, { from, to }) {
+    const declared = new Set(setupFields(to).map((field) => field.id));
+    const retired = new Set(setupFields(from).map((field) => field.id).filter((id) => !declared.has(id)));
+    const keys = this.store.getAppConfig(instance.id).map((row) => row.key).filter((key) => retired.has(key));
+    if (!keys.length) return;
     this.store.deleteAppConfigRows({ instanceId: instance.id, keys });
     for (const key of keys) fs.rmSync(secretFilePath(this.secretDir, instance.id, key), { force: true });
-    return true;
+  }
+
+
+  // The sign-in an install will hand to the package's account command, checked
+  // before anything is built. The name is the setup field the package points at.
+  accountRequestFor(manifest, { config = {}, password } = {}) {
+    const declared = accountOf(manifest);
+    if (!declared) return null;
+    const username = declared.usernameField ? String(config[declared.usernameField] ?? '').trim() : '';
+    const problem = accountInputProblem(declared, { password, username });
+    if (problem) throw new AppPackageServiceError('APP_ACCOUNT_INPUT_INVALID', problem.message, 422);
+    return { email: this.store.getOwner()?.email || '', password, username };
+  }
+
+  // Null for a package MOS does not make an account for; otherwise the sign-in is
+  // checked here, so a refused password never costs a build.
+  checkInstallAccount(packageId, { config = {}, password } = {}) {
+    const instance = this.store.getAppInstanceByPackageId(packageId);
+    if (instance) {
+      if (!instance.awaitingAccountSince) return null;
+      const stored = Object.fromEntries(this.store.getAppConfig(instance.id).filter((row) => !row.secret).map((row) => [row.key, row.value]));
+      return this.accountRequestFor(this.installedPackageFor(instance).manifest, { config: stored, password });
+    }
+    const packageDir = path.join(this.appsDir, packageId);
+    if (!fs.existsSync(path.join(packageDir, 'manifest.json'))) return null;
+    return this.accountRequestFor(readAppPackageManifest(packageDir).manifest, { config, password });
+  }
+
+  // The AI gateway's token for an app, made and revoked by the package's own commands for
+  // the owner's sign-in name (the owner's email for an app without one).
+  async aiTokenCommand(packageId, verb, extra = {}) {
+    const instance = this.store.getAppInstanceByPackageId(packageId);
+    if (!instance) throw new AppPackageServiceError('APP_NOT_INSTALLED', 'Install this app first.', 409);
+    const { manifest } = this.installedPackageFor(instance);
+    const field = accountOf(manifest)?.usernameField;
+    const username = String((field && this.store.getAppConfig(instance.id).find((row) => row.key === field)?.value) || this.store.getOwner()?.email || '');
+    return this.agent.aiToken({ input: { username, ...extra }, instanceId: instance.id, packageDigest: instance.packageDigest, packageId: instance.packageId, verb });
+  }
+
+  issueAiToken(packageId) {
+    return this.aiTokenCommand(packageId, 'issue');
+  }
+
+  revokeAiToken(packageId, token) {
+    return this.aiTokenCommand(packageId, 'revoke', { token });
+  }
+
+  // "Set a new password": the same command as the first sign-in, for an app that has one.
+  async resetPackageAccount(packageId, { password } = {}) {
+    const instance = this.store.getAppInstanceByPackageId(packageId);
+    if (!instance || instance.awaitingAccountSince) throw new AppPackageServiceError('APP_ACCOUNT_NOT_CLAIMED', 'Choose the app\'s sign-in first.', 409);
+    const declared = accountOf(this.installedPackageFor(instance).manifest);
+    if (!declared?.reset) throw new AppPackageServiceError('APP_ACCOUNT_RESET_UNSUPPORTED', 'MOS cannot set a new password for this app.', 409);
+    return this.claimPackageAccount(packageId, { password });
+  }
+
+  async claimPackageAccount(packageId, { password } = {}) {
+    const instance = this.store.getAppInstanceByPackageId(packageId);
+    if (!instance) throw new AppPackageServiceError('APP_NOT_INSTALLED', 'Install this app first.', 409);
+    const { manifest } = this.installedPackageFor(instance);
+    const config = Object.fromEntries(this.store.getAppConfig(instance.id).filter((row) => !row.secret).map((row) => [row.key, row.value]));
+    const account = this.accountRequestFor(manifest, { config, password });
+    if (!account) throw new AppPackageServiceError('APP_ACCOUNT_NOT_DECLARED', `MOS cannot create the account for ${manifest.name}.`, 409);
+    const result = await this.limiter.runExclusive(packageId, () => this.agent.claim({ account, instanceId: instance.id, packageDigest: instance.packageDigest, packageId: instance.packageId }));
+    this.store.markAppAccountClaimed({ at: this.now().toISOString(), instanceId: instance.id });
+    return { result: result.result, instance: this.publicView(this.store.getAppInstanceByPackageId(packageId)) };
   }
 
   async connectPackages({ consumerPackageId, providerCapabilityId, providerPackageId, requestContext = {}, slotId }) {
@@ -1490,7 +1556,7 @@ class AppPackageService {
         at,
         config,
         folders,
-        instance,
+        instance: { ...instance, awaitingAccount: Boolean(accountOf(installedManifest)) },
         operationId: crypto.randomUUID(),
         projections,
         request: {

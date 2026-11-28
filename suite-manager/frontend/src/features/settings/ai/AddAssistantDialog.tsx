@@ -143,7 +143,7 @@ function ChooseBody({ chatGptAdded, hasAddress, onChatGpt, onClose, onToken }: {
   </div>;
 }
 
-function NameBody({ error, name, onName, onSubmit }: { error: string; name: string; onName: (name: string) => void; onSubmit: () => void }) {
+function NameBody({ error, name, onName, onOwnerPassword, onSubmit, ownerPassword }: { error: string; name: string; onName: (name: string) => void; onOwnerPassword: (value: string) => void; onSubmit: () => void; ownerPassword: string }) {
   function submit(event: FormEvent) {
     event.preventDefault();
     onSubmit();
@@ -151,14 +151,17 @@ function NameBody({ error, name, onName, onSubmit }: { error: string; name: stri
   return <form className="suite-settings-form" id="suite-ai-connect" onSubmit={submit}>
     <p>Each assistant gets its own token, so you choose what it may use and can turn it off on its own.</p>
     <TextInput autoFocus helperText="So you can tell it apart, name the program and the computer it runs on. You see it here and under AI activity." label="Name" onChange={(event) => onName(event.target.value)} placeholder="LM Studio on my laptop" value={name} />
+    <TextInput autoComplete="current-password" helperText="Adding an assistant lets a program into your apps, so MOS checks it is you." label="Your Suite Manager password" onChange={(event) => onOwnerPassword(event.target.value)} type="password" value={ownerPassword} />
     {error ? <Notice title="The assistant could not be added" variant="error"><p>{error}</p></Notice> : null}
   </form>;
 }
 
-function ChatGptBody({ apiKey, error, onApiKey, onSubmit, onTunnelId, tunnelId }: {
+function ChatGptBody({ apiKey, error, onApiKey, onOwnerPassword, onSubmit, onTunnelId, ownerPassword, tunnelId }: {
   apiKey: string;
   error: string;
   onApiKey: (value: string) => void;
+  onOwnerPassword: (value: string) => void;
+  ownerPassword: string;
   onSubmit: () => void;
   onTunnelId: (value: string) => void;
   tunnelId: string;
@@ -176,6 +179,7 @@ function ChatGptBody({ apiKey, error, onApiKey, onSubmit, onTunnelId, tunnelId }
     </ol>
     <TextInput autoFocus label="Tunnel ID" onChange={(event) => onTunnelId(event.target.value)} placeholder="tunnel_..." value={tunnelId} />
     <TextInput autoComplete="new-password" helperText="Needs Tunnels: Read and Use." label="API key (restricted)" onChange={(event) => onApiKey(event.target.value)} type="password" value={apiKey} />
+    <TextInput autoComplete="current-password" helperText="Adding an assistant lets a program into your apps, so MOS checks it is you." label="Your Suite Manager password" onChange={(event) => onOwnerPassword(event.target.value)} type="password" value={ownerPassword} />
     {error ? <Notice title="ChatGPT could not be connected" variant="error"><p>{error}</p></Notice> : null}
   </form>;
 }
@@ -210,8 +214,8 @@ export function AddAssistantDialog({ busy, chatGptAdded, connected, error, issue
   mcpUrl: string | null;
   onAbort: () => void;
   onClose: () => void;
-  onConnectChatGpt: (tunnelId: string, apiKey: string) => void;
-  onCreate: (name: string) => void;
+  onConnectChatGpt: (tunnelId: string, apiKey: string, ownerPassword: string) => void;
+  onCreate: (name: string, ownerPassword: string) => void;
   onDone: () => void;
   tunnel: AiTunnel | null;
 }) {
@@ -219,13 +223,14 @@ export function AddAssistantDialog({ busy, chatGptAdded, connected, error, issue
   const [name, setName] = useState('');
   const [tunnelId, setTunnelId] = useState('');
   const [apiKey, setApiKey] = useState('');
+  const [ownerPassword, setOwnerPassword] = useState('');
   const [leaving, setLeaving] = useState(false);
   const chooseRef = useRef<HTMLButtonElement>(null);
   const waiting = Boolean((issued && mcpUrl) || chatGptAdded);
   const assistant = issued ? name.trim() : 'ChatGPT';
   const slow = useStillWaiting(waiting && !connected);
   const readyAnnounced = useReadyFocus(waiting && connected, chooseRef);
-  const ready = Boolean(tunnelId.trim() && apiKey.trim());
+  const ready = Boolean(tunnelId.trim() && apiKey.trim() && ownerPassword);
 
   const waitFooter = connected ? <button className="mos-btn mos-btn-primary" onClick={onDone} ref={chooseRef} type="button">Choose apps</button> : undefined;
   const stillWaiting = slow && issued ? `Still waiting? Check that ${assistant} lets you add a server by address and token. Some AI chats cannot.` : null;
@@ -261,7 +266,7 @@ export function AddAssistantDialog({ busy, chatGptAdded, connected, error, issue
     const closeUnlessBusy = () => { if (!busy) onClose(); };
     if (step === 'chatgpt') {
       return {
-        body: <ChatGptBody apiKey={apiKey} error={error} onApiKey={setApiKey} onSubmit={() => { if (ready) onConnectChatGpt(tunnelId.trim(), apiKey.trim()); }} onTunnelId={setTunnelId} tunnelId={tunnelId} />,
+        body: <ChatGptBody apiKey={apiKey} error={error} onApiKey={setApiKey} onOwnerPassword={setOwnerPassword} onSubmit={() => { if (ready) onConnectChatGpt(tunnelId.trim(), apiKey.trim(), ownerPassword); }} onTunnelId={setTunnelId} ownerPassword={ownerPassword} tunnelId={tunnelId} />,
         footer: <>{button('Back', () => setStep('pick'), { disabled: busy })}{submitButton(busy ? 'Connecting...' : 'Connect', 'suite-ai-chatgpt', busy || !ready)}</>,
         onClose: closeUnlessBusy,
         title: 'Connect ChatGPT',
@@ -269,8 +274,8 @@ export function AddAssistantDialog({ busy, chatGptAdded, connected, error, issue
     }
     if (step === 'name') {
       return {
-        body: <NameBody error={error} name={name} onName={setName} onSubmit={() => { if (name.trim()) onCreate(name.trim()); }} />,
-        footer: <>{button('Back', () => setStep('pick'), { disabled: busy })}{submitButton(busy ? 'Creating...' : 'Create token', 'suite-ai-connect', busy || !name.trim())}</>,
+        body: <NameBody error={error} name={name} onName={setName} onOwnerPassword={setOwnerPassword} onSubmit={() => { if (name.trim() && ownerPassword) onCreate(name.trim(), ownerPassword); }} ownerPassword={ownerPassword} />,
+        footer: <>{button('Back', () => setStep('pick'), { disabled: busy })}{submitButton(busy ? 'Creating...' : 'Create token', 'suite-ai-connect', busy || !name.trim() || !ownerPassword)}</>,
         onClose: closeUnlessBusy,
         title: 'Add an AI assistant',
       };

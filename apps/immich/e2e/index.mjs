@@ -18,16 +18,6 @@ function api(page, path, { body, method = 'GET' } = {}) {
   }, { body, method, path });
 }
 
-async function register(page, env) {
-  await page.getByRole('link', { name: 'Getting Started' }).click();
-  await page.getByRole('textbox', { name: 'Admin Email' }).fill(adminEmail(env));
-  await page.getByRole('textbox', { exact: true, name: 'Admin Password' }).fill(adminPassword(env));
-  await page.getByRole('textbox', { name: 'Confirm Admin Password' }).fill(adminPassword(env));
-  await page.getByRole('textbox', { name: 'Name' }).fill(env.owner.name);
-  await page.getByRole('button', { name: 'Sign up' }).click();
-  await expect(page).toHaveURL(/\/auth\/login/u, { timeout: 30000 });
-}
-
 // Theme, language, privacy and the mobile app, each step's button naming the
 // next one, until Done lands on the timeline.
 async function finishOnboarding(page) {
@@ -46,8 +36,7 @@ async function finishOnboarding(page) {
 async function signIn(page, env, { firstVisit }) {
   await expect(page.locator('body')).toContainText(/Immich|Welcome|Login|Search your photos/iu, { timeout: 90000 });
   if (await page.getByRole('link', { name: 'Getting Started' }).isVisible().catch(() => false)) {
-    if (!firstVisit) throw new Error('Immich is back at first-run setup, so its database did not survive.');
-    await register(page, env);
+    throw new Error(firstVisit ? 'Immich offered its own sign-up, so MOS did not create the administrator.' : 'Immich is back at first-run setup, so its database did not survive.');
   }
   if (/\/auth\/login/u.test(page.url())) {
     await page.getByRole('textbox', { name: 'Email' }).fill(adminEmail(env));
@@ -79,7 +68,6 @@ async function drivePhotoFound(page, name) {
 
 export default {
   setupValue({ env, field }) {
-    if (field.id === 'adminPassword' || /password/iu.test(field.label || '')) return adminPassword(env);
     if (field.id === 'adminEmail' || /email/iu.test(field.label || '')) return adminEmail(env);
     return null;
   },
@@ -87,6 +75,15 @@ export default {
   // Storage use moves with every upload anywhere on the server; it says nothing about this app's screens.
   masks(page) {
     return [page.getByRole('meter', { name: 'Storage space' }), page.getByText(/GiB of .* GiB used/u)];
+  },
+
+  account({ env }) {
+    return { password: adminPassword(env) };
+  },
+
+  // Whether the app accepts this password, asked the way its own clients sign in.
+  async signsIn({ env, password, request, url }) {
+    return (await request.post(new URL('/api/auth/login', url).toString(), { data: { email: adminEmail(env), password } })).ok();
   },
 
   secrets({ env }) {
@@ -98,7 +95,7 @@ export default {
   },
 
   async journey({ drive, env, make, page, shot, state, step, url }) {
-    await step('register the admin and sign in', () => signIn(page, env, { firstVisit: true }));
+    await step('sign in as the administrator MOS created', () => signIn(page, env, { firstVisit: true }));
     const stamp = Date.now().toString(36);
     const files = [];
     for (const [index, colour] of PHOTO_COLOURS.entries()) {

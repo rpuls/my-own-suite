@@ -225,6 +225,9 @@ function ensureAgentGroup() {
   }
 }
 
+// Suite Manager and the app agent hold an owner's app password in memory while setting an account.
+const NO_CORE_DUMPS = 'LimitCORE=0';
+
 function unit(name, content) {
   writeFile(path.join('/etc/systemd/system', name), content, 0o644);
 }
@@ -235,7 +238,7 @@ function unit(name, content) {
 // emptied on every boot, so the installer's one-time `install -d` never covered
 // any boot but its own, and a directory Suite Manager cannot enter is a socket
 // it cannot reach.
-function agentUnit({ after, description, env, gated = true, name, script, wants = 'network-online.target' }) {
+function agentUnit({ after, description, env, extra = '', gated = true, name, script, wants = 'network-online.target' }) {
   const envLines = Object.entries(env).map(([key, value]) => `Environment=${key}=${value}`).join('\n');
   return `[Unit]
 Description=${description}
@@ -252,7 +255,7 @@ RuntimeDirectoryMode=2770
 WorkingDirectory=${mosRoot}
 Environment=NODE_ENV=production
 ${envLines}
-ExecStart=/usr/bin/node ${mosRoot}/${script}
+ExecStart=/usr/bin/node ${mosRoot}/${script}${extra ? `\n${extra}` : ''}
 Restart=always
 RestartSec=3
 
@@ -325,6 +328,7 @@ Environment=MOS_LAB_RESET_AGENT_SOCKET=/run/mos-lab-reset-agent/agent.sock
 EnvironmentFile=-/etc/mos/secrets/owner-claim.env
 ExecStartPre=+/usr/bin/node ${config.mosRoot}/suite-manager/backend/src/server/frontend-release.cjs ${config.mosRoot}/suite-manager/frontend/dist
 ExecStart=/usr/bin/node ${config.mosRoot}/suite-manager/backend/src/server/start.cjs
+${NO_CORE_DUMPS}
 Restart=always
 RestartSec=3
 
@@ -442,6 +446,7 @@ function renderUnits() {
       description: 'MOS narrow app runtime agent',
       env: { MOS_APP_AGENT_SOCKET: '/run/mos-app-agent/agent.sock', MOS_APP_PACKAGE_ROOT: `${stateRoot}/app-packages`, MOS_APPS_ROOT: `${mosRoot}/apps` },
       name: 'mos-app-agent.service',
+      extra: NO_CORE_DUMPS,
       script: 'system-agents/apps/agent.cjs',
       wants: 'network-online.target docker.service',
     }),

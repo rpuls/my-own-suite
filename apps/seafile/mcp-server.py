@@ -1,9 +1,8 @@
 """The tools MOS offers an owner's AI for Seafile, as a small MCP server.
 
 Only MOS calls it, with the key MOS generated for this package. It never holds a
-password: MOS passes the owner's password to /sign-in once, gets the owner's
-Seafile API token back, and sends that token with every call. It only reads, and
-reaches nothing but Seafile.
+password: MOS sends the owner's Seafile API token, issued by the package's
+mos-ai-token command, with every call. It only reads, and reaches nothing but Seafile.
 """
 
 import hmac
@@ -17,7 +16,6 @@ import urllib.request
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 SEAFILE = os.environ.get("SEAFILE_URL", "http://seafile").rstrip("/")
-EMAIL = os.environ.get("SEAFILE_ADMIN_EMAIL", "")
 MOS_KEY = os.environ.get("MOS_AI_KEY", "")
 PORT = int(os.environ.get("PORT", "8100"))
 
@@ -27,7 +25,6 @@ READ_LIMIT = 2_000_000
 TEXT_PAGE = 12_000
 SEARCH_LIMIT = 50
 LIBRARY_TTL = 60
-WRONG_PASSWORD = "Unable to login with provided credentials."
 
 
 class ToolError(Exception):
@@ -46,20 +43,6 @@ class Seafile:
     def __init__(self):
         self.libraries = None
         self.request = threading.local()
-
-    def exchange(self, password):
-        """The owner's Seafile API token, or None when Seafile refuses the password."""
-        body = urllib.parse.urlencode({"username": EMAIL, "password": password}).encode()
-        try:
-            return self.send("POST", "/api2/auth-token/", body, {"Content-Type": "application/x-www-form-urlencoded"})["token"]
-        except urllib.error.HTTPError as error:
-            if error.code != 400:
-                raise
-            reasons = json.loads(error.read().decode("utf-8", "replace") or "{}").get("non_field_errors") or []
-        # Two-factor sign-in, a disabled or a frozen account: no other password would help.
-        if reasons and WRONG_PASSWORD not in reasons:
-            raise ToolError(f"Seafile refused the sign-in for {EMAIL}: {' '.join(reasons)}")
-        return None
 
     def send(self, method, path, body=None, headers=None, limit=None):
         request = urllib.request.Request(f"{SEAFILE}{path}", data=body, method=method)
@@ -305,7 +288,7 @@ class Handler(BaseHTTPRequestHandler):
 
     def do_POST(self):
         route = self.path.split("?")[0]
-        if route not in ("/mcp", "/sign-in"):
+        if route != "/mcp":
             return self.reply(404, {"error": "Not found."})
         if not self.authorised():
             return self.reply(401, {"error": "Only My Own Suite may call this server."})
@@ -315,8 +298,6 @@ class Handler(BaseHTTPRequestHandler):
             return self.reply(413, {"error": "Too large."})
         except ValueError:
             return self.reply(400, {"error": {"code": -32700, "message": "Not JSON."}, "id": None, "jsonrpc": "2.0"})
-        if route == "/sign-in":
-            return self.sign_in(message)
         if not isinstance(message, dict) or message.get("jsonrpc") != "2.0":
             return self.reply(400, {"error": {"code": -32600, "message": "Not a JSON-RPC 2.0 request."}, "id": None, "jsonrpc": "2.0"})
         if message.get("id") is None:
@@ -326,21 +307,6 @@ class Handler(BaseHTTPRequestHandler):
             return self.reply(200, {"id": message["id"], "jsonrpc": "2.0", "result": answer(message)})
         except LookupError:
             return self.reply(200, {"error": {"code": -32601, "message": f"Unsupported method {str(message.get('method'))[:64]}."}, "id": message["id"], "jsonrpc": "2.0"})
-
-    # The password is used for this one exchange and never kept.
-    def sign_in(self, message):
-        password = message.get("password") if isinstance(message, dict) else None
-        if not isinstance(password, str) or not password:
-            return self.reply(400, {"error": "Send the password as {\"password\": ...}."})
-        try:
-            token = seafile.exchange(password)
-        except ToolError as error:
-            return self.reply(403, {"error": str(error)})
-        except (urllib.error.URLError, ValueError):
-            return self.reply(503, {"error": "Seafile is not answering right now. Try again in a minute."})
-        if not token:
-            return self.reply(401, {"error": f"Seafile did not accept that password for {EMAIL}."})
-        return self.reply(200, {"token": token})
 
     def log_message(self, *_args):
         pass

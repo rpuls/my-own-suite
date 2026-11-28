@@ -356,6 +356,13 @@ The manifest shape (generation 1, `manifestVersion: 1`) is a locked public contr
 - `${ownerEnv.*}` is a projection-only namespace that MOS generates into runtime projections for owner-set environment variables. It is not part of the manifest contract: package authors may never reference it, it stays out of `KNOWN_NAMESPACES` and the schema, and an authored manifest using it must keep failing validation.
 - Schema and validator move together: any change to `apps/manifest.schema.json` requires updating the manifest reference page, including a row in its **Baseline and additions** table for a new field or namespace, and running `npm run apps:manifest:check` plus the backend unit tests.
 
+### App Accounts And Passwords
+
+- **MOS never stores an owner's app password.** It may travel only on the stdin of the package's `account` command, in the install's memory. Never make it a setup field, an environment variable, a command-line argument, a file or a log line, and never read it back. Machine secrets MOS generates stay in setup fields as before.
+- **MOS changes an app in four ways only:** a setting declared at start; a command the package ships, run by the app agent in the container; an API call with a key the app issued; an API call with a password the owner typed, used once. MOS's own code uses the first two; the last two belong inside a package's command. Never drive an app's web pages like a person.
+- **The verbs are a closed list:** set the account (`account`), issue an AI token and revoke an AI token (`auth.token`). A package implements a verb or declares it cannot (`"reset": false`). Do not add a verb; that is a platform decision.
+- `test/unit/no-stored-app-passwords.test.cjs` fails if a package asks for a password as a stored secret, and the `account-leaks` E2E step searches the whole server for the passwords a run used. See the decision of 2026-11-28 in `docs/decisions.md`.
+
 ### Catalog Privacy-Review Requirement
 
 - No app enters the official catalog without a completed privacy posture review.

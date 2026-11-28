@@ -1,0 +1,9 @@
+#!/bin/sh
+# Runs Python code ($1) inside Seahub's Django, with stdin passed through. Shared by the MOS commands.
+T=/opt/seafile
+I=$T/seafile-server-latest
+export CCNET_CONF_DIR=$T/ccnet SEAFILE_CONF_DIR=$T/seafile-data SEAFILE_CENTRAL_CONF_DIR=$T/conf SEAFILE_RPC_PIPE_PATH=$I/runtime SEAHUB_LOG_DIR=$T/logs
+export SEAFILE_DATA_DIR=$T/seafile-data SEAHUB_DIR=$I/seahub SEAFES_DIR=$I/pro/python/seafes SITE_ROOT=/
+export PYTHONPATH=$I/seafile/lib/python3/site-packages:$I/seafile/lib64/python3/site-packages:$I/seahub:$I/seahub/thirdpart:$I/pro/python:${PYTHONPATH:-}
+cd "$I/seahub" || exit 1
+exec python3 manage.py shell -c "$1"

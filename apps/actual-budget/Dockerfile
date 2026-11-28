@@ -14,3 +14,7 @@ RUN cd /app/node_modules/@actual-app/web/build \
  && sed -i 's/showNewsFeed:showNewsFeed===void 0||showNewsFeed/showNewsFeed:!1/' $newsDefault \
  && sed -i 's/,isEnabled=!!showNewsFeed,/,isEnabled=!1,/' $newsFeed \
  && ! grep -rqF --include='*.js' 'isEnabled=!!showNewsFeed' .
+
+# Sets the owner's server password; Suite Manager runs it once the app is healthy.
+COPY mos-account /usr/local/bin/mos-account
+RUN sed -i 's/\r$//' /usr/local/bin/mos-account && chmod 0755 /usr/local/bin/mos-account

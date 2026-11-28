@@ -5,7 +5,7 @@
   "expiresAt": "2027-01-25T00:00:00.000Z",
   "scope": {
     "packageVersion": "0.1.1",
-    "packageDigest": "sha256:cbdc1abc912c8e8f765c3217c8e5bb080905dd14c39d5a41a4fa3d16f4a3844f",
+    "packageDigest": "sha256:16a25cfc90644dcd6036c27600018af6d253e516cddcb1bc8455017e89fddee3",
     "source": {
       "kind": "official-git",
       "repository": "https://github.com/rpuls/my-own-suite",
@@ -226,7 +226,7 @@
     },
     {
       "type": "configured",
-      "claim": "The wrapper creates the initial administrator through the native API on loopback before binding the externally routed server. Existing users are preserved. Music is mounted read-only, so the app cannot modify the drive library.",
+      "claim": "The package's mos-account command creates the initial administrator through the native API on loopback, with the password on its stdin and stored nowhere by MOS, while MOS keeps the app's address on a holding page until it has. Existing users are preserved. Music is mounted read-only, so the app cannot modify the drive library.",
       "source": "apps/navidrome/entrypoint.sh and manifest.json",
       "retrievedAt": "2026-10-27"
     }

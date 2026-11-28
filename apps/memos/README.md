@@ -21,7 +21,9 @@ Upstream leaves sign-up open: anyone who reaches the sign-in page can create an 
 
 With sign-up closed, `POST /api/users` from a signed-out client returns `user registration is not allowed`. An admin still adds accounts under **Settings → Member → Create Member**.
 
-The first-run screen ("Create the administrator account") is not affected: the first person to open the app after install becomes the instance admin. That window lasts until someone opens `memos.<base-domain>`. The admin is not seeded from setup fields, because a declared user's name is fixed in the configuration file and Memos accepts only lowercase letters, digits and hyphens. A typo in an install field would then surface as a container that refuses to start, rather than as a message on the first-run screen.
+The first-run screen ("Create the administrator account") is not affected: while Memos has no user, the first `CreateUser` call makes its administrator. So MOS makes it. The install form asks for a username (`adminUsername`; letters, digits and inner hyphens, up to 36, which is what Memos accepts) and a password, and the app's address shows MOS's "being set up" page until [mos-account](./mos-account) has run. The app agent runs it inside the container once it is healthy, with the sign-in as one JSON line on stdin. It is not seeded through the declarative configuration, because that would put the password in a file.
+
+The command creates the administrator, signs in, and keeps a personal access token named `MOS` in `/var/opt/memos/.mos-api-key` (mode 0600), visible to the owner under **Settings → Access Tokens**. Run again with a new password, it resets it through that token (`UpdateUser` with `updateMask: password`). The image has no curl and busybox `wget` takes headers only as arguments, so [mos-api.sh](./mos-api.sh) speaks HTTP through busybox `nc`, holding its input open through a FIFO until the reply is read: Memos cancels a request whose client stops sending, and the password and token never reach a command line.
 
 ## Volumes And Persistence
 
@@ -68,7 +70,7 @@ Memos serves an MCP server at `POST /mcp` (Streamable HTTP, stateless, tools onl
 - `destructive`, never offered: `memo_delete_memo`, `attachment_delete_attachment`. Deletes are permanent; Memos has no archive for them.
 - Every other tool Memos advertises (spaces, reactions, relations, attachments, sharing) is not listed and is never offered.
 
-The gateway calls Memos with a personal access token the owner creates under Memos **Settings → Access Tokens** (`auth.tokenPage` links there) and pastes into MOS the first time Memos is opened to an AI; it is replaced or removed on the Memos app page, and stored as `ai-token.secret` in the instance's secret directory. A token with an expiry stops every AI from using Memos once it lapses, so the hint asks for none. A Memos token has no scopes: it carries its user's full power, including instance settings and minting more tokens, so the gateway's tool list is the only boundary. A separate least-privileged Memos user cannot stand in for the owner, because it never sees the owner's private memos, which is what new memos are by default. MOS checks a pasted token with `auth_get_current_user` before saving it. Revoking the token in Memos takes effect on the next call.
+The gateway calls Memos with a personal access token named `MOS AI tools`, which the app agent issues by running [mos-ai-token](./mos-ai-token) `issue` inside the container when the owner switches AI tools on for Memos (`auth.token`); switching them off runs `revoke`, which deletes it in Memos. The command uses the `MOS` token [mos-account](./mos-account) kept in the volume, so the owner types nothing. The AI token never expires and is stored as `ai-token.secret` in the instance's secret directory. A Memos token has no scopes: it carries its user's full power, including instance settings and minting more tokens, so the gateway's tool list is the only boundary. A separate least-privileged Memos user cannot stand in for the owner, because it never sees the owner's private memos, which is what new memos are by default. Revoking the token in Memos takes effect on the next call.
 
 Tool results return memo text verbatim, so a memo can carry instructions aimed at an AI; any signed-in user can plant such text in a protected memo another user's AI reads. The gateway wraps results as untrusted data, and the kinds and fixed arguments bound what any such instruction can reach. The owner's token belongs to the Memos admin, which can edit any memo it can name, including another household member's protected memos.
 
@@ -79,3 +81,15 @@ Memos runs its SQLite migrations on start, hence `backupRequired: true` and brie
 ## Import And Export
 
 **Settings → Export & Import** exports every memo a user created, with comments, archived memos and attachments, as one ZIP in Memos Export Format: a Markdown file and a JSON record per memo. Importing keeps memo identifiers, so importing the same file twice does not duplicate. Keep that export alongside MOS volume backups as the portable copy.
+
+## Manageability
+
+The best way MOS has for each need, from the four it may use: a setting declared at start, a command the package ships, an API call with a key the app issued, and an API call with a password the owner typed once (only ever inside a package command).
+
+| Need | Best way |
+| --- | --- |
+| Settings | A setting declared at start, plus the declarative registration file |
+| First account | A command the package ships |
+| Storage | A setting declared at start |
+| Password reset | A command the package ships, through the token it keeps in the volume |
+| AI token | A command the package ships (`mos-ai-token`) |

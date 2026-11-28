@@ -5,7 +5,7 @@
   "expiresAt": "2027-02-12T00:00:00.000Z",
   "scope": {
     "packageVersion": "0.2.3",
-    "packageDigest": "sha256:726bb04594f7f61526cfc9da84d017a10d815603e4e0e5cf6075aec72bf98219",
+    "packageDigest": "sha256:c2875a79cbbeae66b2a934fd68863e8d04dda5eb479474719e5e265d72e98719",
     "source": {
       "kind": "official-git",
       "repository": "https://github.com/rpuls/my-own-suite",
@@ -76,7 +76,7 @@
     },
     {
       "type": "documented",
-      "claim": "Normal use requires no upstream account and no external service. The server ships with no credentials and no registration: the first visitor to the app is offered a set-a-password screen, that password is stored as an argon2id hash in the account database inside the package volume, and there is no licence check, activation or account system anywhere in the product. Budget files, the account database and sessions all live under /data in the package-owned MOS volume.",
+      "claim": "Normal use requires no upstream account and no external service. The server ships with no credentials and no registration: the server password is set by the package's mos-account command from the MOS install form, with the password on its stdin and stored nowhere by MOS, before MOS opens the app's address; that password is stored as an argon2id hash in the account database inside the package volume, and there is no licence check, activation or account system anywhere in the product. Budget files, the account database and sessions all live under /data in the package-owned MOS volume.",
       "source": "the /account/bootstrap and /account/needs-bootstrap handlers at 26.8.1, and the volume layout observed in the pinned image",
       "retrievedAt": "2026-08-12"
     },

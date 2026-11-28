@@ -66,28 +66,6 @@ async function callMcp({ appToken = null, fetchImpl = fetch, method, params = {}
   return message.result;
 }
 
-// The package exchanges the owner's password for the app's token. Null when the app refused the password.
-async function signInUpstream({ fetchImpl = fetch, key, password, url }) {
-  let response;
-  try {
-    response = await fetchImpl(url, {
-      body: JSON.stringify({ password }),
-      headers: { Authorization: `Bearer ${key}`, 'Content-Type': 'application/json' },
-      method: 'POST',
-      signal: AbortSignal.timeout(30_000),
-    });
-  } catch {
-    throw new McpUpstreamError('AI_APP_UNREACHABLE', 'The app did not answer.');
-  }
-  if (response.status === 401) return null;
-  let answer = null;
-  try { answer = await response.json(); } catch { /* handled below */ }
-  if (!response.ok || typeof answer?.token !== 'string' || !answer.token.trim()) {
-    throw new McpUpstreamError('AI_APP_BAD_ANSWER', String(answer?.error || `The app could not sign in (HTTP ${response.status}).`));
-  }
-  return answer.token.trim();
-}
-
 async function listAllTools(options) {
   const tools = [];
   let cursor;
@@ -100,4 +78,4 @@ async function listAllTools(options) {
   return tools;
 }
 
-module.exports = { APP_TOKEN_HEADER, McpUpstreamError, SIGN_IN_META, callMcp, listAllTools, messageFromEventStream, signInUpstream };
+module.exports = { APP_TOKEN_HEADER, McpUpstreamError, SIGN_IN_META, callMcp, listAllTools, messageFromEventStream };

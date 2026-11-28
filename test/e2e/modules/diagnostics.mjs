@@ -11,7 +11,7 @@ import { installedPackages } from '../support/packages.mjs';
 
 // The export an owner makes from Settings, read from the downloads folder: only a real
 // machine proves the privileged agent answers and the secret walk finds the real layout.
-async function exportDiagnosticsBundle(page, entryUrl) {
+export async function exportDiagnosticsBundle(page, entryUrl) {
   await openSuiteManager(page, 'Settings', entryUrl);
 
   const panel = page.getByRole('heading', { exact: true, level: 3, name: 'Diagnostics file' });
@@ -78,6 +78,7 @@ async function runSecrets(ctx, installedIds) {
   for (const id of installedIds) {
     const state = ctx.state(id);
     for (const fieldId of state.passwordFields || []) secrets.push([`${id} ${fieldId}`, state.setup[fieldId]]);
+    if (state.accountPassword) secrets.push([`${id} sign-in password`, state.accountPassword]);
     const module = await loadAppModule(id);
     for (const { label, value } of module?.secrets?.({ env: ctx.env, setup: state.setup || {}, state }) || []) {
       secrets.push([`${id} ${label}`, value]);

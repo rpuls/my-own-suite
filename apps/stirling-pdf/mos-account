@@ -1,0 +1,90 @@
+#!/usr/bin/env python3
+# MOS account command: one JSON line {username, email, password} on stdin.
+import json
+import sys
+import urllib.error
+import urllib.parse
+import urllib.request
+
+API = 'http://127.0.0.1:8080/api/v1'
+DEFAULT = {'username': 'admin', 'password': 'stirling'}
+
+
+class Refusal(Exception):
+    def __init__(self, code, detail):
+        super().__init__(detail)
+        self.code = code
+
+
+def call(path, *, form=None, body=None, token=None):
+    headers = {}
+    data = None
+    if body is not None:
+        data, headers['Content-Type'] = json.dumps(body).encode(), 'application/json'
+    if form is not None:
+        data, headers['Content-Type'] = urllib.parse.urlencode(form).encode(), 'application/x-www-form-urlencoded'
+    if token:
+        headers['Authorization'] = f'Bearer {token}'
+    request = urllib.request.Request(API + path, data=data, headers=headers, method='POST' if data else 'GET')
+    try:
+        with urllib.request.urlopen(request, timeout=30) as response:
+            return response.status, response.read()
+    except urllib.error.HTTPError as error:
+        return error.code, error.read()
+    except OSError:
+        raise Refusal('not-ready', f'{path} did not answer')
+
+
+def sign_in(username, password):
+    status, answer = call('/auth/login', body={'username': username, 'password': password})
+    return json.loads(answer)['session']['access_token'] if status == 200 else None
+
+
+def expect(status, what):
+    if status != 200:
+        raise Refusal('failed', f'{what} answered {status}')
+
+
+# Stirling-PDF ships with a published default login; the owner's replaces it before the address opens.
+def replace_default(account, token, current):
+    if current != account['password']:
+        status, _ = call('/user/change-password-on-login', token=token, form={
+            'currentPassword': current, 'newPassword': account['password'], 'confirmPassword': account['password']})
+        expect(status, 'change-password-on-login')
+        token = sign_in(DEFAULT['username'], account['password'])
+    status, _ = call('/user/change-username', token=token, form={
+        'currentPasswordChangeUsername': account['password'], 'newUsername': account['username']})
+    if status == 400:
+        raise Refusal('username-rejected', 'Stirling-PDF refused the username')
+    expect(status, 'change-username')
+
+
+def main():
+    given = json.loads(sys.stdin.readline())
+    account = {'username': str(given.get('username', '')).strip(), 'password': str(given.get('password', ''))}
+    if not account['username']:
+        raise Refusal('username-rejected', 'username is empty')
+    if not account['password']:
+        raise Refusal('password-rejected', 'password is empty')
+    expect(call('/info/status')[0], 'status')
+    for current in (DEFAULT['password'], account['password']):
+        token = sign_in(DEFAULT['username'], current)
+        if token:
+            replace_default(account, token, current)
+            if not sign_in(account['username'], account['password']):
+                raise Refusal('failed', 'the new sign-in does not work')
+            return 'created'
+    # An administrator cannot change their own password without the current one.
+    if sign_in(account['username'], account['password']):
+        return 'updated'
+    raise Refusal('failed', 'reset-not-supported')
+
+
+try:
+    print(json.dumps({'result': main()}))
+except Refusal as refusal:
+    print(json.dumps({'error': refusal.code, 'detail': str(refusal)}))
+    sys.exit(1)
+except Exception:
+    print(json.dumps({'error': 'failed', 'detail': 'unexpected failure'}))
+    sys.exit(1)

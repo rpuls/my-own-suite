@@ -20,6 +20,8 @@ const { SuiteManagerStore } = require('../src/state/suite-manager-store.cjs');
 
 const repoRoot = path.resolve(__dirname, '..', '..', '..');
 const v2AppsDir = path.join(repoRoot, 'apps');
+// The install form's own value for Stirling PDF's one setup field.
+const STIRLING_SETUP = { config: { adminUsername: 'owner@example.test' } };
 
 // These tests build update candidates out of the real apps/ packages, so a
 // literal candidate version silently stops being an upgrade the moment a real
@@ -438,7 +440,7 @@ test('an external package asking for an official app web address is served under
     appsDir: v2AppsDir,
     store,
   });
-  await service.installPackage('stirling-pdf');
+  await service.installPackage('stirling-pdf', STIRLING_SETUP);
   const installedHost = store.getAppProjections(store.getAppInstanceByPackageId('stirling-pdf').id)
     .find((projection) => projection.kind === 'caddy').content.routes[0].host;
   const candidate = await externalCandidate(root, { routes: [{ host: installedHost, port: 8080, service: 'notes' }] });
@@ -626,7 +628,7 @@ test('an installed app names itself on its web address, for keeping Homepage lin
     appsDir: v2AppsDir,
     store,
   });
-  await service.installPackage('stirling-pdf');
+  await service.installPackage('stirling-pdf', STIRLING_SETUP);
 
   assert.deepEqual([...service.appRouteHosts()], [['stirling-pdf', 'Stirling PDF']]);
   store.close();
@@ -1348,7 +1350,7 @@ test('a crash between snapshot promotion and the durable commit is committed by 
     catalogService: { advisoriesFor: () => [], platformVersion: PLATFORM_VERSION, async downloadCandidate() { return { ...candidatePackage, cleanup() {}, packageDigest: candidateDigest, source }; }, updateFor: () => null },
     store,
   });
-  await service.installPackage('stirling-pdf');
+  await service.installPackage('stirling-pdf', STIRLING_SETUP);
   const installed = store.getAppInstanceByPackageId('stirling-pdf');
   store.applyAppProjection({ at: new Date().toISOString(), instanceId: installed.id, kind: 'homepage', operationId: 'homepage-applied' });
   const comparison = await service.preparePackageUpdate('stirling-pdf');
@@ -1441,7 +1443,7 @@ test('the recovery action restores the recorded runtime after a failed rollback'
     catalogService: { platformVersion: PLATFORM_VERSION, async downloadCandidate() { return { ...candidatePackage, cleanup() {}, packageDigest: candidateDigest, source }; } },
     store,
   });
-  await service.installPackage('stirling-pdf');
+  await service.installPackage('stirling-pdf', STIRLING_SETUP);
   const installed = store.getAppInstanceByPackageId('stirling-pdf');
   const comparison = await service.preparePackageUpdate('stirling-pdf');
 
@@ -1522,7 +1524,7 @@ test('new installs snapshot package contents before persisting configuration and
   };
   const service = new AppPackageService({ agent, appsDir: v2AppsDir, store });
 
-  await service.installPackage('stirling-pdf');
+  await service.installPackage('stirling-pdf', STIRLING_SETUP);
 
   const installed = store.getAppInstanceByPackageId('stirling-pdf');
   assert.deepEqual(calls, [['snapshot', null]]);
@@ -1603,7 +1605,7 @@ test('installed package details and icons remain bound to the snapshot when the 
     store,
   });
 
-  await service.installPackage('stirling-pdf');
+  await service.installPackage('stirling-pdf', STIRLING_SETUP);
   const installedBefore = service.listPackages().find((item) => item.id === 'stirling-pdf');
   const installedIcon = await fsp.readFile(service.iconPath('stirling-pdf'));
   const candidateManifestPath = path.join(candidateDir, 'manifest.json');
@@ -1669,7 +1671,7 @@ test('listPackages exposes privacy from the installed snapshot rather than the m
   assert.equal(available.privacy.posture, 'private-by-default');
   assert.equal(available.privacy.dimensions.telemetry, 'none-observed');
 
-  await service.installPackage('stirling-pdf');
+  await service.installPackage('stirling-pdf', STIRLING_SETUP);
   const installed = service.listPackages().find((item) => item.id === 'stirling-pdf');
   assert.equal(installed.privacy.status, 'reviewed');
   assert.equal(installed.privacy.dimensions.dataProcessing, 'local');
@@ -1717,7 +1719,7 @@ test('listPackages surfaces current advisories for the installed version separat
     store,
   });
 
-  await service.installPackage('stirling-pdf');
+  await service.installPackage('stirling-pdf', STIRLING_SETUP);
   const installed = service.listPackages().find((item) => item.id === 'stirling-pdf');
   assert.deepEqual(installed.advisories.map((entry) => entry.id), ['MOS-PRIV-1']);
   // The advisory does not mutate the stored installed review state.
@@ -1761,7 +1763,7 @@ test('a candidate whose privacy review is unreadable fails the update as a class
   const store = new SuiteManagerStore(path.join(root, 'state'));
   t.after(() => store.close());
   const service = new AppPackageService({ agent, appsDir: v2AppsDir, catalogService, store });
-  await service.installPackage('stirling-pdf');
+  await service.installPackage('stirling-pdf', STIRLING_SETUP);
 
   // The preview survives an unreadable review and reports it, rather than
   // throwing a raw SyntaxError out of the comparison.
@@ -1805,7 +1807,7 @@ test('confirmed app updates are re-compared and durably staged against exact ide
   };
   const store = new SuiteManagerStore(path.join(root, 'state'));
   const service = new AppPackageService({ agent, appsDir: v2AppsDir, catalogService, store });
-  await service.installPackage('stirling-pdf');
+  await service.installPackage('stirling-pdf', STIRLING_SETUP);
   const installedDigest = store.getAppInstanceByPackageId('stirling-pdf').packageDigest;
   const comparison = await service.preparePackageUpdate('stirling-pdf');
 
@@ -1859,7 +1861,7 @@ test('an agent on another contract version is refused before any update work beg
   };
   const store = new SuiteManagerStore(path.join(root, 'state'));
   const service = new AppPackageService({ agent, appsDir: v2AppsDir, catalogService, store });
-  await service.installPackage('stirling-pdf');
+  await service.installPackage('stirling-pdf', STIRLING_SETUP);
   const comparison = await service.preparePackageUpdate('stirling-pdf');
   contractVersion = APP_AGENT_CONTRACT_VERSION - 1;
 
@@ -1902,7 +1904,7 @@ test('app updates activate, promote, and commit candidate identity as one operat
   const catalogService = { platformVersion: PLATFORM_VERSION, async downloadCandidate() { return { ...candidatePackage, cleanup() {}, packageDigest: candidateDigest, source }; } };
   const store = new SuiteManagerStore(path.join(root, 'state'));
   const service = new AppPackageService({ agent, appsDir: v2AppsDir, catalogService, store });
-  await service.installPackage('stirling-pdf');
+  await service.installPackage('stirling-pdf', STIRLING_SETUP);
   const comparison = await service.preparePackageUpdate('stirling-pdf');
   const result = await service.stagePackageUpdate('stirling-pdf', { confirmationToken: comparison.confirmationToken }, requestContext().publicUrlFor('stirling-pdf'));
   assert.equal(result.operation.status, 'succeeded');
@@ -1967,7 +1969,7 @@ test('an official candidate that ships a privacy review updates and keeps its re
     catalogService: { advisoriesFor: () => [], platformVersion: PLATFORM_VERSION, async downloadCandidate() { return { ...candidatePackage, cleanup() {}, packageDigest: candidateDigest, source }; }, updateFor: () => null },
     store,
   });
-  await service.installPackage('stirling-pdf');
+  await service.installPackage('stirling-pdf', STIRLING_SETUP);
 
   const comparison = await service.preparePackageUpdate('stirling-pdf');
   assert.equal(comparison.updateStatus, 'update-available');
@@ -2102,7 +2104,7 @@ test('startup classifies every interrupted update boundary into an actionable re
     const root = await tempStateDir();
     const store = new SuiteManagerStore(root);
     const service = new AppPackageService({ agent: { async snapshotPackage(input) { return snapshotResult(input); }, async status() { return agentStatus(); } }, appsDir: v2AppsDir, store });
-    await service.installPackage('stirling-pdf');
+    await service.installPackage('stirling-pdf', STIRLING_SETUP);
     const instance = store.getAppInstanceByPackageId('stirling-pdf');
     const operationId = `interrupted-${stage}`;
     store.beginAppUpdate({
@@ -2131,7 +2133,7 @@ test('a malformed privacy review refuses the install with a 409', async (t) => {
   t.after(() => store.close());
   const service = new AppPackageService({ agent: { async snapshotPackage(input) { return snapshotResult(input); }, async status() { return agentStatus(); } }, appsDir, store });
   await assert.rejects(
-    () => service.installPackage('stirling-pdf'),
+    () => service.installPackage('stirling-pdf', STIRLING_SETUP),
     (error) => error.code === 'APP_PACKAGE_INVALID' && error.statusCode === 409,
   );
 });
@@ -2190,7 +2192,7 @@ test('public URL reconciliation reapplies installed app routes and Homepage app 
   const store = new SuiteManagerStore(await tempStateDir());
   const service = new AppPackageService({ agent: appAgent, appsDir: v2AppsDir, store });
 
-  await service.installPackage('stirling-pdf');
+  await service.installPackage('stirling-pdf', STIRLING_SETUP);
   await service.applyPackageRuntime('stirling-pdf', {
     appHost: 'stirling-pdf.mos.home',
     baseHost: 'mos.home',
@@ -2246,7 +2248,7 @@ test('public URL reconciliation keeps Homepage regeneration separate from per-ap
   const service = new AppPackageService({ agent: appAgent, appsDir: v2AppsDir, store });
 
   for (const packageId of ['stirling-pdf', 'vaultwarden']) {
-    await service.installPackage(packageId);
+    await service.installPackage(packageId, packageId === 'stirling-pdf' ? STIRLING_SETUP : {});
     await service.applyPackageRuntime(packageId, {
       appHost: `${packageId}.mos.home`,
       baseHost: 'mos.home',
@@ -2297,7 +2299,7 @@ test('public URL reconciliation keeps disabled apps out of runtime reapply', asy
   const store = new SuiteManagerStore(await tempStateDir());
   const service = new AppPackageService({ agent: appAgent, appsDir: v2AppsDir, store });
 
-  await service.installPackage('stirling-pdf');
+  await service.installPackage('stirling-pdf', STIRLING_SETUP);
   await service.disablePackage('stirling-pdf', homepageService);
   await service.reconcilePublicUrls(homepageService, requestContext());
 

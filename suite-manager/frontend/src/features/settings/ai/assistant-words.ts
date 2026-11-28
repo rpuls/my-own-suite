@@ -112,10 +112,10 @@ export function appHelp(client: AiClient, source: AiSource) {
 }
 
 export function tokenHelp(source: AiSource, level: AiLevel) {
-  if (source.token?.signIn) {
+  if (source.token?.issued) {
     return level === 'off'
-      ? `Needs your ${source.name} password once before an assistant can use it.`
-      : `${source.name} no longer accepts the sign-in MOS had, so no assistant can use it right now. Set it up again to continue.`;
+      ? `Choose Set up and MOS lets your assistants into ${source.name}; there is nothing to type.`
+      : `${source.name} no longer accepts the token MOS had, so no assistant can use it right now. Set it up again to continue.`;
   }
   return level === 'off'
     ? `Needs one step in ${source.name} before an assistant can use it.`

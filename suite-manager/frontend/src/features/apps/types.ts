@@ -122,6 +122,8 @@ export type AppPackageSummary = {
   // Where the installed app is really served; empty when nothing answers yet.
   publicUrl: string;
   instance: {
+    // Installed, but its first administrator does not exist yet, so its address shows the holding page.
+    awaitingAccount?: boolean;
     config?: InstanceConfigEntry[];
     enabled: boolean;
     // Environment variables the owner set on this instance, never the package.
@@ -179,6 +181,8 @@ export type AppPackageSummary = {
   routes: Array<{ host: string; kind: 'web' | 'api'; service: string }>;
   role: 'standalone' | 'capability-provider' | string;
   services: Array<{ dockerfile: string | null; id: string; internalPort: number | null; requires: ServiceRequires | null; volumes: string[] }>;
+  // Present when MOS creates the app's first administrator; the install form asks for its password.
+  account?: { maxBytes: number | null; minLength: number; reset: boolean; usernameField: string | null; usernamePattern: string | null } | null;
   setup: { fieldCount: number; fields: SetupField[] };
   storage: AppStorage | null;
   summary: string;
@@ -222,7 +226,7 @@ export type ExternalResolveResponse = {
   source: ExternalSourceCoordinates;
 };
 
-export type InstallStep = ProgressStep & { id: 'prepare' | 'runtime' | 'address' | 'homepage' | 'ready' };
+export type InstallStep = ProgressStep & { id: 'prepare' | 'runtime' | 'account' | 'address' | 'homepage' | 'ready' };
 
 export type UpdateStep = ProgressStep & { id: 'check' | 'build' | 'switch' | 'finish' };
 

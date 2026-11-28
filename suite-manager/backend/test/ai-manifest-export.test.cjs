@@ -38,7 +38,7 @@ test('the Memos package declares its MCP server by service and path, and its too
   assert.equal(mcp.tools.get('memo_delete_memo').kind, 'destructive');
   assert.deepEqual(mcp.tools.get('memo_create_memo').fixed, { 'body.visibility': 'PRIVATE' });
   assert.deepEqual(mcp.tools.get('memo_update_memo').fixed, { updateMask: 'content' });
-  assert.equal(mcp.tokenPage, '/setting#access-token');
+  assert.deepEqual(mcp.issuer, { issue: ['/usr/local/bin/mos-ai-token', 'issue'], revoke: ['/usr/local/bin/mos-ai-token', 'revoke'], service: 'memos' });
 });
 
 test('an MCP export cannot point MOS at a URL or an undeclared service', () => {

@@ -6,7 +6,7 @@ import { navigateOnClick } from '../../../lib/navigation';
 import { ADDRESS_SETTINGS_PATH, AddAssistantDialog } from './AddAssistantDialog';
 import { ClientItem, NewTokenDialog, RemoveClientDialog, type ClientActions, type FailureSpot } from './AiParts';
 import { examplePrompts, headLead } from './assistant-words';
-import { aiRequest, levelOf, nameList, saveSourceAccess, type AiClient, type AiException, type AiLevel, type AiSource, type AiStatus, type IssuedToken } from './model';
+import { aiRequest, connectSource, levelOf, nameList, saveSourceAccess, type AiClient, type AiException, type AiLevel, type AiSource, type AiStatus, type IssuedToken } from './model';
 
 const REFRESH_MS = 15_000;
 // While the connect dialog waits for the assistant's first contact.
@@ -138,11 +138,11 @@ export function AiConnectionsPanel() {
     }
   }
 
-  async function addClient(name: string) {
+  async function addClient(name: string, ownerPassword: string) {
     setBusy('add');
     setAddError('');
     try {
-      const created = await aiRequest<IssuedToken>('POST', '/clients', 'The assistant could not be added.', { name });
+      const created = await aiRequest<IssuedToken>('POST', '/clients', 'The assistant could not be added.', { name, ownerPassword });
       setStatus(created.status);
       if (created.client) setAddIssued({ clientId: created.client.id, token: created.token });
     } catch (caught) {
@@ -152,11 +152,11 @@ export function AiConnectionsPanel() {
     }
   }
 
-  async function connectChatGpt(tunnelId: string, apiKey: string) {
+  async function connectChatGpt(tunnelId: string, apiKey: string, ownerPassword: string) {
     setBusy('add');
     setAddError('');
     try {
-      const created = await aiRequest<{ client: AiClient; status: AiStatus }>('POST', '/tunnel', 'ChatGPT could not be connected.', { runtimeKey: apiKey, tunnelId });
+      const created = await aiRequest<{ client: AiClient; status: AiStatus }>('POST', '/tunnel', 'ChatGPT could not be connected.', { ownerPassword, runtimeKey: apiKey, tunnelId });
       setStatus(created.status);
       setChatGptAdded(created.client.id);
     } catch (caught) {
@@ -203,7 +203,7 @@ export function AiConnectionsPanel() {
         const source = sources.find((candidate) => candidate.id === sourceId);
         if (!source) return 'That app is no longer installed.';
         try {
-          setStatus(await saveSourceAccess(source, secret));
+          setStatus(await (source.token?.issued ? connectSource(source) : saveSourceAccess(source, secret)));
           return '';
         } catch (caught) {
           return errorText(caught, 'MOS could not connect to the app.');
@@ -258,7 +258,7 @@ export function AiConnectionsPanel() {
       />)}
     </PanelList> : <NoAssistantYet sources={sources} />}
     <WhereReadsGo withActivity={clients.length > 0} />
-    {adding ? <AddAssistantDialog busy={busy === 'add'} chatGptAdded={Boolean(chatGptAdded)} connected={Boolean(issuedClient?.lastUsedAt)} error={addError} issued={addIssued?.token ?? null} mcpUrl={mcpUrl} onAbort={() => void abortAdd()} onClose={closeAdd} onConnectChatGpt={(tunnelId, apiKey) => void connectChatGpt(tunnelId, apiKey)} onCreate={(name) => void addClient(name)} onDone={closeAdd} tunnel={tunnel} /> : null}
+    {adding ? <AddAssistantDialog busy={busy === 'add'} chatGptAdded={Boolean(chatGptAdded)} connected={Boolean(issuedClient?.lastUsedAt)} error={addError} issued={addIssued?.token ?? null} mcpUrl={mcpUrl} onAbort={() => void abortAdd()} onClose={closeAdd} onConnectChatGpt={(tunnelId, apiKey, ownerPassword) => void connectChatGpt(tunnelId, apiKey, ownerPassword)} onCreate={(name, ownerPassword) => void addClient(name, ownerPassword)} onDone={closeAdd} tunnel={tunnel} /> : null}
     {rotated && mcpUrl ? <NewTokenDialog client={rotated.client} mcpUrl={mcpUrl} onClose={() => setRotated(null)} token={rotated.token} /> : null}
     {removing ? <RemoveClientDialog busy={busy === `client:${removing.id}`} client={removing} error={failure?.clientId === removing.id && failure.spot === 'remove' ? failure.message : ''} onClose={() => setRemoving(null)} onRemove={() => void removeClient(removing)} /> : null}
   </Panel>;

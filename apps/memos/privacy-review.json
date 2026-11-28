@@ -5,7 +5,7 @@
   "expiresAt": "2027-02-15T00:00:00.000Z",
   "scope": {
     "packageVersion": "0.2.2",
-    "packageDigest": "sha256:787647df0770e7c813002c0e6a2c1bce297dd248afc69cb94555a3c57884043a",
+    "packageDigest": "sha256:0b50b96e68157005a94520f21ec4415d1e626db99f8b9a33dc2d0ce8d40840fb",
     "source": {
       "kind": "official-git",
       "repository": "https://github.com/rpuls/my-own-suite",
@@ -117,7 +117,7 @@
     },
     {
       "type": "documented",
-      "claim": "Normal use needs no upstream account or service. The first account is created on the instance's own first-run screen, passwords and sessions are stored in the SQLite database in the package volume, and there is no licence check, activation or registration with the Memos project. Memos is MIT-licensed.",
+      "claim": "Normal use needs no upstream account or service. The first account is created by the package's mos-account command from the MOS install form, with the password on its stdin and stored nowhere by MOS; passwords and sessions are stored in the SQLite database in the package volume, and there is no licence check, activation or registration with the Memos project. Memos is MIT-licensed.",
       "source": "first-run flow observed on the rig; https://usememos.com/docs/faq",
       "url": "https://usememos.com/docs/faq",
       "retrievedAt": "2026-11-12"
@@ -166,7 +166,7 @@
   "security": [
     {
       "type": "configured",
-      "claim": "Upstream leaves sign-up open, so anyone who finds a fresh install's address can create an account. This package turns it off at first start with a declarative configuration file and verifies that a signed-out POST /api/users is refused. The owner can reopen sign-up under Settings > System. The first-run admin screen is unaffected, so the first visitor after install becomes admin until the owner has opened the app.",
+      "claim": "Upstream leaves sign-up open, so anyone who finds a fresh install's address can create an account. This package turns it off at first start with a declarative configuration file and verifies that a signed-out POST /api/users is refused. The owner can reopen sign-up under Settings > System. The first-run admin screen is unaffected by that setting, so MOS keeps the app's address on a holding page until its own command has created the owner as admin.",
       "source": "apps/memos/registration.json; behaviour observed on the rig",
       "retrievedAt": "2026-11-12"
     }

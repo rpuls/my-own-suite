@@ -51,16 +51,20 @@ async function waitForDocument(page, query, minutes = 4) {
 export default {
   setupValue({ env, field }) {
     if (field.id === 'adminUsername') return adminUsername(env);
-    if (field.id === 'adminPassword') return adminPassword(env);
     return undefined;
+  },
+
+  account({ env }) {
+    return { password: adminPassword(env) };
+  },
+
+  // Whether the app accepts this password, asked the way its own clients sign in.
+  async signsIn({ env, password, request, url }) {
+    return (await request.post(new URL('/api/token/', url).toString(), { data: { password, username: adminUsername(env) } })).ok();
   },
 
   secrets({ env }) {
     return [{ label: 'admin password', value: adminPassword(env) }];
-  },
-
-  aiPassword({ env }) {
-    return adminPassword(env);
   },
 
   async landed({ page }) {

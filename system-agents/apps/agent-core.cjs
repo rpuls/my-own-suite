@@ -119,8 +119,12 @@ function assertServiceFolders(folders) {
 
 function assertRuntimeRequest(input, { allowExpectedInstalledDigest = false } = {}) {
   const runtimeKeys = ['appHost', 'caddy', 'compose', 'health', 'instanceId', 'packageDigest', 'packageId', 'packageVersion', 'publicUrl', 'sourceRevision'];
-  if (!exactKeys(input, allowExpectedInstalledDigest ? [...runtimeKeys, 'expectedInstalledDigest'] : runtimeKeys)) {
+  const required = allowExpectedInstalledDigest ? [...runtimeKeys, 'expectedInstalledDigest'] : runtimeKeys;
+  if (!allowedKeys(input, { optional: ['awaitingAccount'], required })) {
     throw new AppRuntimeError('INVALID_APP_RUNTIME_REQUEST', 'Only the documented app runtime fields are accepted.');
+  }
+  if (input.awaitingAccount !== undefined && typeof input.awaitingAccount !== 'boolean') {
+    throw new AppRuntimeError('INVALID_APP_RUNTIME_REQUEST', 'awaitingAccount must be true or false.');
   }
   assertString(input.instanceId, 'instanceId', /^[0-9a-f-]{36}$/u);
   assertString(input.packageDigest, 'packageDigest', PACKAGE_DIGEST_PATTERN);
@@ -305,6 +309,36 @@ function assertPackageUpdatePromoteRequest(input) {
   return input;
 }
 
+// The sign-in is checked for shape only: what the app accepts is the package's command to say.
+function assertClaimRequest(input) {
+  if (!exactKeys(input, ['account', 'instanceId', 'packageDigest', 'packageId'])) {
+    throw new AppRuntimeError('INVALID_APP_RUNTIME_REQUEST', 'Only the documented app account fields are accepted.');
+  }
+  assertString(input.instanceId, 'instanceId', /^[0-9a-f-]{36}$/u);
+  assertString(input.packageId, 'packageId', PACKAGE_ID_PATTERN);
+  assertString(input.packageDigest, 'packageDigest', PACKAGE_DIGEST_PATTERN);
+  const { account } = input;
+  if (!exactKeys(account, ['email', 'password', 'username']) || Object.values(account).some((value) => typeof value !== 'string' || value.length > 1024)
+      || !account.password) {
+    throw new AppRuntimeError('INVALID_APP_RUNTIME_REQUEST', 'An account is a username, an email and a password.');
+  }
+  return { account: { email: account.email, password: account.password, username: account.username }, instanceId: input.instanceId, packageDigest: input.packageDigest, packageId: input.packageId };
+}
+
+function assertAiTokenRequest(input) {
+  if (!exactKeys(input, ['input', 'instanceId', 'packageDigest', 'packageId', 'verb'])) {
+    throw new AppRuntimeError('INVALID_APP_RUNTIME_REQUEST', 'Only the documented AI token fields are accepted.');
+  }
+  assertString(input.instanceId, 'instanceId', /^[0-9a-f-]{36}$/u);
+  assertString(input.packageId, 'packageId', PACKAGE_ID_PATTERN);
+  assertString(input.packageDigest, 'packageDigest', PACKAGE_DIGEST_PATTERN);
+  const fields = input.verb === 'issue' ? ['username'] : input.verb === 'revoke' ? ['token', 'username'] : null;
+  if (!fields || !exactKeys(input.input, fields) || Object.values(input.input).some((value) => typeof value !== 'string' || value.length > 4096)) {
+    throw new AppRuntimeError('INVALID_APP_RUNTIME_REQUEST', 'An AI token request issues one for a username, or revokes one.');
+  }
+  return { input: { ...input.input }, instanceId: input.instanceId, packageDigest: input.packageDigest, packageId: input.packageId, verb: input.verb };
+}
+
 function assertPackageSnapshotRequest(input) {
   if (!exactKeys(input, ['instanceId', 'packageDigest', 'packageId'])) {
     throw new AppRuntimeError('INVALID_APP_RUNTIME_REQUEST', 'Only the documented app package snapshot fields are accepted.');
@@ -359,10 +393,18 @@ function runtimeServices(input, routes) {
   }));
 }
 
-function runtimeAdapterInput(input, routes, easyDoorBase = null) {
-  const publicUrl = new URL(input.publicUrl);
+// An app still waiting for its first administrator gets the held page; the open
+// routes travel beside it so a successful claim can put them in place.
+function routeRendering(input, routes, easyDoorBase, appName) {
+  const options = { appHost: input.appHost, easyDoorBase, routes, scheme: new URL(input.publicUrl).protocol.replace(/:$/u, '') };
+  const open = renderAppRoutes(options);
+  if (!input.awaitingAccount) return { caddyRoutes: open, openRoutes: null };
+  return { caddyRoutes: renderAppRoutes({ ...options, held: { appName: appName || input.packageId } }), openRoutes: open };
+}
+
+function runtimeAdapterInput(input, routes, easyDoorBase = null, appName = null) {
   return {
-    caddyRoutes: renderAppRoutes({ appHost: input.appHost, easyDoorBase, routes, scheme: publicUrl.protocol.replace(/:$/u, '') }),
+    ...routeRendering(input, routes, easyDoorBase, appName),
     healthHost: input.health.host,
     healthTarget: input.health.target,
     instanceId: input.instanceId,
@@ -409,7 +451,47 @@ function resolveEnvironment(environment, context) {
   return resolved;
 }
 
-function renderAppRouteSite({ appHost, internalIcalBridge = null, reverseProxy, scheme = 'http' }) {
+function escapeHtml(value) {
+  return String(value).replace(/[&<>"'{}]/gu, (character) => `&#${character.charCodeAt(0)};`);
+}
+
+// Served in place of the app while its first administrator does not exist yet,
+// so nobody else can claim it. No braces anywhere: Caddy would read them as placeholders.
+function heldPage(appName) {
+  const name = escapeHtml(appName);
+  return [
+    '<!doctype html>',
+    '<html lang="en">',
+    '<head>',
+    '<meta charset="utf-8">',
+    '<meta name="viewport" content="width=device-width, initial-scale=1">',
+    '<meta http-equiv="refresh" content="10">',
+    `<title>${name} is being set up</title>`,
+    '</head>',
+    '<body style="margin:0;min-height:100vh;display:grid;place-items:center;padding:24px;box-sizing:border-box;background:#061526;color:#eef4ff;font:16px/1.6 system-ui,sans-serif">',
+    '<main style="max-width:460px">',
+    `<h1 style="margin:0 0 8px;font-size:28px;line-height:1.2">${name} is being set up</h1>`,
+    `<p style="margin:0;color:#b8c9de">My Own Suite is creating your sign-in. ${name} opens here as soon as it is ready; this page checks again every 10 seconds.</p>`,
+    '</main>',
+    '</body>',
+    '</html>',
+  ].join('\n');
+}
+
+function renderHeldSite({ appHost, appName, scheme }) {
+  const body = heldPage(appName).split('\n').map((line) => `    ${line}`).join('\n');
+  return `${scheme}://${appHost} {
+  header Cache-Control "no-store"
+  header Content-Type "text/html; charset=utf-8"
+  respond <<MOSHELD
+${body}
+    MOSHELD 503
+}
+`;
+}
+
+function renderAppRouteSite({ appHost, held = null, internalIcalBridge = null, reverseProxy, scheme = 'http' }) {
+  if (held) return renderHeldSite({ appHost, appName: held.appName, scheme });
   const bridge = internalIcalBridge ? `  handle ${internalIcalBridge.path} {
     rewrite * ${internalIcalBridge.targetPath}
     reverse_proxy http://${reverseProxy} {
@@ -434,18 +516,19 @@ ${unavailableHandler()}
 // Suite Manager's own block, which Caddy matches by pattern, an app route names
 // one exact host and so has to be re-derived here on every apply — which is also
 // what stops it: the base is null once the suite is published on a domain.
-function renderAppRoutes({ appHost, easyDoorBase = null, internalIcalBridge = null, reverseProxy, routes = null, scheme = 'http' }) {
+function renderAppRoutes({ appHost, easyDoorBase = null, held = null, internalIcalBridge = null, reverseProxy, routes = null, scheme = 'http' }) {
   if (Array.isArray(routes)) {
     const baseDomain = appHost.split('.').slice(1).join('.');
     const baseDomains = easyDoorBase && easyDoorBase !== baseDomain ? [baseDomain, easyDoorBase] : [baseDomain];
     return routes.flatMap((route) => baseDomains.map((base) => renderAppRouteSite({
       appHost: `${route.host}.${base}`,
+      held,
       internalIcalBridge: route.internalIcalBridge || null,
       reverseProxy: route.reverseProxy,
       scheme,
     }))).join('\n');
   }
-  return renderAppRouteSite({ appHost, internalIcalBridge, reverseProxy, scheme });
+  return renderAppRouteSite({ appHost, held, internalIcalBridge, reverseProxy, scheme });
 }
 
 class AppAgentCore {
@@ -562,8 +645,8 @@ class AppAgentCore {
     const { candidate, installed } = assertPackageUpdateActivateRequest(input);
     const easyDoorBase = this.easyDoorBase();
     const result = await this.adapter.activateAppPackageUpdate({
-      candidate: runtimeAdapterInput(input.candidate, candidate.routes, easyDoorBase),
-      installed: runtimeAdapterInput(input.installed, installed.routes, easyDoorBase),
+      candidate: runtimeAdapterInput(input.candidate, candidate.routes, easyDoorBase, this.appNameOf(input.candidate.packageId)),
+      installed: runtimeAdapterInput(input.installed, installed.routes, easyDoorBase, this.appNameOf(input.installed.packageId)),
     });
     return { ...result, candidateDigest: input.candidate.packageDigest, instanceId: input.candidate.instanceId, packageId: input.candidate.packageId, status: 'candidate-healthy' };
   }
@@ -578,18 +661,16 @@ class AppAgentCore {
     const { candidate, installed } = assertPackageUpdateRollbackRequest(input);
     const easyDoorBase = this.easyDoorBase();
     const result = await this.adapter.rollbackAppPackageUpdate({
-      candidate: runtimeAdapterInput(input.candidate, candidate.routes, easyDoorBase),
-      installed: runtimeAdapterInput(input.installed, installed.routes, easyDoorBase),
+      candidate: runtimeAdapterInput(input.candidate, candidate.routes, easyDoorBase, this.appNameOf(input.candidate.packageId)),
+      installed: runtimeAdapterInput(input.installed, installed.routes, easyDoorBase, this.appNameOf(input.installed.packageId)),
     });
     return { ...result, instanceId: input.installed.instanceId, packageDigest: input.installed.packageDigest, packageId: input.installed.packageId, status: 'installed-restored' };
   }
 
   async apply(input) {
-    const { routes, services } = assertRuntimeRequest(input);
-    const publicUrl = new URL(input.publicUrl);
-    const scheme = publicUrl.protocol.replace(/:$/u, '');
+    const { routes } = assertRuntimeRequest(input);
     const result = await this.adapter.applyAppServices({
-      caddyRoutes: renderAppRoutes({ appHost: input.appHost, easyDoorBase: this.easyDoorBase(), routes, scheme }),
+      ...routeRendering(input, routes, this.easyDoorBase(), this.appNameOf(input.packageId)),
       healthHost: input.health.host,
       healthTarget: input.health.target,
       instanceId: input.instanceId,
@@ -606,6 +687,26 @@ class AppAgentCore {
       publicUrl: input.publicUrl,
       status: 'applied',
     };
+  }
+
+  appNameOf(packageId) {
+    try {
+      return this.adapter.installedAppName?.(packageId) || null;
+    } catch {
+      return null;
+    }
+  }
+
+  // The command and its service come from the verified snapshot, never from the request.
+  async claim(input) {
+    const request = assertClaimRequest(input);
+    const result = await this.adapter.claimAppAccount(request);
+    return { ...result, instanceId: request.instanceId, packageId: request.packageId, status: 'claimed' };
+  }
+
+  async aiToken(input) {
+    const request = assertAiTokenRequest(input);
+    return { ...await this.adapter.runAiTokenCommand(request), packageId: request.packageId };
   }
 
   async checkHealth(input) {
@@ -663,4 +764,4 @@ class AppAgentCore {
   }
 }
 
-module.exports = { AppAgentCore, AppRuntimeError, aliasedEasyDoorBase, assertHealthCheckRequest, assertNetworkConnectRequest, assertPackageSnapshotExternalRequest, assertPackageSnapshotRequest, assertRuntimeRemoveRequest, assertRuntimeRequest, exactKeys, packageImageTag, renderAppRoutes, resolveEnvironment };
+module.exports = { AppAgentCore, AppRuntimeError, aliasedEasyDoorBase, assertAiTokenRequest, assertClaimRequest, assertHealthCheckRequest, assertNetworkConnectRequest, assertPackageSnapshotExternalRequest, assertPackageSnapshotRequest, assertRuntimeRemoveRequest, assertRuntimeRequest, exactKeys, packageImageTag, renderAppRoutes, resolveEnvironment };

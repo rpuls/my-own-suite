@@ -38,8 +38,6 @@ rights_path = "/config/rights"
 users_path = "/data/users"
 collection_root = "/data/collections/collection-root"
 admin_user = os.environ["RADICALE_ADMIN_USERNAME"]
-# Present only on the first start: MOS forgets the owner's password once Radicale is healthy.
-admin_pass = os.environ.get("RADICALE_ADMIN_PASSWORD") or None
 service_user = os.environ["RADICALE_SERVICE_USERNAME"]
 service_pass = os.environ["RADICALE_SERVICE_PASSWORD"]
 display_name = os.environ.get("RADICALE_CALENDAR_DISPLAYNAME", "").strip() or "My Calendar"
@@ -125,15 +123,6 @@ with open(config_path, "w", encoding="utf-8") as f:
     cfg.write(f)
 
 ht = HtpasswdFile(users_path, new=not os.path.exists(users_path), default_scheme="bcrypt")
-if admin_user in ht.users():
-    print(f"Radicale admin user '{admin_user}' already exists")
-elif admin_pass:
-    ht.set_password(admin_user, admin_pass)
-    print(f"Created Radicale admin user '{admin_user}'")
-else:
-    print(f"ERROR: Radicale has no user '{admin_user}', and RADICALE_ADMIN_PASSWORD, needed once to create it, is not set.")
-    sys.exit(1)
-
 if not ht.check_password(service_user, service_pass):
     ht.set_password(service_user, service_pass)
     print(f"Set the password of MOS's Radicale sign-in '{service_user}'")

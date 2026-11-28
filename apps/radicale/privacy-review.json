@@ -5,7 +5,7 @@
   "expiresAt": "2027-01-31T00:00:00.000Z",
   "scope": {
     "packageVersion": "0.6.1",
-    "packageDigest": "sha256:1e05e07c9a0af415e8e08e570085e60c82cca04027a198047dd4b70fa2311c8e",
+    "packageDigest": "sha256:bb1e2c15f118250a871e96161fd2b439bb59195b7884ccd521120a931a0ec237",
     "source": {
       "kind": "official-git",
       "repository": "https://github.com/rpuls/my-own-suite",
@@ -38,7 +38,7 @@
   "evidence": [
     {
       "type": "configured",
-      "claim": "The MOS package projects only RADICALE_ADMIN_USERNAME, RADICALE_ADMIN_PASSWORD (on the first start only: the field is forgetAfterStart, so MOS deletes it once Radicale is healthy), RADICALE_SERVICE_USERNAME and RADICALE_SERVICE_PASSWORD (MOS's own generated Radicale login), RADICALE_CALENDAR_DISPLAYNAME, and the owner's optional MOS_SMTP_* email relay values into the radicale service and mounts one local data volume; the mcp service gets only RADICALE_ADMIN_USERNAME, the RADICALE_SERVICE_* login and the generated MOS_AI_KEY, never the owner's password, and mounts nothing. Neither sets any analytics, update-check, external-service, or telemetry variable, nor any of the UID, GID, or RADICALE_CONFIG_* variables the image's own entrypoint acts on.",
+      "claim": "The MOS package projects only RADICALE_ADMIN_USERNAME, RADICALE_SERVICE_USERNAME and RADICALE_SERVICE_PASSWORD (MOS's own generated Radicale login), RADICALE_CALENDAR_DISPLAYNAME, and the owner's optional MOS_SMTP_* email relay values into the radicale service and mounts one local data volume. The owner's password reaches Radicale only once, on the stdin of the package's mos-account command, and MOS stores no copy; the mcp service gets only RADICALE_ADMIN_USERNAME, the RADICALE_SERVICE_* login and the generated MOS_AI_KEY, never the owner's password, and mounts nothing. Neither sets any analytics, update-check, external-service, or telemetry variable, nor any of the UID, GID, or RADICALE_CONFIG_* variables the image's own entrypoint acts on.",
       "source": "apps/radicale/manifest.json"
     },
     {

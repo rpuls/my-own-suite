@@ -21,8 +21,8 @@ export type AiSource = {
   id: string;
   name: string;
   running: boolean;
-  // signIn: MOS gets the app's token by signing in with the owner's app password once.
-  token: null | { tokenPageUrl: string | null; configured: boolean; hint: string | null; signIn: boolean; verifiedAt: string | null };
+  // issued: the app's own package issues the token when AI tools are switched on, so the owner types nothing.
+  token: null | { tokenPageUrl: string | null; configured: boolean; hint: string | null; issued: boolean; verifiedAt: string | null };
   tools: AiTool[];
 };
 
@@ -91,12 +91,14 @@ export function aiRequest<T = AiStatus>(method: Method, path: string, fallback: 
   return request<T>(`/suite-manager/api/settings/ai${path}`, method, fallback, body);
 }
 
-// A password for an app that signs in once, otherwise a pasted token. Passwords are sent as typed.
+// A token pasted from an app whose package cannot issue one.
 export function saveSourceAccess(source: AiSource, secret: string) {
-  const path = `/sources/${encodeURIComponent(source.id)}`;
-  return source.token?.signIn
-    ? aiRequest('POST', `${path}/sign-in`, `MOS could not sign in to ${source.name}.`, { password: secret })
-    : aiRequest('PUT', `${path}/token`, 'The token could not be saved.', { token: secret.trim() });
+  return aiRequest('PUT', `/sources/${encodeURIComponent(source.id)}/token`, 'The token could not be saved.', { token: secret.trim() });
+}
+
+// Switching AI tools on for an app whose package issues the token itself.
+export function connectSource(source: AiSource) {
+  return aiRequest('POST', `/sources/${encodeURIComponent(source.id)}/connect`, `MOS could not let assistants into ${source.name}.`);
 }
 
 export type AiService = {

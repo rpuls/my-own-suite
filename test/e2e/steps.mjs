@@ -30,6 +30,7 @@ export const STEPS = {
   'ai-service': { arg: 'app', budgetMinutes: 20, describe: "Add a fake AI service on this machine in Settings and turn it on for the app, which restarts it; the app's own module makes the app ask it something as a user would, the request must reach it with the model and key, and the app is turned off and the service removed again." },
   update: { arg: 'app', budgetMinutes: 30, describe: 'Review and apply the update the app is offered, and wait until the new version runs.' },
   lifecycle: { arg: 'app', budgetMinutes: 15, describe: 'Stop the app, start it again, and wait until it runs.' },
+  password: { arg: 'app', budgetMinutes: 10, describe: "Set a new app password from the app's settings with the Suite Manager password: the app must take the new one and refuse the old, and is set back. An app that cannot reset must not offer it." },
   tiles: { arg: 'none', budgetMinutes: 6, describe: 'Every installed app tile on Homepage leads to that app on the current address.' },
   routes: { arg: 'none', budgetMinutes: 8, describe: 'Every installed app answers on its address without a server error.' },
   connect: { arg: 'none', budgetMinutes: 5, describe: 'Connect every installed app to the installed providers it can use.' },
@@ -41,6 +42,7 @@ export const STEPS = {
   takeover: { arg: 'none', budgetMinutes: 35, describe: "Find this run's latest disk backup beside a copy only another server's key opens: listed apart and locked, opened with that key but not changeable, and restoring from it makes this server that one, with its key and the drive." },
   'platform-update': { arg: 'wait', budgetMinutes: 50, describe: 'Apply the platform update the lab track offers. `platform-update:wait` waits up to 40 minutes for the track to move first.' },
   diagnostics: { arg: 'none', budgetMinutes: 8, describe: 'Export the diagnostics file and check it for leaked secrets, crashes and missing sections.' },
+  'account-leaks': { arg: 'none', budgetMinutes: 40, describe: 'Give every installed app whose account MOS created a random canary password (the install password for one that cannot take a new one), then search the whole server for them: files, docker inspect, process environments and command lines, the journal, and the diagnostics export. Any hit fails. Passwords are set back afterwards.' },
   marketing: { arg: 'none', budgetMinutes: 10, describe: 'Refresh the public site screenshots from the installed suite.' },
   compare: { arg: 'none', budgetMinutes: 5, describe: 'Pair every app screenshot taken earlier with the same one taken later; writes compare.html and compare.png.' },
   network: { arg: 'none', budgetMinutes: 2, describe: 'Check every host each app contacted, from the lab or in the browser, against the outbound list in its privacy review. The capture runs from the first step.' },
@@ -65,6 +67,7 @@ export function appGroup(app, catalog = []) {
 const each = (step, apps) => apps.map((id) => `${step}:${id}`);
 const offeringAi = (apps, catalog) => apps.filter((id) => catalog.find((item) => item.id === id)?.offersAiTools);
 const readingAiService = (apps, catalog) => apps.filter((id) => catalog.find((item) => item.id === id)?.readsAiService);
+const withAccount = (apps, catalog) => apps.filter((id) => catalog.find((item) => item.id === id)?.hasAccount);
 
 function installTogether(group) {
   return [...each('install', group), ...(group.length > 1 ? ['connect'] : []), ...each('app', group)];
@@ -78,7 +81,7 @@ export const NAMED_PATHS = {
   'app-cycle': {
     app: true,
     describe: 'One app on a clean lab: back up, install, use it and its AI features, restore, and prove the restore removed it.',
-    build: (app, catalog = []) => ['reset', 'owner', 'homepage', 'backup', `install:${app}`, `app:${app}`, ...each('ai-service', readingAiService([app], catalog)), 'tiles', 'routes', 'restore', 'homepage-check', `absent:${app}`, 'network', 'cleanup'],
+    build: (app, catalog = []) => ['reset', 'owner', 'homepage', 'backup', `install:${app}`, `app:${app}`, ...each('password', withAccount([app], catalog)), ...each('ai-service', readingAiService([app], catalog)), 'tiles', 'routes', 'restore', 'homepage-check', `absent:${app}`, 'network', 'cleanup'],
   },
   'app-dr': {
     app: true,
@@ -141,17 +144,19 @@ export const NAMED_PATHS = {
         ...secure.map((id) => `install:${id}`),
         'connect', 'marketing',
         ...plain.map((id) => `verify:${id}`),
+        ...each('password', withAccount(plain, catalog)),
         ...secure.map((id) => `app:${id}`),
+        ...each('password', withAccount(secure, catalog)),
         ...each('ai', offeringAi(apps, catalog)),
         ...each('ai-service', readingAiService(apps, catalog)),
-        'tiles', 'routes', 'diagnostics',
+        'tiles', 'routes', 'diagnostics', 'account-leaks',
         'restore', 'homepage-check', `installed:${first}`, 'cleanup',
       ];
     },
   },
 };
 
-const STEPS_NEEDING_HTTPS = new Set(['install', 'app', 'verify', 'ai-service', 'update', 'lifecycle']);
+const STEPS_NEEDING_HTTPS = new Set(['install', 'app', 'verify', 'ai-service', 'update', 'lifecycle', 'password']);
 const STEPS_WITH_DESTINATION = new Set(['backup', 'restore']);
 
 // A plain backup or restore goes where the lab keeps its backups: the bucket, on a lab with no backup disk.

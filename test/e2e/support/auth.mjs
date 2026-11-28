@@ -37,7 +37,7 @@ export async function ensureOwnerSession(page, env, entryUrl = '/suite-manager/'
     expect(await acceptTermsIfPending(page)).toBe(true);
     // A machine that generated its own server login, or holds an encrypted
     // disk, shows the handover page next; a lab with neither falls through.
-    await saveHandoverIfPending(page);
+    await settleSuiteManager(page);
     // Both gates deliberately leave the owner in Suite Manager, so navigate to Homepage.
     await gotoHomeDashboard(page, entryUrl);
     await expectSignedInApi(page, entryUrl);

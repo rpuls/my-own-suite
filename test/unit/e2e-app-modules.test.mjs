@@ -52,7 +52,7 @@ test('every catalog app ships an E2E module with a journey and a verify', async 
     const offersAiTools = fs.existsSync(path.join(repoRoot, 'apps', manifest.id, 'ai-tools.json'));
     if (offersAiTools) assert.equal(typeof module.ai, 'function', `apps/${manifest.id} offers AI tools, so its e2e module needs an ai()`);
     if (readsAiService(manifest)) assert.equal(typeof module.aiService, 'function', `apps/${manifest.id} reads \${ai.*}, so its e2e module needs an aiService()`);
-    for (const optional of ['ai', 'aiService', 'aiToken', 'landed', 'masks', 'secrets', 'setupValue']) {
+    for (const optional of ['account', 'ai', 'aiService', 'aiToken', 'landed', 'masks', 'secrets', 'setupValue', 'signsIn']) {
       if (optional in module) assert.equal(typeof module[optional], 'function', `apps/${manifest.id}/e2e ${optional} should be a function`);
     }
     for (const [shot, rank] of Object.entries(module.showcase || {})) {

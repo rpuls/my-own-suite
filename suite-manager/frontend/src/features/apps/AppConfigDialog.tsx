@@ -26,6 +26,8 @@ import { AdvancedPanel, Checkbox, Dialog, Notice, Row, RowAction, RowInput, RowS
 import { DriveChoice, driveChoiceLabel, folderList, useDriveChoice } from './DriveChoice';
 import { rowLine } from '../storage/model';
 import { ProgressSteps, setStep, type ProgressStep } from './ProgressSteps';
+import { accountProblem, type AccountRules } from './model';
+import { SetAppPasswordDialog } from './SetAppPasswordDialog';
 import type { AppStorage } from './types';
 import type { Owner } from '../setup/types';
 
@@ -199,6 +201,8 @@ function factValue(field: SetupField, stored: InstanceConfigEntry | undefined) {
 }
 
 export function AppConfigDialog({
+  account = null,
+  resetRules = null,
   appName,
   config,
   entries,
@@ -218,6 +222,10 @@ export function AppConfigDialog({
   webAddress,
   webAddressKind,
 }: {
+  // Set when MOS creates the app's first administrator and that account does not exist yet.
+  account?: AccountRules | null;
+  // Set for a running app whose package can set a new password.
+  resetRules?: AccountRules | null;
   appName: string;
   config: InstanceConfigEntry[];
   entries: OwnerEnvEntry[];
@@ -233,7 +241,7 @@ export function AppConfigDialog({
   installed: boolean;
   installing: boolean;
   onClose: () => void;
-  onInstall: (options: { config: Record<string, string>; drive: string | null; showOnHomepage: boolean }) => void;
+  onInstall: (options: { account?: { password: string }; config: Record<string, string>; drive: string | null; showOnHomepage: boolean }) => void;
   onSaved: () => Promise<void>;
   owner: Owner;
   packageId: string;
@@ -265,15 +273,23 @@ export function AppConfigDialog({
   const busy = saving || installing;
   // A Save that stays lit after a successful save reads as "not saved yet".
   const unsaved = submittedRows(rows) !== savedRows || (choosesDrive && Boolean(drive));
-  const ownerFields = fields.filter((field) => !field.generated);
+  const signInRules = account || resetRules;
+  const signInField = signInRules?.usernameField ? fields.find((field) => field.id === signInRules.usernameField) || null : null;
+  const ownerFields = fields.filter((field) => !field.generated && field !== signInField);
   const generatedFields = fields.filter((field) => field.generated);
   const storedFor = (id: string) => config.find((entry) => entry.key === id);
+  const [accountPassword, setAccountPassword] = useState('');
+  const [resettingPassword, setResettingPassword] = useState(false);
+  const resetName = resetRules?.usernameField ? String(storedFor(resetRules.usernameField)?.value ?? '') : '';
+  const signInName = signInField ? (installed ? String(storedFor(signInField.id)?.value ?? '') : setupConfig[signInField.id] || '') : '';
+  const signInProblem = account ? accountProblem(account, { password: accountPassword, username: signInName }) : null;
   // Nothing is collected once the values are stored, so nothing can be missing.
-  const canInstall = installed || (!requiredSetupMissing({ setup: { fields } }, setupConfig) && !driveMissing);
+  const canInstall = !signInProblem && (installed || (!requiredSetupMissing({ setup: { fields } }, setupConfig) && !driveMissing));
 
+  const asks = ownerFields.length > 0 || Boolean(account);
   const lede = installed
-    ? ownerFields.length ? '' : `Nothing to set. ${appName} looks after its own settings.`
-    : ownerFields.length ? `A few details before ${appName} starts.` : `Nothing to set up. ${appName} is ready to install as it is.`;
+    ? asks ? '' : `Nothing to set. ${appName} looks after its own settings.`
+    : asks ? `A few details before ${appName} starts.` : `Nothing to set up. ${appName} is ready to install as it is.`;
 
   // An instance exists but its runtime never came up: the values are already
   // stored, so there is nothing to fill in and the only thing left is to run
@@ -395,7 +411,7 @@ export function AppConfigDialog({
     }
   }
 
-  return <Dialog
+  return <><Dialog
     className="suite-app-config-dialog"
     footer={<>
       <button className="mos-btn mos-btn-ghost" disabled={busy} onClick={onClose} type="button">
@@ -403,7 +419,7 @@ export function AppConfigDialog({
       </button>
       {running
         ? <button className="mos-btn mos-btn-primary" disabled={busy || !unsaved} onClick={() => void save()} type="button">{saving ? 'Saving...' : 'Save'}</button>
-        : <button className="mos-btn mos-btn-primary" disabled={busy || !canInstall} onClick={() => onInstall({ config: { ...setupConfig }, drive: choosesDrive && drive ? drive : null, showOnHomepage: homepageAvailable && showOnHomepage })} type="button">{installing ? 'Installing...' : resuming ? 'Finish install' : 'Install'}</button>}
+        : <button className="mos-btn mos-btn-primary" disabled={busy || !canInstall} onClick={() => onInstall({ ...(account ? { account: { password: accountPassword } } : {}), config: { ...setupConfig }, drive: choosesDrive && drive ? drive : null, showOnHomepage: homepageAvailable && showOnHomepage })} type="button">{installing ? 'Installing...' : resuming ? 'Finish install' : 'Install'}</button>}
     </>}
     onClose={() => { if (!busy) onClose(); }}
     title={running ? `${appName} settings` : `Install ${appName}`}
@@ -465,6 +481,55 @@ export function AppConfigDialog({
             />
           </Row>;
         })}
+      </Rows>
+    </div> : null}
+
+    {account ? <div className="suite-app-config-group">
+      <p className="suite-app-config-group-title">Your sign-in for {appName}</p>
+      <Rows>
+        {signInField ? <Row
+          help={installed ? undefined : signInProblem?.field === 'username' && signInName ? signInProblem.message : splitFieldLabel(signInField.label).help || undefined}
+          key={signInField.id}
+          label={splitFieldLabel(signInField.label).label}
+          layout={installed ? undefined : 'stacked'}
+        >
+          {installed ? signInName : <RowInput
+            aria-label={signInField.label}
+            autoComplete="username"
+            disabled={busy}
+            onChange={(event) => { const { value } = event.currentTarget; setSetupConfig((current) => ({ ...current, [signInField.id]: value })); }}
+            spellCheck={false}
+            state={signInProblem?.field === 'username' ? 'missing' : 'filled'}
+            type={signInField.type === 'email' ? 'email' : 'text'}
+            value={signInName}
+          />}
+        </Row> : null}
+        <Row
+          help={signInProblem?.field === 'password' && accountPassword ? signInProblem.message : `At least ${account.minLength} characters. MOS sets it inside ${appName} and keeps no copy.`}
+          label="Password"
+          layout="stacked"
+        >
+          <RowInput
+            aria-label={`Password for ${appName}`}
+            autoComplete="new-password"
+            disabled={busy}
+            onChange={(event) => { const { value } = event.currentTarget; setAccountPassword(value); }}
+            state={signInProblem?.field === 'password' ? 'missing' : 'filled'}
+            type="password"
+            value={accountPassword}
+          />
+        </Row>
+      </Rows>
+    </div> : null}
+
+    {resetRules ? <div className="suite-app-config-group">
+      <Rows>
+        <Row help={`MOS cannot show your ${appName} password, but it can set a new one.`} label="Sign-in">
+          <RowTrailing>
+            <RowValue>{resetName || appName}</RowValue>
+            <RowAction disabled={busy} icon="key" label="Set a new password" onClick={() => setResettingPassword(true)} />
+          </RowTrailing>
+        </Row>
       </Rows>
     </div> : null}
 
@@ -617,5 +682,7 @@ export function AppConfigDialog({
     </p> : null}
 
     <ProgressSteps error={error} errorTitle={`${appName} settings need attention`} steps={steps} />
-  </Dialog>;
+  </Dialog>
+  {resettingPassword && resetRules ? <SetAppPasswordDialog appName={appName} onClose={() => setResettingPassword(false)} packageId={packageId} rules={resetRules} signInName={resetName} /> : null}
+  </>;
 }

@@ -618,6 +618,15 @@ const MIGRATIONS = [
     `,
     version: 26,
   },
+  {
+    // Set while an app's first administrator does not exist yet; null means claimed,
+    // which is what every app installed before accounts existed is.
+    name: 'app-awaiting-account',
+    sql: `
+      ALTER TABLE app_instances ADD COLUMN awaiting_account_since TEXT;
+    `,
+    version: 27,
+  },
 ];
 
 class OwnerAlreadyExistsError extends CodedError {
@@ -1168,6 +1177,7 @@ class SuiteManagerStore {
         status,
         update_recovery_error AS updateRecoveryError,
         update_recovery_state AS updateRecoveryState,
+        awaiting_account_since AS awaitingAccountSince,
         updated_at AS updatedAt
       FROM app_instances
       ORDER BY package_id
@@ -1199,11 +1209,16 @@ class SuiteManagerStore {
         status,
         update_recovery_error AS updateRecoveryError,
         update_recovery_state AS updateRecoveryState,
+        awaiting_account_since AS awaitingAccountSince,
         updated_at AS updatedAt
       FROM app_instances
       WHERE package_id = ?
     `).get(packageId);
     return row ? { ...row, enabled: row.enabled === 1 } : null;
+  }
+
+  markAppAccountClaimed({ at, instanceId }) {
+    this.database.prepare('UPDATE app_instances SET awaiting_account_since = NULL, updated_at = ? WHERE id = ?').run(at, instanceId);
   }
 
   getAppProjections(instanceId) {
@@ -1955,9 +1970,9 @@ class SuiteManagerStore {
           id, package_id, package_version, manifest_digest, status, enabled,
           display_name_snapshot, category_snapshot, created_at, updated_at, installed_at,
           package_digest, source_kind, source_repository, source_path, source_revision, source_trust,
-          snapshot_path, snapshot_state, privacy_status, privacy_posture, privacy_reviewed_at
+          snapshot_path, snapshot_state, privacy_status, privacy_posture, privacy_reviewed_at, awaiting_account_since
         )
-        VALUES (?, ?, ?, ?, 'installed', 1, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'installed', ?, ?, ?)
+        VALUES (?, ?, ?, ?, 'installed', 1, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'installed', ?, ?, ?, ?)
       `).run(
         instance.id,
         instance.packageId,
@@ -1978,6 +1993,7 @@ class SuiteManagerStore {
         instance.privacy?.status ?? null,
         instance.privacy?.posture ?? null,
         instance.privacy?.reviewedAt ?? null,
+        instance.awaitingAccount ? at : null,
       );
 
       for (const item of config) {

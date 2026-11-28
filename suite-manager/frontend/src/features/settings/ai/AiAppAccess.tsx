@@ -3,7 +3,7 @@ import { useEffect, useState } from 'react';
 import { Dialog, Icon, IconTile, Notice, Row, RowAction, RowTrailing, Rows } from '../../../components/ui';
 import { lowerFirst, whenWords } from '../../../lib/dates';
 import { SourceTokenDialog } from './AiParts';
-import { aiRequest, aiServiceRequest, LEVEL_OPTIONS, levelOf, saveSourceAccess, type AiClient, type AiService, type AiServiceApp, type AiServicesStatus, type AiSource, type AiStatus } from './model';
+import { aiRequest, aiServiceRequest, connectSource, LEVEL_OPTIONS, levelOf, saveSourceAccess, type AiClient, type AiService, type AiServiceApp, type AiServicesStatus, type AiSource, type AiStatus } from './model';
 import { placeWords } from './service-words';
 
 const ASSISTANTS_PATH = '/suite-manager/settings#set-ai';
@@ -91,29 +91,41 @@ export function AiAppAccess({ packageId }: { packageId: string }) {
 
   const tokenPath = source ? `/sources/${encodeURIComponent(source.id)}/token` : '';
   const savedAt = source?.token?.verifiedAt;
-  const signIn = Boolean(source?.token?.signIn);
-  const accessLabel = signIn ? `${source?.name} sign-in` : `${source?.name} access token`;
-  // Assistants keep their levels when an app drops MOS's sign-in, so this is where it is asked for again.
+  const issued = Boolean(source?.token?.issued);
+  const accessLabel = issued ? `${source?.name} key for AI tools` : `${source?.name} access token`;
+  // Assistants keep their levels when an app drops MOS's token, so this is where it is asked for again.
   const accessLost = Boolean(source?.token && !source.token.configured && allowed.length);
+  const removeToken = () => aiRequest('DELETE', tokenPath, 'The token could not be removed.');
+  // Switching off narrows access, so an issued token goes at once; switching on asks for nothing.
+  const replace = () => {
+    setError('');
+    if (issued && source) void change(() => connectSource(source), `MOS could not let assistants into ${source.name}.`);
+    else setReplacing(true);
+  };
+  const remove = () => {
+    setError('');
+    if (issued) void change(removeToken, 'The token could not be removed.');
+    else setRemoving(true);
+  };
   return <section className="suite-app-detail-section">
     <h3>AI</h3>
     <Rows lead>
       {source ? <AssistantsRow allowed={allowed} source={source} /> : null}
-      {source?.token?.configured ? <Row help={savedAt ? `${signIn ? 'Signed in' : 'Saved'} ${lowerFirst(whenWords(savedAt))}.` : 'Saved.'} label={accessLabel}>
+      {source?.token?.configured ? <Row help={savedAt ? `${issued ? `Issued by ${source.name}` : 'Saved'} ${lowerFirst(whenWords(savedAt))}.` : 'Saved.'} label={accessLabel}>
         <RowTrailing>
-          <RowAction disabled={busy} icon="key" label={signIn ? `Sign in to ${source.name} again` : `Replace the ${source.name} token`} onClick={() => { setError(''); setReplacing(true); }} />
-          <RowAction danger disabled={busy} icon="x" label={`Remove the ${source.name} token`} onClick={() => { setError(''); setRemoving(true); }} />
+          <RowAction disabled={busy} icon={issued ? 'refresh' : 'key'} label={issued ? `Issue a new ${source.name} key` : `Replace the ${source.name} token`} onClick={replace} />
+          <RowAction danger disabled={busy} icon="x" label={issued ? `Switch AI tools off for ${source.name}` : `Remove the ${source.name} token`} onClick={remove} />
         </RowTrailing>
       </Row> : null}
       {source && accessLost ? <Row help={`${source.name} no longer lets MOS in, so no assistant can use it right now.`} label={accessLabel}>
         <RowTrailing>
-          <RowAction disabled={busy} icon="key" label={signIn ? `Sign in to ${source.name} again` : `Add a ${source.name} token`} onClick={() => { setError(''); setReplacing(true); }} />
+          <RowAction disabled={busy} icon="key" label={issued ? `Let assistants into ${source.name} again` : `Add a ${source.name} token`} onClick={replace} />
         </RowTrailing>
       </Row> : null}
       {serviceApp && services ? <ServiceRow app={serviceApp} services={services.services} /> : null}
     </Rows>
     {error && !replacing ? <Notice title="Something went wrong" variant="error"><p>{error}</p></Notice> : null}
     {replacing && source ? <SourceTokenDialog busy={busy} error={error} onClose={() => setReplacing(false)} onSave={(secret) => void change(() => saveSourceAccess(source, secret), 'MOS could not connect to the app.')} source={source} /> : null}
-    {removing && source ? <RemoveTokenDialog allowed={allowed} busy={busy} onClose={() => setRemoving(false)} onRemove={() => void change(() => aiRequest('DELETE', tokenPath, 'The token could not be removed.'), 'The token could not be removed.')} source={source} /> : null}
+    {removing && source ? <RemoveTokenDialog allowed={allowed} busy={busy} onClose={() => setRemoving(false)} onRemove={() => void change(removeToken, 'The token could not be removed.')} source={source} /> : null}
   </section>;
 }

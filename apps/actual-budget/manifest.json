@@ -4,7 +4,7 @@
   "name": "Actual Budget",
   "version": "0.2.3",
   "appVersion": "26.11.0",
-  "minimumMosVersion": "0.21.0",
+  "minimumMosVersion": "0.24.0",
   "requirements": {
     "https": true
   },
@@ -15,7 +15,8 @@
     "screenshots/budget.png",
     "screenshots/transactions.png",
     "screenshots/reports.png",
-    "screenshots/schedules.png"
+    "screenshots/schedules.png",
+    "mos-account"
   ],
   "catalog": {
     "description": "Actual Budget asks one question at the start of every month: what is this money for? You hand out what is actually in your accounts across categories - rent, food, the car, the trip you keep postponing - and everything you spend afterwards is measured against the amount you set aside. Overspend somewhere and you decide what it comes out of, so the budget always adds up to money you really have. All of it runs on your own server: your salary, your balances and your spending stay there, and no bank is connected unless you set that up yourself.",
@@ -96,6 +97,12 @@
       "docs": "https://actualbudget.org/docs/",
       "repository": "https://github.com/actualbudget/actual"
     }
+  },
+  "account": {
+    "service": "actual",
+    "command": [
+      "/usr/local/bin/mos-account"
+    ]
   },
   "resources": {
     "services": {

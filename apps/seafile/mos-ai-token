@@ -1,0 +1,24 @@
+#!/bin/sh
+# MOS AI token command. issue: {username} -> {token}. revoke: {username, token} -> {result: revoked}.
+case "${1:-}" in issue|revoke) ;; *) echo '{"error":"failed","detail":"usage: mos-ai-token issue|revoke"}'; exit 1 ;; esac
+exec /usr/local/lib/mos/mos-seahub "VERB = '$1'
+"'
+import json, sys
+from seaserv import ccnet_api
+from seahub.api2.models import Token
+from seahub.profile.models import Profile
+
+def answer(**fields):
+    print(json.dumps(fields))
+    sys.exit(0 if "error" not in fields else 1)
+
+account = json.loads(sys.stdin.readline())
+email = str(account.get("username", "")).strip().lower()
+username = Profile.objects.get_username_by_contact_email(email) or email
+if VERB == "issue":
+    if ccnet_api.get_emailuser(username) is None:
+        answer(error="failed", detail="no such user")
+    answer(token=Token.objects.get_or_create(user=username)[0].key)
+Token.objects.filter(key=str(account.get("token", ""))).delete()
+answer(result="revoked")
+'

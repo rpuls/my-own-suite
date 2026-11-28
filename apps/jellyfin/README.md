@@ -3,7 +3,6 @@
 ## Environment Variables
 
 - `JELLYFIN_PUBLISHEDSERVERURL`: Projected from the app public URL, so clients that discover the server are told its HTTPS address. .NET reads Jellyfin's settings case-insensitively, which is why the upper-case name the manifest requires still applies.
-- `MOS_ADMIN_NAME`, `MOS_ADMIN_PASSWORD`: The administrator the package creates on first start, from the two setup fields. The password field is marked `forgetAfterStart`, so `MOS_ADMIN_PASSWORD` is set only until a start first passes the health check; every later start runs without it and uses the API key instead.
 - `MOS_LIBRARIES`: The libraries the package creates, as `Name|collection type|container path` entries separated by `;`. Each must match a folder under `storage` in the manifest.
 
 ## Volumes And Persistence
@@ -21,17 +20,15 @@ Because the mounts are read-only, every library is created with `SaveLocalMetada
 
 ## First Start
 
-Jellyfin creates its administrator and libraries only through its API, against `http://127.0.0.1:8096`. MOS restarts the container and forgets the password as soon as the health check passes, so when `/config/mos-api-key` is missing and `MOS_ADMIN_PASSWORD` is set, `entrypoint.sh` first runs a private start that the health check cannot reach:
+Jellyfin creates its administrator and libraries only through its API, against `http://127.0.0.1:8096`. It starts once and answers `/health` with its first-run wizard still open, so its address shows MOS's "being set up" page until the wizard is done. Then the app agent runs [mos-account](./mos-account) inside the container, with the owner's sign-in name and password as one JSON line on stdin:
 
-1. Sets `LocalNetworkAddresses` in `network.xml` to `127.0.0.1`, so Jellyfin listens on the container's loopback only, and starts it.
-2. Waits for `/System/Info/Public`, which answers only once the API is up (`/health` answers earlier).
-3. If `StartupWizardCompleted` is false, finishes the wizard with `MOS_ADMIN_NAME` and `MOS_ADMIN_PASSWORD`.
-4. Signs in and creates an API key named `MOS`, kept in `/config/mos-api-key` (mode 0600), so later starts work without the password, also after the owner changes it.
-5. Stops that server and sets `LocalNetworkAddresses` back to empty. Every start also clears a loopback-only binding an interrupted private start left behind.
+1. If `StartupWizardCompleted` is false, finishes the wizard as the owner.
+2. Signs in and creates an API key named `MOS`, kept in `/config/mos-api-key` (mode 0600), so later starts work without the password, also after the owner changes it.
+3. Sets that user's password through the key (creating an administrator if the name changed), and adds the libraries below.
 
-If the wizard cannot be finished, the container exits instead of offering an unclaimed wizard, so health never passes and MOS keeps the password for the next attempt. If only the key fails, as on an existing server whose password has changed, the wrapper logs it and starts Jellyfin without managing libraries. A start with neither the key nor the password logs one `MOS:` line and does the same.
+The password reaches curl in the request body on stdin and the key through a pipe, so neither is ever on a command line. Run again with a new password, the same steps are how MOS resets it: an API key acts as an administrator, so no current password is asked. A start without the key logs nothing and leaves the libraries alone.
 
-Jellyfin then starts on the network, and a background job uses the key to:
+On every start with the key, a background job uses it to:
 
 1. Add a library for each `MOS_LIBRARIES` entry whose path is mounted and not yet a library, with realtime monitoring on.
 2. Call `POST /Library/Refresh` on every start. MOS restarts the container when the drive is plugged back in, so files copied onto it elsewhere are found then; while the drive is attached, Jellyfin's file watcher picks up changes itself.
@@ -47,3 +44,15 @@ Before the server starts, the wrapper also sets `KnownProxies` in `/config/confi
 ## Transcoding
 
 MOS grants containers no device access, so there is no hardware acceleration: transcoding runs on the CPU with the bundled `jellyfin-ffmpeg`. Clients that play the file directly use no CPU for it.
+
+## Manageability
+
+The best way MOS has for each need, from the four it may use: a setting declared at start, a command the package ships, an API call with a key the app issued, and an API call with a password the owner typed once (only ever inside a package command).
+
+| Need | Best way |
+| --- | --- |
+| Settings | A setting declared at start |
+| First account | A command the package ships, which signs in once to mint its own key |
+| Storage | A setting declared at start; the libraries through the key in the volume |
+| Password reset | A command the package ships, through the key in the volume |
+| AI token | None: no AI tools |

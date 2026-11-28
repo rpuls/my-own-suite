@@ -235,7 +235,7 @@ export function AppsScreen({ owner }: { owner: Owner }) {
     }
   }
 
-  async function performInstall(app: AppPackageSummary, options: { config?: Record<string, string>; drive?: string | null; showOnHomepage?: boolean } = {}) {
+  async function performInstall(app: AppPackageSummary, options: { account?: { password: string }; config?: Record<string, string>; drive?: string | null; showOnHomepage?: boolean } = {}) {
     const setupConfig = options.config || {};
     // Resuming an install asks for nothing: its settings were stored the first time.
     const canInstall = app.validation.valid && !app.packageErrors?.length && (Boolean(app.instance) || !requiredSetupMissing(app, setupConfig));
@@ -253,7 +253,7 @@ export function AppsScreen({ owner }: { owner: Owner }) {
       if (external) {
         await postJson('/suite-manager/api/apps/sources/install', { config: setupConfig, packageId: app.id, url: external.repository }, `Unable to prepare ${app.name}.`);
       }
-      await postJson(`/suite-manager/api/apps/packages/${encodeURIComponent(app.id)}/install-job`, { config: setupConfig, drive: options.drive || null, showOnHomepage }, `Unable to install ${app.name}.`);
+      await postJson(`/suite-manager/api/apps/packages/${encodeURIComponent(app.id)}/install-job`, { ...(options.account ? { account: options.account } : {}), config: setupConfig, drive: options.drive || null, showOnHomepage }, `Unable to install ${app.name}.`);
     } catch (caught) {
       setInstallError(caught instanceof Error ? caught.message : `Unable to install ${app.name}.`);
     } finally {

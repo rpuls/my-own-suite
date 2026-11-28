@@ -2,9 +2,9 @@
   "manifestVersion": 1,
   "id": "stirling-pdf",
   "name": "Stirling PDF",
-  "version": "0.2.7",
+  "version": "0.2.8",
   "appVersion": "2.10.0",
-  "minimumMosVersion": "0.20.0",
+  "minimumMosVersion": "0.24.0",
   "summary": "Merge, split, sign and redact PDFs without uploading them to a stranger's website.",
   "category": "office",
   "icon": "icon.png",
@@ -13,7 +13,8 @@
     "screenshots/workspace.png",
     "screenshots/merge.png",
     "screenshots/redact.png",
-    "screenshots/ocr.png"
+    "screenshots/ocr.png",
+    "mos-account"
   ],
   "catalog": {
     "description": "Stirling PDF gives you a private toolbox for everyday document work: merge, split, compress, convert, OCR, sign, redact, and automate PDFs without uploading them to random websites.",
@@ -96,6 +97,28 @@
       "docs": "https://docs.stirlingpdf.com/",
       "repository": "https://github.com/Stirling-Tools/Stirling-PDF"
     }
+  },
+  "setup": {
+    "fields": [
+      {
+        "id": "adminUsername",
+        "type": "text",
+        "label": "Stirling PDF username",
+        "required": true,
+        "default": "${owner.email}"
+      }
+    ]
+  },
+  "account": {
+    "service": "stirling-pdf",
+    "command": [
+      "/usr/local/bin/mos-account"
+    ],
+    "username": {
+      "field": "adminUsername",
+      "pattern": "[A-Za-z0-9][A-Za-z0-9@._+-]{1,48}[A-Za-z0-9]|[^\\s@]+@[^\\s@]+\\.[^\\s@]+"
+    },
+    "reset": false
   },
   "resources": {
     "services": {

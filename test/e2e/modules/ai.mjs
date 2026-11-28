@@ -36,14 +36,13 @@ function mcpClient(gateway, mcpUrl, token) {
   };
 }
 
-// An app that keeps its own sign-in gets its token from the app's module, once, or
-// MOS signs in with the owner password the module knows.
+// An app that keeps its own sign-in has its token issued by its package when AI tools
+// are switched on, or, for a package that cannot, gets one from the app's module.
 async function giveSourceToken(ctx, id, module, source, gateway) {
   if (!source.token || source.token.configured) return;
-  if (source.token.signIn) {
-    if (typeof module.aiPassword !== 'function') throw new Error(`apps/${id}/e2e/index.mjs exports no aiPassword(), and MOS signs in to ${source.name} with its owner's password.`);
-    await test.step(`sign MOS in to ${source.name} with the owner password`, async () => {
-      await apiJson(ctx.page, `${AI_API}/sources/${encodeURIComponent(id)}/sign-in`, send('POST', { password: module.aiPassword({ env: ctx.env }) }));
+  if (source.token.issued) {
+    await test.step(`switch AI tools on for ${source.name}`, async () => {
+      await apiJson(ctx.page, `${AI_API}/sources/${encodeURIComponent(id)}/connect`, send('POST'));
     });
     return;
   }
@@ -79,7 +78,7 @@ export async function ai(ctx, id) {
   try {
     await giveSourceToken(ctx, id, module, source, gateway);
     await test.step('connect a scripted assistant with See and do', async () => {
-      client = await apiJson(ctx.page, `${AI_API}/clients`, send('POST', { name: `MOS E2E ${Date.now().toString(36)}`, preset: 'other' }));
+      client = await apiJson(ctx.page, `${AI_API}/clients`, send('POST', { name: `MOS E2E ${Date.now().toString(36)}`, ownerPassword: ctx.env.owner.password, preset: 'other' }));
       await apiJson(ctx.page, `${AI_API}/clients/${encodeURIComponent(client.client.id)}/levels/${encodeURIComponent(id)}`, send('PUT', { level: 'act' }));
     });
     status = await apiJson(ctx.page, AI_API);

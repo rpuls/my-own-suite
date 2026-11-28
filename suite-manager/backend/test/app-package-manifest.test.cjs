@@ -55,7 +55,8 @@ test('Stirling PDF package is discoverable and validates as the first boring app
   assert.equal(stirling.manifest.manifestVersion, 1);
   assert.equal(stirling.manifest.name, 'Stirling PDF');
   assert.equal(stirling.manifest.category, 'office');
-  assert.equal(stirling.manifest.setup, undefined);
+  assert.deepEqual(stirling.manifest.setup.fields.map((field) => field.id), ['adminUsername']);
+  assert.deepEqual({ field: stirling.manifest.account.username.field, reset: stirling.manifest.account.reset }, { field: 'adminUsername', reset: false });
   assert.ok(stirling.manifest.catalog.tags.includes('adobe-acrobat-alternative'));
   assert.equal(stirling.manifest.resources.services['stirling-pdf'].internalPort, 8080);
   assert.deepEqual(validateAppPackageManifest(stirling.manifest, { packageDir: stirling.packageDir }), []);
@@ -86,7 +87,8 @@ test('Radicale package is discoverable and declares user-supplied credentials ge
 
   assert.ok(radicale);
   assert.equal(radicale.manifest.name, 'Radicale');
-  assert.equal(radicale.manifest.setup.fields.length, 6);
+  assert.equal(radicale.manifest.setup.fields.length, 5);
+  assert.deepEqual({ field: radicale.manifest.account.username.field, maxBytes: radicale.manifest.account.password.maxBytes }, { field: 'adminUsername', maxBytes: 72 });
   assert.deepEqual(radicale.manifest.setup.fields.map((field) => ({
     id: field.id,
     generated: Boolean(field.generated),
@@ -96,7 +98,6 @@ test('Radicale package is discoverable and declares user-supplied credentials ge
   })), [
     { generated: false, id: 'adminUsername', required: true, secret: false, type: 'text' },
     { generated: false, id: 'calendarName', required: true, secret: false, type: 'text' },
-    { generated: false, id: 'adminPassword', required: true, secret: true, type: 'password' },
     { generated: true, id: 'icalToken', required: true, secret: true, type: 'password' },
     { generated: true, id: 'aiKey', required: true, secret: true, type: 'password' },
     { generated: true, id: 'servicePassword', required: true, secret: true, type: 'password' },
@@ -128,7 +129,8 @@ test('Seafile package is discoverable and declares a multi-service core package 
   assert.deepEqual(seafile.manifest.resources.services.seafile.volumes, ['data:/shared']);
   assert.deepEqual(seafile.manifest.resources.services['seafile-mysql'].volumes, ['mysql-data:/var/lib/mysql']);
   assert.equal(seafile.manifest.resources.services['seafile-valkey'].internalPort, 6379);
-  assert.equal(seafile.manifest.setup.fields.length, 6);
+  assert.equal(seafile.manifest.setup.fields.length, 5);
+  assert.equal(seafile.manifest.account.username.field, 'adminEmail');
   assert.deepEqual(seafile.manifest.setup.fields.map((field) => ({
     id: field.id,
     generated: Boolean(field.generated),
@@ -137,7 +139,6 @@ test('Seafile package is discoverable and declares a multi-service core package 
     type: field.type,
   })), [
     { generated: false, id: 'adminEmail', required: true, secret: false, type: 'email' },
-    { generated: false, id: 'adminPassword', required: true, secret: true, type: 'password' },
     { generated: true, id: 'mysqlRootPassword', required: true, secret: true, type: 'password' },
     { generated: true, id: 'mysqlUserPassword', required: true, secret: true, type: 'password' },
     { generated: true, id: 'jwtPrivateKey', required: true, secret: true, type: 'password' },
@@ -242,7 +243,8 @@ test('Immich package is discoverable and declares its heavy multi-service stack 
   assert.equal(immich.manifest.homepage.icon, 'immich');
   assert.equal(immich.manifest.routes[0].service, 'immich-server');
   assert.equal(immich.manifest.health.url, 'http://immich-server:2283/api/server/ping');
-  assert.deepEqual(immich.manifest.setup.fields.map((field) => field.id), ['adminEmail', 'adminPassword', 'postgresPassword', 'jwtSecret']);
+  assert.deepEqual(immich.manifest.setup.fields.map((field) => field.id), ['adminEmail', 'postgresPassword', 'jwtSecret']);
+  assert.deepEqual({ field: immich.manifest.account.username.field, service: immich.manifest.account.service }, { field: 'adminEmail', service: 'immich-server' });
   assert.deepEqual(immich.manifest.storage.folders, [{ name: 'Photos', path: '/media/photos', service: 'immich-server' }]);
   assert.equal(immich.manifest.storage.required, false);
   assert.equal(immich.manifest.storage.label, 'External photo library');

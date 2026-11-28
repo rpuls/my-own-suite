@@ -12,6 +12,7 @@ const { SMTP_TEMPLATE_KEYS } = require('../../../../shared/smtp-contract.cjs');
 const { AI_TEMPLATE_KEYS } = require('../ai/ai-service-values.cjs');
 const { AI_TOOLS_FILENAME, TOOL_NAME_PATTERN, readAiToolsFile, validateAiTools } = require('./ai-tools-file.cjs');
 const { PACKAGE_TESTS_DIR, compareSemver } = require('./package-contracts.cjs');
+const { commandShaped } = require('../../../../shared/app-account-contract.cjs');
 
 const APP_ID_PATTERN = /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/u;
 const FIELD_ID_PATTERN = /^[a-z][a-z0-9]*(?:[A-Z][a-z0-9]*)*$/u;
@@ -106,10 +107,48 @@ function validateSetupSemantics(manifest, errors) {
     if (field.type === 'boolean' && field.default !== undefined && !['false', 'true'].includes(field.default)) {
       errors.push(`${prefix}.default must be "true" or "false" for a boolean field.`);
     }
-    if (field.forgetAfterStart !== undefined && (typeof field.forgetAfterStart !== 'boolean' || (field.forgetAfterStart && field.secret !== true))) {
-      errors.push(`${prefix}.forgetAfterStart is true or false, and only a secret field can be forgotten.`);
+  }
+}
+
+function validRegExp(source) {
+  try {
+    new RegExp(source, 'u');
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+function validateAccountSemantics(manifest, errors) {
+  const account = manifest.account;
+  if (account === undefined) return;
+  if (!isRecord(account)) {
+    errors.push('account must be an object when present.');
+    return;
+  }
+  if (!serviceIdsOf(manifest).has(account.service)) errors.push('account.service must name a service the package declares.');
+  const command = account.command;
+  if (!isStringArray(command) || !command.length || !path.posix.isAbsolute(command[0]) || command[0].split('/').includes('..')) {
+    errors.push('account.command must be a list of strings whose first is an absolute path.');
+  } else if (command.some((part) => part.includes('${'))) {
+    errors.push('account.command must not contain ${...} templates.');
+  }
+  if (account.username !== undefined) {
+    if (!isRecord(account.username)) {
+      errors.push('account.username must be an object when present.');
+    } else {
+      const { field: fieldId, pattern } = account.username;
+      const field = fieldId === undefined ? null : setupFieldsOf(manifest).find((candidate) => candidate.id === fieldId);
+      if (fieldId !== undefined && (!field || field.secret === true)) errors.push('account.username.field must name a non-secret setup field.');
+      if (pattern !== undefined && (typeof pattern !== 'string' || !validRegExp(pattern))) errors.push('account.username.pattern must be a regular expression.');
     }
   }
+  if (account.password !== undefined) {
+    const limits = isRecord(account.password) ? account.password : null;
+    const positive = (value) => value === undefined || (Number.isInteger(value) && value > 0);
+    if (!limits || !positive(limits.minLength) || !positive(limits.maxBytes)) errors.push('account.password limits must be positive whole numbers.');
+  }
+  if (account.reset !== undefined && typeof account.reset !== 'boolean') errors.push('account.reset must be true or false.');
 }
 
 function validateResourceSemantics(manifest, packageDir, errors) {
@@ -268,8 +307,7 @@ function templateRulesFor(manifest) {
   const configIds = new Set(fields.filter((field) => field.secret !== true).map((field) => String(field.id)));
   const secretIds = new Set(fields.filter((field) => field.secret === true).map((field) => String(field.id)));
   const exportIds = new Set(Object.keys(isRecord(manifest.exports) ? manifest.exports : {}));
-  const forgottenIds = new Set(fields.filter((field) => field.secret === true && field.forgetAfterStart === true).map((field) => String(field.id)));
-  return { configIds, exportIds, forgottenIds, secretIds };
+  return { configIds, exportIds, secretIds };
 }
 
 function checkTemplateString(value, location, rules, errors) {
@@ -288,8 +326,6 @@ function checkTemplateString(value, location, rules, errors) {
       errors.push(`${location.label} references \${config.${rest}}, which is not a declared non-secret setup field.`);
     } else if (namespace === 'secret' && !rules.secretIds.has(rest)) {
       errors.push(`${location.label} references \${secret.${rest}}, which is not a declared secret setup field.`);
-    } else if (namespace === 'secret' && rules.forgottenIds?.has(rest) && !location.serviceEnv) {
-      errors.push(`${location.label} references \${secret.${rest}}, which MOS forgets after the first start, so only a service's env may read it.`);
     } else if (namespace === 'app' && !APP_KEYS.has(rest)) {
       errors.push(`${location.label} references \${app.${rest}}; supported app keys are ${[...APP_KEYS].sort().join(', ')}.`);
     } else if (namespace === 'owner' && !OWNER_KEYS.has(rest)) {
@@ -346,7 +382,7 @@ function validateTemplates(manifest, errors) {
   for (const [serviceId, service] of Object.entries(services)) {
     if (!isRecord(service) || !isRecord(service.env)) continue;
     for (const [key, value] of Object.entries(service.env)) {
-      checkTemplateString(value, { allowed: serviceEnv, label: `resources.services.${serviceId}.env.${key}`, serviceEnv: true }, rules, errors);
+      checkTemplateString(value, { allowed: serviceEnv, label: `resources.services.${serviceId}.env.${key}` }, rules, errors);
     }
   }
 
@@ -412,7 +448,7 @@ const MCP_PATH_PATTERN = /^\/[A-Za-z0-9._~/-]{0,200}$/u;
 // itself, so no owner ever has to type it and no AI ever sees it.
 function validatePackageSecretAuth(manifest, auth, prefix, errors) {
   const field = setupFieldsOf(manifest).find((candidate) => candidate?.id === auth.secret);
-  if (!field || field.secret !== true || !isRecord(field.generated) || field.forgetAfterStart === true) {
+  if (!field || field.secret !== true || !isRecord(field.generated)) {
     errors.push(`${prefix}.auth.secret must name a generated secret setup field.`);
   }
 }
@@ -431,11 +467,14 @@ function validateMcpExport(manifest, capability, prefix, errors) {
     errors.push(`${prefix}.auth.kind must be one of: ${[...MCP_AUTH_KINDS].join(', ')}.`);
     return;
   }
+  if (capability.auth.token !== undefined) {
+    const token = capability.auth.token;
+    if (!isRecord(token) || !serviceIdsOf(manifest).has(token.service) || !commandShaped(token.issue) || !commandShaped(token.revoke)) {
+      errors.push(`${prefix}.auth.token must name a declared service and give issue and revoke commands, each a list of strings whose first is an absolute path, with no templates.`);
+    }
+  }
   if (capability.auth.kind === 'package-secret') {
     validatePackageSecretAuth(manifest, capability.auth, prefix, errors);
-    if (capability.auth.signIn !== undefined && (typeof capability.auth.signIn !== 'string' || !MCP_PATH_PATTERN.test(capability.auth.signIn) || capability.auth.signIn.split('/').includes('..'))) {
-      errors.push(`${prefix}.auth.signIn must be an absolute path such as /sign-in when present.`);
-    }
     return;
   }
   if (capability.auth.hint !== undefined && (!hasText(capability.auth.hint) || capability.auth.hint.length > 200)) {
@@ -630,6 +669,7 @@ function validateManifestSemantics(manifest, { packageDir = null } = {}) {
   validatePackageFiles(manifest, packageDir, errors);
   validateIconSemantics(manifest, packageDir, errors);
   validateSetupSemantics(manifest, errors);
+  validateAccountSemantics(manifest, errors);
   validateResourceSemantics(manifest, packageDir, errors);
   validateStorageSemantics(manifest, errors);
   validateRouteSemantics(manifest, errors);

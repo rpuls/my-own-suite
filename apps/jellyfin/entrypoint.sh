@@ -1,12 +1,10 @@
 #!/bin/bash
 set -uo pipefail
 
-# MOS package wrapper. Jellyfin creates its administrator and its libraries only
-# through its own API. MOS forgets the administrator password once the health
-# check first passes, so the steps that need it (the first-run wizard and an API
-# key) run first on a server only loopback can reach. A background job then uses
-# the key to add a library for each folder MOS mounted and to ask for a scan on
-# every start, which is how files copied while the drive was away are found.
+# MOS package wrapper. The administrator and the API key in KEY_FILE are made by
+# mos-account, which MOS runs once Jellyfin is healthy. On every start with that
+# key, a background job adds a library for each folder MOS mounted and asks for a
+# scan, which is how files copied while the drive was away are found.
 
 API=http://127.0.0.1:8096
 KEY_FILE=/config/mos-api-key
@@ -15,10 +13,6 @@ CLIENT='MediaBrowser Client="MOS", Device="MOS", DeviceId="mos-package", Version
 TOKEN=''
 
 log() { echo "MOS: $*"; }
-
-json_string() {
-  printf '"%s"' "$(printf '%s' "$1" | sed 's/\\/\\\\/g; s/"/\\"/g')"
-}
 
 api() {
   local method=$1 path=$2
@@ -38,33 +32,6 @@ wait_for_server() {
     sleep 2
   done
   return 1
-}
-
-wizard_completed() {
-  api GET /System/Info/Public | grep -q '"StartupWizardCompleted":true'
-}
-
-finish_wizard() {
-  wizard_completed && return 0
-  api POST /Startup/Configuration '{"UICulture":"en-US","MetadataCountryCode":"US","PreferredMetadataLanguage":"en"}' \
-    && api GET /Startup/User >/dev/null \
-    && api POST /Startup/User "{\"Name\":$(json_string "$MOS_ADMIN_NAME"),\"Password\":$(json_string "$MOS_ADMIN_PASSWORD")}" \
-    && api POST /Startup/RemoteAccess '{"EnableRemoteAccess":true,"EnableAutomaticPortMapping":false}' \
-    && api POST /Startup/Complete \
-    && log "created the administrator $MOS_ADMIN_NAME"
-}
-
-# An API key outlives the owner changing their password, which the login from
-# install would not.
-mint_api_key() {
-  local session
-  session=$(api POST /Users/AuthenticateByName "{\"Username\":$(json_string "$MOS_ADMIN_NAME"),\"Pw\":$(json_string "$MOS_ADMIN_PASSWORD")}") || return 1
-  TOKEN=$(printf '%s' "$session" | sed -n 's/.*"AccessToken":"\([^"]*\)".*/\1/p')
-  [ -n "$TOKEN" ] || return 1
-  api POST '/Auth/Keys?app=MOS' || return 1
-  TOKEN=$(api GET /Auth/Keys | sed -n 's/.*"AccessToken":"\([0-9a-f]*\)","DeviceId":"[^"]*","AppName":"MOS".*/\1/p')
-  [ -n "$TOKEN" ] || return 1
-  (umask 077 && printf '%s' "$TOKEN" > "$KEY_FILE")
 }
 
 sign_in() {
@@ -107,47 +74,6 @@ trust_caddy() {
   fi
 }
 
-bind_to_loopback() {
-  local only='<LocalNetworkAddresses><string>127.0.0.1</string></LocalNetworkAddresses>'
-  [ -f "$NETWORK_FILE" ] || printf '<?xml version="1.0" encoding="utf-8"?>\n<NetworkConfiguration>\n</NetworkConfiguration>\n' > "$NETWORK_FILE"
-  if grep -q '<LocalNetworkAddresses' "$NETWORK_FILE"; then
-    sed -zi "s#<LocalNetworkAddresses */>\|<LocalNetworkAddresses>.*</LocalNetworkAddresses>#$only#" "$NETWORK_FILE"
-  else
-    sed -i "s#</NetworkConfiguration>#  $only\n</NetworkConfiguration>#" "$NETWORK_FILE"
-  fi
-}
-
-# Also clears the binding a stopped private start left behind; nobody binds the
-# container to loopback alone on purpose, since Caddy could not reach it.
-bind_to_network() {
-  [ -f "$NETWORK_FILE" ] && sed -zi 's#<LocalNetworkAddresses>\s*<string>127\.0\.0\.1</string>\s*</LocalNetworkAddresses>#<LocalNetworkAddresses />#' "$NETWORK_FILE"
-  return 0
-}
-
-# Without an administrator the real start would offer the first-run wizard to
-# anyone, so that failure stops the container and MOS keeps the password.
-set_up_privately() {
-  local server outcome=0
-  bind_to_loopback
-  /jellyfin/jellyfin "$@" &
-  server=$!
-  trap 'kill -TERM "$server" 2>/dev/null; exit 143' TERM INT
-  if ! wait_for_server "$server"; then
-    log 'Jellyfin did not answer during first-run setup'
-    outcome=1
-  elif ! finish_wizard || ! wizard_completed; then
-    log 'could not finish the first-run setup; retried at the next start'
-    outcome=1
-  elif ! mint_api_key; then
-    log 'could not sign in with the administrator login from install; libraries are left as they are'
-  fi
-  kill -TERM "$server" 2>/dev/null
-  wait "$server"
-  trap - TERM INT
-  bind_to_network
-  return "$outcome"
-}
-
 provision() {
   wait_for_server "$1" || { log 'Jellyfin did not answer; libraries are retried at the next start'; return; }
   sign_in || { log "Jellyfin refused the API key in $KEY_FILE; libraries are left as they are"; return; }
@@ -156,14 +82,6 @@ provision() {
 }
 
 trust_caddy
-bind_to_network
-if [ ! -s "$KEY_FILE" ]; then
-  if [ -n "${MOS_ADMIN_PASSWORD:-}" ]; then
-    set_up_privately "$@" || exit 1
-  else
-    log "no API key in $KEY_FILE and no administrator password to make one; libraries are left as they are"
-  fi
-fi
 
 # Bash stays PID 1 instead of exec'ing Jellyfin, which reaps nothing, so the
 # finished setup job does not linger as a zombie. A stop is passed on to Jellyfin.

@@ -81,17 +81,17 @@
         "label": "Jellyfin username. You sign in with it in Jellyfin, on the TV and in the Jellyfin app.",
         "required": true,
         "default": "${owner.email}"
-      },
-      {
-        "id": "adminPassword",
-        "type": "password",
-        "label": "Jellyfin administrator password",
-        "required": true,
-        "secret": true,
-        "forgetAfterStart": true,
-        "redactedLabel": "Jellyfin administrator password"
       }
     ]
+  },
+  "account": {
+    "service": "jellyfin",
+    "command": [
+      "/usr/local/bin/mos-account"
+    ],
+    "username": {
+      "field": "adminName"
+    }
   },
   "resources": {
     "services": {
@@ -100,8 +100,6 @@
         "internalPort": 8096,
         "env": {
           "JELLYFIN_PUBLISHEDSERVERURL": "${app.publicUrl}",
-          "MOS_ADMIN_NAME": "${config.adminName}",
-          "MOS_ADMIN_PASSWORD": "${secret.adminPassword}",
           "MOS_LIBRARIES": "Movies|movies|/media/movies;Series|tvshows|/media/series"
         },
         "volumes": [
@@ -184,5 +182,8 @@
     "backupRequired": true,
     "downtime": "brief",
     "rollback": "safe"
-  }
+  },
+  "packageFiles": [
+    "mos-account"
+  ]
 }

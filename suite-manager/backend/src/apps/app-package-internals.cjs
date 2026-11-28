@@ -321,6 +321,7 @@ function publicEnv(envRows = []) {
 function publicInstance(instance, projections = [], configRows = [], envRows = []) {
   if (!instance) return null;
   return {
+    awaitingAccount: Boolean(instance.awaitingAccountSince),
     config: publicConfig(configRows),
     enabled: instance.enabled,
     env: publicEnv(envRows),

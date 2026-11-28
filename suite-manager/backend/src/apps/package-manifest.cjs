@@ -11,6 +11,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 
 const { CodedError } = require('../../../../shared/coded-error.cjs');
+const { accountOf } = require('../../../../shared/app-account-contract.cjs');
 const { readAiToolsFile } = require('./ai-tools-file.cjs');
 const { validateManifestStructure } = require('./manifest-schema.cjs');
 const { declaredHostRequirements } = require('./host-requirements.cjs');
@@ -208,6 +209,7 @@ function publicPackageSummary(manifest, validationErrors = []) {
     })) : [],
     services,
     storage: publicStorage(manifest.storage),
+    account: publicAccount(manifest),
     setup: {
       fieldCount: Array.isArray(manifest.setup?.fields) ? manifest.setup.fields.length : 0,
       fields: Array.isArray(manifest.setup?.fields)
@@ -230,6 +232,19 @@ function publicPackageSummary(manifest, validationErrors = []) {
     },
     version: manifest.version || '',
     minimumMosVersion: manifest.minimumMosVersion || '',
+  };
+}
+
+// What the install form needs to ask for the sign-in; the command itself stays on the server.
+function publicAccount(manifest) {
+  const account = accountOf(manifest);
+  if (!account) return null;
+  return {
+    maxBytes: account.maxBytes,
+    minLength: account.minLength,
+    reset: account.reset,
+    usernameField: account.usernameField,
+    usernamePattern: account.usernamePattern,
   };
 }
 

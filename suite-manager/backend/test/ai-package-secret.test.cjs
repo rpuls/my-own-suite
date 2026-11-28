@@ -2,7 +2,7 @@
 
 // An app whose MCP server MOS ships itself, as Paperless-ngx does: MOS reaches
 // it with a key it generated at install. Paperless also needs the owner's own
-// token, which MOS gets by signing in with the owner's password once.
+// token, which the package's own command issues, so the owner types nothing.
 
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
@@ -52,27 +52,31 @@ test('only an MCP service no route reaches is marked for loopback', () => {
   assert.ok(services(memos).every((service) => !('loopback' in service)));
 });
 
-const OWNER_PASSWORD = 'owner-paperless-password';
 
-// The package's MCP service as the tests need it: /sign-in trades the owner's
-// password for the app's token, and a call with a revoked token is refused.
+// The package's MCP service as the tests need it: a call with a revoked token is refused.
+// The token commands stand in for the agent running mos-ai-token in the container.
 async function harness(manifest = paperless) {
   const stateDir = await fsp.mkdtemp(path.join(os.tmpdir(), 'mos-ai-secret-'));
   const secretDir = path.join(stateDir, 'app-secrets');
   const instance = { displayNameSnapshot: 'Paperless-ngx', enabled: true, id: 'inst-paperless', packageId: 'paperless-ngx', status: 'installed' };
   writeSecretFile(secretDir, instance.id, 'aiKey', 'generated-ai-key');
   const presented = [];
-  const signIns = [];
-  const app = { token: 'app-token-1' };
+  const app = { issued: 0, revoked: [], token: null };
+  const appTokens = {
+    async issue(packageId) {
+      assert.equal(packageId, 'paperless-ngx');
+      app.issued += 1;
+      app.token = `app-token-${app.issued}`;
+      return { token: app.token };
+    },
+    async revoke(packageId, token) {
+      app.revoked.push(token);
+      if (app.token === token) app.token = null;
+      return { result: 'revoked' };
+    },
+  };
   const fetchImpl = async (url, init) => {
     presented.push({ appToken: init.headers['X-MOS-App-Token'] ?? null, key: init.headers.Authorization });
-    if (new URL(url).pathname === '/sign-in') {
-      const { password } = JSON.parse(init.body);
-      signIns.push(password);
-      return password === OWNER_PASSWORD
-        ? new Response(JSON.stringify({ token: app.token }), { headers: { 'content-type': 'application/json' } })
-        : new Response(JSON.stringify({ error: 'Paperless did not accept that password.' }), { status: 401 });
-    }
     const message = JSON.parse(init.body);
     const refused = (init.headers['X-MOS-App-Token'] ?? null) !== app.token;
     const result = message.method === 'tools/list'
@@ -84,12 +88,12 @@ async function harness(manifest = paperless) {
   };
   const appStore = { getAppInstances: () => [instance] };
   const catalog = new AiToolCatalog({ appPackages: { installedPackageFor: () => ({ aiTools: paperlessTools, manifest }) }, fetchImpl, secretDir, store: appStore });
-  const connections = new AiConnectionsService({ aiStore: new AiStore(new SuiteManagerStore(stateDir)), catalog, fetchImpl, secretDir });
+  const connections = new AiConnectionsService({ aiStore: new AiStore(new SuiteManagerStore(stateDir)), appTokens, catalog, fetchImpl, secretDir });
   const { client } = connections.createClient({ name: 'LM Studio' });
   connections.setLevel(client.id, 'paperless-ngx', 'see');
   const search = () => connections.callTool(connections.aiStore.clientById(client.id), 'paperless_ngx_search_documents', { query: 'insurance' });
   const paperlessSource = async () => (await connections.status()).sources.find((candidate) => candidate.id === 'paperless-ngx');
-  return { app, connections, instance, paperlessSource, presented, search, secretDir, signIns };
+  return { app, connections, instance, paperlessSource, presented, search, secretDir };
 }
 
 test('a package MOS reaches with its own key alone asks the owner for nothing, and never lets a token replace that key', async () => {
@@ -103,42 +107,49 @@ test('a package MOS reaches with its own key alone asks the owner for nothing, a
   assert.ok(h.presented.every((call) => call.key === 'Bearer generated-ai-key' && call.appToken === null));
 
   await assert.rejects(h.connections.setSourceToken('paperless-ngx', 'pasted-token'), { code: 'AI_TOKEN_NOT_NEEDED' });
-  assert.throws(() => h.connections.removeSourceToken('paperless-ngx'), { code: 'AI_TOKEN_NOT_NEEDED' });
-  await assert.rejects(h.connections.signInToSource('paperless-ngx', OWNER_PASSWORD), { code: 'AI_TOKEN_NOT_NEEDED' });
+  await assert.rejects(h.connections.removeSourceToken('paperless-ngx'), { code: 'AI_TOKEN_NOT_NEEDED' });
+  await assert.rejects(h.connections.connectSource('paperless-ngx'), { code: 'AI_TOKEN_NOT_NEEDED' });
   assert.equal(fs.readFileSync(secretFilePath(h.secretDir, h.instance.id, 'aiKey'), 'utf8'), 'generated-ai-key');
 });
 
-test('Paperless asks for the owner password once, and MOS keeps only the token it gets back', async () => {
+test('switching Paperless on issues its token by command, with nothing for the owner to type', async () => {
   const h = await harness();
-  assert.deepEqual((await h.paperlessSource()).token, { configured: false, hint: null, signIn: true, tokenPageUrl: null, verifiedAt: null });
+  assert.deepEqual((await h.paperlessSource()).token, { configured: false, hint: null, issued: true, tokenPageUrl: null, verifiedAt: null });
   assert.equal((await h.search()).isError, true);
 
-  await assert.rejects(h.connections.signInToSource('paperless-ngx', 'wrong'), { code: 'AI_PASSWORD_REJECTED' });
-  await assert.rejects(h.connections.setSourceToken('paperless-ngx', 'pasted-token'), { code: 'AI_SIGN_IN_NEEDED' });
-  await h.connections.signInToSource('paperless-ngx', OWNER_PASSWORD);
+  await assert.rejects(h.connections.setSourceToken('paperless-ngx', 'pasted-token'), { code: 'AI_TOKEN_ISSUED' });
+  await h.connections.connectSource('paperless-ngx');
   assert.equal((await h.paperlessSource()).token.configured, true);
-
   assert.equal((await h.search()).isError, false);
   assert.deepEqual(h.presented.at(-1), { appToken: 'app-token-1', key: 'Bearer generated-ai-key' });
-  const stored = fs.readdirSync(path.join(h.secretDir, h.instance.id)).map((name) => fs.readFileSync(path.join(h.secretDir, h.instance.id, name), 'utf8'));
-  assert.ok(!stored.some((value) => value.includes(OWNER_PASSWORD)));
 });
 
-test('a token the app no longer accepts is dropped, so the owner is asked to sign in again', async () => {
+test('switching Paperless off revokes the token in Paperless before MOS forgets its copy', async () => {
   const h = await harness();
-  await h.connections.signInToSource('paperless-ngx', OWNER_PASSWORD);
-  h.app.token = 'app-token-2';
+  await h.connections.connectSource('paperless-ngx');
+  await h.connections.removeSourceToken('paperless-ngx');
+  assert.deepEqual(h.app.revoked, ['app-token-1']);
+  assert.equal((await h.paperlessSource()).token.configured, false);
+  assert.equal((await h.search()).isError, true);
+});
+
+test('a token the app no longer accepts is dropped, and switching on again issues a new one', async () => {
+  const h = await harness();
+  await h.connections.connectSource('paperless-ngx');
+  h.app.token = 'revoked-in-the-app';
 
   const refused = await h.search();
   assert.equal(refused.isError, true);
-  assert.match(refused.content[0].text, /sign in again/u);
   assert.equal((await h.paperlessSource()).token.configured, false);
 
-  await h.connections.signInToSource('paperless-ngx', OWNER_PASSWORD);
+  await h.connections.connectSource('paperless-ngx');
   assert.equal((await h.search()).isError, false);
 });
 
-test('a sign-in path must be a path on the package service itself', () => {
-  assert.match(exportErrors(withAuth({ kind: 'package-secret', secret: 'aiKey', signIn: 'http://elsewhere/sign-in' })).join('\n'), /auth.signIn must be an absolute path/u);
-  assert.match(exportErrors(withAuth({ kind: 'package-secret', secret: 'aiKey', signIn: '/../sign-in' })).join('\n'), /auth.signIn must be an absolute path/u);
+test('token commands must run in a declared service, from an absolute path, with no templates', () => {
+  const token = (change) => withAuth({ kind: 'package-secret', secret: 'aiKey', token: { issue: ['/usr/local/bin/mos-ai-token', 'issue'], revoke: ['/usr/local/bin/mos-ai-token', 'revoke'], service: 'paperless', ...change } });
+  assert.deepEqual(exportErrors(token({})), []);
+  assert.match(exportErrors(token({ service: 'nowhere' })).join('\n'), /auth.token must name a declared service/u);
+  assert.match(exportErrors(token({ issue: ['mos-ai-token'] })).join('\n'), /auth.token must name a declared service/u);
+  assert.match(exportErrors(token({ revoke: ['/usr/local/bin/mos-ai-token', '${secret.aiKey}'] })).join('\n'), /auth.token must name a declared service/u);
 });

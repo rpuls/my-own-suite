@@ -221,16 +221,53 @@
                   "encoding": { "enum": ["base64url", "hex"] }
                 },
                 "description": "MOS generates the value at install instead of asking the owner."
-              },
-              "forgetAfterStart": {
-                "type": "boolean",
-                "description": "For a secret the app needs only to set itself up, such as its first administrator's password. Once the first start passes the health check, MOS deletes the value and starts the app again with the variable unset. Only a service's env may reference it."
               }
             }
           }
         }
       },
       "description": "Install-time inputs. Omit, or use an empty fields array, when the app needs none."
+    },
+    "account": {
+      "type": "object",
+      "required": ["service", "command"],
+      "properties": {
+        "service": {
+          "type": "string",
+          "description": "The declared service whose running container the command runs in."
+        },
+        "command": {
+          "type": "array",
+          "minItems": 1,
+          "items": { "type": "string", "minLength": 1 },
+          "description": "Fixed argv of a command the package ships, absolute path first, no templates. It reads one JSON line {username, email, password} on stdin and makes that person the app's administrator."
+        },
+        "username": {
+          "type": "object",
+          "properties": {
+            "field": {
+              "$ref": "#/$defs/fieldId",
+              "description": "Id of a non-secret setup field that holds the name the app signs in with. Omit for an app with a password and no sign-in name."
+            },
+            "pattern": {
+              "type": "string",
+              "description": "Regular expression the sign-in name must match, checked in the form and again before anything is built."
+            }
+          }
+        },
+        "password": {
+          "type": "object",
+          "properties": {
+            "minLength": { "type": "integer", "minimum": 1, "maximum": 128 },
+            "maxBytes": { "type": "integer", "minimum": 8, "maximum": 1024 }
+          }
+        },
+        "reset": {
+          "type": "boolean",
+          "description": "Whether running the command again with a new password changes it. Defaults to true."
+        }
+      },
+      "description": "Present when MOS creates the app's first administrator. The installer asks for the sign-in, the app's address stays on a holding page until the command succeeds, and the password is never stored."
     },
     "resources": {
       "type": "object",

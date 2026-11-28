@@ -4,7 +4,7 @@
   "name": "Memos",
   "version": "0.2.2",
   "appVersion": "26.11.0",
-  "minimumMosVersion": "0.20.0",
+  "minimumMosVersion": "0.24.0",
   "summary": "Quick notes and checklists for the whole household, kept on your own server.",
   "category": "office",
   "icon": "icon.png",
@@ -12,7 +12,10 @@
     "registration.json",
     "screenshots/timeline.png",
     "screenshots/checklist.png",
-    "screenshots/calendar.png"
+    "screenshots/calendar.png",
+    "mos-account",
+    "mos-api.sh",
+    "mos-ai-token"
   ],
   "catalog": {
     "description": "Memos is where the small things go: the shopping list, the plumber's phone number, the idea you had on the train, the list of what still needs doing before the holiday. You type a line and press save, and it lands on a timeline under today's date, the way a sticky note lands on the fridge. Tags with a # keep related notes together, checklists tick off where you left them, and a calendar shows which days you wrote something down. Everything you write is private unless you choose to share it, and it stays on your own server.",
@@ -75,7 +78,7 @@
         "Adding a location to a note sends your position to the OpenStreetMap Foundation. When you choose Add location and allow your browser to share where you are, your current coordinates go to its Nominatim service to be turned into a street address, before you click anything. Decline the browser's prompt and pick a point on the map instead to send only that point.",
         "The Map view and the location picker load map tiles from OpenFreeMap, through Cloudflare, or from OpenStreetMap if OpenFreeMap is unavailable. These services see your IP address, the area you look at, and which Memos server you use.",
         "When a note is nothing but a web address, Memos shows a preview card: your server fetches that page, and your browser loads its preview image. Switch it off under Settings → Preferences → Link preview.",
-        "MOS turns sign-up off, so nobody can create an account on your server by finding its address. The first person to open Memos after the install becomes its admin, so open it straight away; invite the rest of the household under Settings → Member.",
+        "MOS turns sign-up off, so nobody can create an account on your server by finding its address. MOS creates your admin account from the install form before Memos opens to anyone; invite the rest of the household under Settings → Member.",
         "Single sign-on, AI features, S3 attachment storage and webhooks all stay off until you set them up yourself."
       ]
     },
@@ -83,6 +86,26 @@
       "website": "https://usememos.com/",
       "docs": "https://usememos.com/docs",
       "repository": "https://github.com/usememos/memos"
+    }
+  },
+  "setup": {
+    "fields": [
+      {
+        "id": "adminUsername",
+        "type": "text",
+        "label": "Memos username. Letters, digits and hyphens; Memos does not take an email address here.",
+        "required": true
+      }
+    ]
+  },
+  "account": {
+    "service": "memos",
+    "command": [
+      "/usr/local/bin/mos-account"
+    ],
+    "username": {
+      "field": "adminUsername",
+      "pattern": "[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,34}[a-zA-Z0-9])?"
     }
   },
   "resources": {
@@ -124,9 +147,18 @@
       "path": "/mcp",
       "auth": {
         "kind": "owner-token",
-        "hint": "In Memos, open Settings → Access Tokens, choose Create, and pick No expiration.",
-        "tokenPage": "/setting#access-token",
-        "verifyTool": "auth_get_current_user"
+        "verifyTool": "auth_get_current_user",
+        "token": {
+          "service": "memos",
+          "issue": [
+            "/usr/local/bin/mos-ai-token",
+            "issue"
+          ],
+          "revoke": [
+            "/usr/local/bin/mos-ai-token",
+            "revoke"
+          ]
+        }
       }
     }
   },

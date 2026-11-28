@@ -1,8 +1,8 @@
 #!/bin/sh
 set -eu
 
-# MOS forgets the install password after the first start; with no account left, the
-# image would otherwise create the admin with its well-known fallback password.
+# The image creates an administrator at init whether asked or not, with a well-known
+# fallback password; it gets a throwaway one, which mos-account then replaces.
 [ -n "${INIT_SEAFILE_ADMIN_PASSWORD:-}" ] || export INIT_SEAFILE_ADMIN_PASSWORD="$(head -c 24 /dev/urandom | base64)"
 
 SEAHUB_SETTINGS_FILE="/shared/seafile/conf/seahub_settings.py"

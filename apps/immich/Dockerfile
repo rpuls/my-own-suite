@@ -9,8 +9,11 @@ FROM ghcr.io/immich-app/immich-server:v3.4.1@sha256:4351dd621899ecc8ed317ae87cdc
 # the runtime file can be regenerated regardless of the container user.
 COPY immich-config.json /etc/immich/immich-config.base.json
 COPY entrypoint.sh /mos-entrypoint.sh
-RUN sed -i 's/\r$//' /mos-entrypoint.sh \
+# Makes the owner the administrator, mints the key and the Photos library; Suite Manager runs it once healthy.
+COPY mos-account /usr/local/bin/mos-account
+RUN sed -i 's/\r$//' /mos-entrypoint.sh /usr/local/bin/mos-account \
   && chmod +x /mos-entrypoint.sh \
+  && chmod 0755 /usr/local/bin/mos-account \
   && mkdir -p /etc/immich \
   && chmod 0777 /etc/immich
 ENTRYPOINT ["tini", "--", "/bin/bash", "/mos-entrypoint.sh"]

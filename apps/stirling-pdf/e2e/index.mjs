@@ -4,35 +4,25 @@ import fs from 'node:fs';
 
 import { expect } from '@playwright/test';
 
-const DEFAULT_USER = 'admin';
-const DEFAULT_PASSWORD = 'stirling';
 const adminPassword = (env) => env.read('MOS_E2E_STIRLING_PASSWORD', 'stirling-test-password');
 
-async function submitLogin(page, password) {
-  await page.getByRole('textbox', { name: 'Username' }).fill(DEFAULT_USER);
+async function submitLogin(page, username, password) {
+  await page.getByRole('textbox', { name: 'Username' }).fill(username);
   await page.getByRole('textbox', { name: 'Password' }).fill(password);
   await page.getByRole('button', { exact: true, name: 'Login' }).click();
 }
 
-// A fresh Stirling signs in with its published default and then insists on a new
-// password before anything else; every later visit uses that new password.
-async function signIn(page, env, { firstVisit }) {
+// MOS replaced the published default with the owner's login before the address opened.
+async function signIn(page, env, setup) {
   await expect(page.locator('body')).toContainText(/Stirling|Login|Tools/iu, { timeout: 90000 });
   if (!/\/login/iu.test(page.url())) {
     await page.keyboard.press('Escape');
     return;
   }
   if (await page.getByText('Default Login Credentials').waitFor({ timeout: 5000 }).then(() => true, () => false)) {
-    if (!firstVisit) throw new Error('Stirling PDF is back on its default password, so the password set by the journey did not survive.');
-    await submitLogin(page, DEFAULT_PASSWORD);
-    const dialog = page.getByRole('dialog').filter({ hasText: 'Set Your Password' });
-    await expect(dialog).toBeVisible({ timeout: 30000 });
-    await dialog.getByRole('textbox', { exact: true, name: 'New Password' }).fill(adminPassword(env));
-    await dialog.getByRole('textbox', { exact: true, name: 'Confirm New Password' }).fill(adminPassword(env));
-    await dialog.getByRole('button', { name: 'Change Password' }).click();
-    await expect(page).toHaveURL(/\/login/iu, { timeout: 30000 });
+    throw new Error('Stirling PDF still offers its published default login, so MOS did not replace it.');
   }
-  await submitLogin(page, adminPassword(env));
+  await submitLogin(page, setup.adminUsername, adminPassword(env));
   await expect(page.getByRole('textbox', { name: 'Search tools...' }), 'Stirling PDF should open its tools once signed in').toBeVisible({ timeout: 60000 });
   // The "Welcome to Stirling V2" tour opens over the tools on first sign-in.
   await page.keyboard.press('Escape');
@@ -71,15 +61,19 @@ export default {
     await expect(page.locator('body')).toContainText(/Stirling|PDF|Login/iu, { timeout: 90000 });
   },
 
-  async journey({ env, make, page, shot, step }) {
-    await step('sign in, replacing the default password', () => signIn(page, env, { firstVisit: true }));
+  account({ env }) {
+    return { password: adminPassword(env) };
+  },
+
+  async journey({ env, make, page, setup, shot, step }) {
+    await step('sign in as the owner MOS set up', () => signIn(page, env, setup));
     await shot('tools');
     await step('merge two PDFs and download the result', () => mergeTwo(page, make, Date.now().toString(36)));
     await shot('merge-review');
   },
 
-  async verify({ env, page, shot, step }) {
-    await step('sign in with the password the journey set', () => signIn(page, env, { firstVisit: false }));
+  async verify({ env, page, setup, shot, step }) {
+    await step('sign in with the owner\'s login', () => signIn(page, env, setup));
     await shot('tools');
   },
 };

@@ -1,7 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 
-import { expect, test } from '@playwright/test';
+import { expect, request, test } from '@playwright/test';
 
 import { apiJson } from '../support/api.mjs';
 import { catalogApps, loadAppModule, requireAppModule } from '../support/catalog.mjs';
@@ -67,6 +67,14 @@ async function fillSetupFields(ctx, app, dialog) {
   return values;
 }
 
+// The platform's own sign-in section, for an app whose account MOS creates.
+async function fillAccountPassword(ctx, app, dialog) {
+  const module = await loadAppModule(app.id);
+  const password = module?.account?.({ env: ctx.env })?.password || `${app.id}-account-test-password`;
+  await dialog.getByLabel(`Password for ${app.name}`, { exact: true }).fill(password);
+  return password;
+}
+
 // An app that can keep files on a drive gets the lab's, so its folders are
 // exercised whether the package requires them or only offers them. A `drive:<fs>`
 // step earlier in the run names the one to take.
@@ -128,6 +136,7 @@ async function installViaUi(ctx, app) {
     const dialog = page.getByRole('dialog', { name: `Install ${app.name}` });
     await expect(dialog).toBeVisible({ timeout: 30000 });
     const values = await fillSetupFields(ctx, app, dialog);
+    if (app.account) ctx.state(app.id).accountPassword = await fillAccountPassword(ctx, app, dialog);
     ctx.state(app.id).setup = values;
     ctx.state(app.id).passwordFields = app.setup.fields.filter((field) => field.type === 'password' && field.id in values).map((field) => field.id);
     ctx.state(app.id).drive = await pickDrive(ctx, dialog, app.storage);
@@ -347,6 +356,57 @@ export async function lifecycle(ctx, id) {
   expect((await packageById(page, id)).instance?.enabled).toBe(false);
   await apiJson(page, `/suite-manager/api/apps/packages/${encodeURIComponent(id)}/enable`, { method: 'POST' });
   expect(appRunning(await waitForRunning(page, id))).toBe(true);
+}
+
+async function setPasswordInSettings(ctx, app, password) {
+  const { page } = ctx;
+  const details = await openAppDetails(page, app);
+  await details.getByRole('button', { name: 'More app actions' }).click();
+  await page.getByRole('menuitem', { name: 'Settings' }).click();
+  const settings = page.getByRole('dialog', { name: `${app.name} settings` });
+  const action = settings.getByRole('button', { name: 'Set a new password' });
+  if (password === null) {
+    await expect(settings).toBeVisible({ timeout: 30000 });
+    await expect(action, `${app.name} cannot set a new password, so MOS must not offer it`).toHaveCount(0);
+  } else {
+    await action.click();
+    const dialog = page.getByRole('dialog', { name: `New ${app.name} password` });
+    await dialog.getByLabel(`New password for ${app.name}`, { exact: true }).fill(password);
+    await dialog.getByLabel('Your Suite Manager password', { exact: true }).fill(ctx.env.owner.password);
+    await dialog.getByRole('button', { name: 'Set new password' }).click();
+    await expect(dialog.getByText('New password set')).toBeVisible({ timeout: 180000 });
+    await dialog.getByRole('button', { name: 'Done' }).click();
+  }
+  await settings.getByRole('button', { name: /^(Done|Cancel)$/iu }).click();
+  await closeAppDetails(details);
+}
+
+// "Set a new password" from the app's settings: the app takes the new one and refuses
+// the old, and is then set back so later steps sign in as before.
+export async function password(ctx, id) {
+  const { page } = ctx;
+  await openAppsScreen(page, ctx.url('/'));
+  const app = await packageById(page, id);
+  if (!app.account) throw new Error(`${id} has no account MOS creates, so it has no password to set.`);
+  if (!app.account.reset) {
+    await setPasswordInSettings(ctx, app, null);
+    return;
+  }
+  const module = await requireAppModule(id);
+  if (typeof module.signsIn !== 'function') throw new Error(`apps/${id}/e2e/index.mjs exports no signsIn(), so a new password cannot be checked.`);
+  const original = ctx.state(id).accountPassword || module.account?.({ env: ctx.env })?.password;
+  const fresh = `${id}-new-${Date.now().toString(36)}`;
+  const client = await request.newContext({ ignoreHTTPSErrors: true });
+  const signsIn = (candidate) => module.signsIn({ env: ctx.env, password: candidate, request: client, setup: ctx.state(id).setup || {}, url: routeUrl(ctx.homeUrl, app) });
+  try {
+    await test.step('set a new password', () => setPasswordInSettings(ctx, app, fresh));
+    expect(await signsIn(fresh), `${id} should take the new password`).toBe(true);
+    expect(await signsIn(original), `${id} should refuse the old password`).toBe(false);
+    await test.step('set the first password back', () => setPasswordInSettings(ctx, app, original));
+    expect(await signsIn(original), `${id} should take its first password again`).toBe(true);
+  } finally {
+    await client.dispose();
+  }
 }
 
 export async function tiles(ctx) {

@@ -28,7 +28,6 @@ High performance self-hosted photo and video backup solution.
 | `JWT_SECRET` | Generated secret |
 | `PUBLIC_HOSTNAME` | Runtime app route |
 | `POSTGRES_INITDB_ARGS` | Enables data checksums for Immich database initialization |
-| `MOS_ADMIN_EMAIL`, `MOS_ADMIN_PASSWORD` | The administrator login from the two setup fields. The password field is marked `forgetAfterStart`, so `MOS_ADMIN_PASSWORD` is set only until a start first passes the health check; every later start runs without it and uses the API key instead |
 | `MACHINE_LEARNING_MODEL_REVISION` | `v2` on `immich-machine-learning`: Immich's optimised model exports, all from Hugging Face. They are cached under `/cache/<task>/<model>/v2`, and models cached by an earlier package stay beside them unused |
 | `ORT_DISABLE_TELEMETRY` | `1`, baked into `Dockerfile.machine-learning`, so onnxruntime never sends usage telemetry to Microsoft |
 
@@ -40,13 +39,13 @@ Read-only means Immich can neither delete those photos nor write XMP sidecars be
 
 ## First Start
 
-`entrypoint.sh` talks to `http://127.0.0.1:2283/api` once `/server/ping` answers. MOS restarts the container and forgets the password as soon as the health check passes, so when `/usr/src/app/upload/.mos-api-key` is missing and `MOS_ADMIN_PASSWORD` is set, the wrapper first runs a private start with `IMMICH_HOST=127.0.0.1`, which the health check cannot reach:
+Immich starts once and answers its health check with no administrator. Until one exists its address shows MOS's "being set up" page, because Immich offers its sign-up to anyone while it has none. Then the app agent runs [mos-account](./mos-account) inside `immich-server`, with the owner's email and password as one JSON line on stdin. It talks to `http://127.0.0.1:2283/api`:
 
-1. On a server with no administrator, signs one up with `MOS_ADMIN_EMAIL` and `MOS_ADMIN_PASSWORD` and clears Immich's change-password-at-first-sign-in flag. On a server that already has one, signs in with them instead.
+1. On a server with no administrator, signs one up and clears Immich's change-password-at-first-sign-in flag.
 2. Creates an API key named `MOS`, kept in `/usr/src/app/upload/.mos-api-key` (mode 0600), so later starts work without the password, also after the owner changes it.
-3. Stops that server. It runs in its own process group, because Immich's main process does not stop its api worker, which would otherwise keep port 2283.
+3. Sets the password and administrator flag of that email's user through the key (creating the user if the email changed), and adds the Photos library if the folder is mounted.
 
-If no administrator exists afterwards, the container exits instead of offering Immich's open sign-up, so health never passes and MOS keeps the password for the next attempt. If only the sign-in or the key fails, as on an existing server whose password has changed, the wrapper logs it and starts Immich without managing the Photos library. A start with neither the key nor the password logs one `MOS:` line and does the same.
+Run again with a new password, the same steps are how MOS resets it: an API key with `all` permissions counts as an administrator. A start without the key logs nothing and leaves the Photos library alone.
 
 Immich then starts on the network, and a background job uses the key: if `/media/photos` is mounted, it creates an external library named Photos over it unless one exists, and starts a scan of it. That runs on every start, and MOS restarts the container when the drive is plugged back in, so photos copied onto the drive elsewhere are found then. A failed library step is logged with a `MOS:` prefix and retried at the next start; it never holds the server back.
 
@@ -62,3 +61,15 @@ Endpoint: `GET /api/server/ping` (returns `{"res":"pong"}`; the same path the up
 - Machine learning requires CPU with AVX2 support for optimal performance
 - All services are internal except the main Immich server port
 - Startup may take several minutes on first run while database is initialized
+
+## Manageability
+
+The best way MOS has for each need, from the four it may use: a setting declared at start, a command the package ships, an API call with a key the app issued, and an API call with a password the owner typed once (only ever inside a package command).
+
+| Need | Best way |
+| --- | --- |
+| Settings | A setting declared at start, plus the generated config file |
+| First account | A command the package ships, which signs in once to mint its own key |
+| Storage | A setting declared at start; the Photos library through the key in the volume |
+| Password reset | A command the package ships, through the key in the volume |
+| AI token | None: no AI tools |

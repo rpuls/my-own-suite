@@ -219,6 +219,7 @@ export function statusFor(app: AppPackageSummary, { paused = false } = {}) {
   if (healthFailed(app)) return { className: 'is-attention', label: 'Needs attention', tone: 'error' };
   if (app.installJob?.status === 'running') return { className: 'is-progress', label: 'Installing', tone: 'info' };
   if (app.updateJob?.status === 'running') return { className: 'is-progress', label: 'Updating', tone: 'info' };
+  if (app.instance?.awaitingAccount) return { className: 'is-attention', label: 'Choose your sign-in', tone: 'warning' };
   if (runtimeApplied(app) && paused) return { className: 'is-progress', label: 'Paused', tone: 'info' };
   if (runtimeApplied(app) && app.containersDown) return { className: 'is-attention', label: 'Not running', tone: 'error' };
   if (runtimeApplied(app)) return { className: 'is-ready', label: 'Running', tone: 'success' };
@@ -295,6 +296,7 @@ function defaultInstallSteps(showOnHomepage = true): InstallStep[] {
   return [
     { detail: 'Saving the app choice and generating any safe defaults.', id: 'prepare', label: 'Preparing app', status: 'pending' },
     { detail: 'Building and starting the app. Its first start can take a few minutes.', id: 'runtime', label: 'Starting app', status: 'pending' },
+    { detail: 'Creating your sign-in inside the app. Its address stays closed until it exists.', id: 'account', label: 'Your sign-in', status: 'pending' },
     { detail: 'Waiting until its web address opens, certificate included.', id: 'address', label: 'Web address', status: 'pending' },
     ...(showOnHomepage ? [{
       detail: showOnHomepage ? 'Adding a clean shortcut to your private Homepage.' : 'Leaving Homepage unchanged for now.',
@@ -427,4 +429,17 @@ export function permissionLabel(permission: string): { detail: string; label: st
   if (permission === 'ai-tools') return { detail: 'Use it from any AI chat that supports MCP. Nothing is shared until you choose, under Settings → AI assistants, what each AI may do.', label: 'Works with your AI' };
   if (permission === 'provides-capability') return { detail: 'Other installed apps can connect to this one.', label: 'Provides a capability to other apps' };
   return { detail: '', label: permission };
+}
+
+export type AccountRules = { maxBytes: number | null; minLength: number; usernameField: string | null; usernamePattern: string | null };
+
+// The same checks the server makes before anything is built, so a refusal shows while typing.
+export function accountProblem(rules: AccountRules, { password, username }: { password: string; username: string }) {
+  if (rules.usernameField && !username.trim()) return { field: 'username', message: 'Choose a sign-in name.' };
+  if (rules.usernameField && rules.usernamePattern && username && !new RegExp(`^(?:${rules.usernamePattern})$`, 'u').test(username)) {
+    return { field: 'username', message: 'This app does not accept that sign-in name.' };
+  }
+  if ([...password].length < rules.minLength) return { field: 'password', message: `At least ${rules.minLength} characters.` };
+  if (rules.maxBytes && new TextEncoder().encode(password).length > rules.maxBytes) return { field: 'password', message: `At most ${rules.maxBytes} bytes; choose a shorter one.` };
+  return null;
 }

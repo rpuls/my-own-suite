@@ -2,12 +2,12 @@ import { expect } from '@playwright/test';
 
 const password = (env) => env.read('MOS_E2E_NAVIDROME_PASSWORD', 'navidrome-test-password');
 
-async function signIn(page, setup) {
+async function signIn(page, setup, env) {
   await expect(page.locator('body')).toContainText(/Navidrome/iu, { timeout: 60000 });
   const username = page.locator('input[name="username"]');
   if (await username.isVisible()) {
     await username.fill(setup.adminName);
-    await page.locator('input[name="password"]').fill(setup.adminPassword);
+    await page.locator('input[name="password"]').fill(password(env));
     await page.getByRole('button', { exact: true, name: /Sign in/iu }).click();
   }
   await expect(page.getByRole('menuitem', { exact: true, name: 'Songs' })).toBeVisible({ timeout: 60000 });
@@ -39,8 +39,8 @@ async function play(page, title) {
 }
 
 export default {
-  setupValue({ env, field }) {
-    return field.id === 'adminPassword' ? password(env) : null;
+  account({ env }) {
+    return { password: password(env) };
   },
   secrets({ env }) {
     return [{ label: 'admin password', value: password(env) }];
@@ -48,8 +48,8 @@ export default {
   async landed({ page }) {
     await expect(page.locator('body')).toContainText('Navidrome', { timeout: 60000 });
   },
-  async journey({ drive, make, page, setup, shot, state, step }) {
-    await step('sign in with the administrator chosen at install', () => signIn(page, setup));
+  async journey({ drive, env, make, page, setup, shot, state, step }) {
+    await step('sign in with the administrator chosen at install', () => signIn(page, setup, env));
     const title = `MOS Song ${Date.now().toString(36)}`;
     await step('add music to the drive and reconnect it', async () => {
       await drive.put('Music', await make.audio('song', { seconds: 8 }), `${title}.wav`);
@@ -71,9 +71,9 @@ export default {
     await step('play the song', () => play(page, title));
     await shot('playing');
   },
-  async verify({ page, setup, shot, state, step }) {
+  async verify({ env, page, setup, shot, state, step }) {
     if (!state.playlistId) throw new Error('Run the Navidrome journey before verifying its saved music and playlist.');
-    await step('sign in after restore or update', () => signIn(page, setup));
+    await step('sign in after restore or update', () => signIn(page, setup, env));
     await step('the playlist and its music survived', async () => {
       const { playlist } = await api(page, 'getPlaylist', { id: state.playlistId });
       expect(playlist.name).toBe(state.playlistName);

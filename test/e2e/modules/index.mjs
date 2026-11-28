@@ -1,6 +1,6 @@
 import { ai } from './ai.mjs';
 import { aiService } from './ai-service.mjs';
-import { absent, app, connect, install, installed, lifecycle, routes, tiles, update, verify } from './apps.mjs';
+import { absent, app, connect, install, installed, lifecycle, password, routes, tiles, update, verify } from './apps.mjs';
 import { backup, cleanup, driveAway, driveFound, eraseOtherArchive, renameStorage, restore, takeover } from './backups.mjs';
 import { compare } from './compare.mjs';
 import { diagnostics } from './diagnostics.mjs';
@@ -9,6 +9,7 @@ import { files, filesLeftovers, filesLive, filesReadOnly } from './files.mjs';
 import { homepage, homepageCheck } from './homepage.mjs';
 import { dns01 } from './https.mjs';
 import { reset } from './lab.mjs';
+import { accountLeaks } from './leaks.mjs';
 import { marketing } from './marketing.mjs';
 import { network } from './network.mjs';
 import { owner } from './owner.mjs';
@@ -17,6 +18,7 @@ import { platformUpdate } from './platform.mjs';
 // Step name (see steps.mjs) → what runs it, given the run context and the arg.
 export const MODULES = {
   absent,
+  'account-leaks': accountLeaks,
   ai,
   'ai-service': aiService,
   app,
@@ -45,6 +47,7 @@ export const MODULES = {
   marketing,
   network,
   owner,
+  password,
   'platform-update': platformUpdate,
   'power-cut': powerCut,
   reboot,

@@ -4,6 +4,35 @@ This file records architectural decisions that should survive beyond a single is
 
 For documentation ownership rules, see [docs/README.md](./README.md).
 
+## 2026-11-28: An Owner's App Password Travels Once, On A Command's Stdin, And An App Opens Only Once It Has Its Owner
+
+Decision: MOS never stores an owner's app password. A package that lets MOS create its first administrator declares an `account` block: a service and a fixed command it ships. When the app is healthy, the app agent reads that block from the verified snapshot, runs the command in the running container, and writes `{username, email, password}` to its stdin; the password lives in the install job's memory and nowhere else. Until the command has succeeded, the app's address serves a "being set up" page in place of the app, so nobody else can claim an unclaimed app. The same command, run again, is the retry after a failed install and **Set a new password**. A second pair of commands under the AI tools export, `auth.token`, issues and revokes the token MOS's AI gateway uses, so switching AI tools on asks for nothing.
+
+Every secret is one of four kinds, each with one home:
+
+| Kind | Made by | MOS keeps it? | Home |
+| --- | --- | --- | --- |
+| Owner password | A person | Never | The app's own user table, hashed |
+| Machine secret | MOS, at install | Yes | MOS's secret store and the container environment |
+| Issued key | The app | Where its user lives | The app's volume (the package's own key) or MOS's secret store (the AI token) |
+| Entrusted credential | The owner, for an outside service | Yes | MOS's secret store, passed to the apps that use it |
+
+MOS may change an app in four ways only: a setting declared at start; a command the package ships, run by the agent in the container; an API call with a key the app issued; and an API call with a password the owner typed, used once. MOS's own code uses the first two; the last two appear only inside a package's command. Driving an app's web pages like a person is never allowed. The verbs are a closed list: set the account, issue an AI token, revoke an AI token. A package implements a verb or declares it cannot (`"reset": false`); a new verb is a platform decision.
+
+Widening access asks for the Suite Manager password and narrowing it never does: setting a new app password and adding an AI assistant ask for it; switching AI tools off, stopping and uninstalling stay one click.
+
+Reason: The password used to travel on a permanent channel, a secret file, then the container environment and Docker's stored config, and getting it back out cost a second start of every app plus a "start privately" routine in each seeded package. The holding page replaces those routines with one rule, and the command is the one moment an administrator session exists, so it also mints whatever key the package needs for every later start.
+
+Consequences:
+
+- **An app with no marker is claimed.** `app_instances.awaiting_account_since` is set at install for a package with an `account` block and cleared by a successful claim, so every app installed before this has no marker and is never held. Every apply, update activation and rollback of a waiting app renders the held page, and the agent keeps the open routes beside the snapshot (`open-routes.caddy`, root-only) for the claim to put in place without a restart.
+- **A refused or interrupted claim leaves the app installed, healthy and held.** Nothing is rolled back or rebuilt; the app's page asks for the sign-in again. The sign-in name is the stored setup value and does not change on a retry.
+- **The command is the package's own.** The request never carries a command or a service; the agent takes both from the snapshot it verified against the digest, masks the password by value in everything it returns, and allows two minutes.
+- **Some apps cannot reset.** Navidrome and Stirling PDF change a password only inside a signed-in session, so their packages declare `"reset": false` and offer no **Set a new password**; run again, their commands only check that the same password still works.
+- **`forgetAfterStart` is gone.** It was documented for 0.24.0 and removed before a stable release; an old manifest that declares it has the field ignored.
+- **Core dumps are off** for Suite Manager and the app agent, which hold the password in memory during a claim, once the managed update has applied. Fresh installs get it at their first managed update, because the installer's rendered output is locked to a recorded cloud walkthrough.
+- **Machine secrets do not change.** Generated database passwords and signing keys stay in the container environment.
+
 ## 2026-10-25: A Server Off The Stable Track Counts Its Own Branch's Packages As Compatible
 
 Decision: A server whose catalog ref is not `main`, such as staging or a lab branch, counts an official package from that ref, or from its own checkout, as meeting `minimumMosVersion`. A stable server and every third-party source stay strict.

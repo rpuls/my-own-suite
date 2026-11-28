@@ -97,6 +97,7 @@ function createOfficialCatalog({ limiter, logger, recordSecurityEvent, stateDir,
 function createAppJobs({ appAgent, appPackages, appUrls, homepageConfig, logger, storage }) {
   const installJobs = new AppInstallJobs({
     addToHomepage: (packageId) => appPackages.addPackageToHomepage(packageId, homepageConfig, appUrls.publicUrlOf(packageId)),
+    claimAccount: (packageId, account) => appPackages.claimPackageAccount(packageId, account),
     logger,
     prepare: (packageId, input) => appPackages.installPackage(packageId, input),
     progressOf: (packageId) => appPackages.installProgressOf(packageId),
@@ -200,6 +201,7 @@ function createServices({
     store: setup.store,
   });
   const aiConnections = new AiConnectionsService({
+    appTokens: { issue: (packageId) => appPackages.issueAiToken(packageId), revoke: (packageId, token) => appPackages.revokeAiToken(packageId, token) },
     aiStore: new AiStore(setup.store),
     appUrlOf: (packageId) => appUrls.publicUrlOf(packageId).publicUrl,
     catalog: new AiToolCatalog({

@@ -38,23 +38,15 @@ function FailedChange({ message }: { message: string | undefined }) {
   return message ? <Notice title="Could not change this" variant="error"><p>{message}</p></Notice> : null;
 }
 
-// An app that signs in once asks for the owner's app password; any other asks for a pasted token.
+// An app whose package cannot issue a token asks for one pasted from the app.
 function accessWords(source: AiSource) {
-  return source.token?.signIn
-    ? {
-      autoComplete: 'current-password',
-      label: `Your ${source.name} password`,
-      refused: `${source.name} did not accept that password`,
-      stays: `MOS signs in to ${source.name} once and keeps only the access token ${source.name} gives back. Your password is not stored, and no assistant ever sees the token.`,
-      why: `${source.name} has its own sign-in, so MOS signs in once to reach it for your assistants.`,
-    }
-    : {
-      autoComplete: 'new-password',
-      label: `${source.name} access token`,
-      refused: `${source.name} did not accept that token`,
-      stays: 'The token stays on your suite. No assistant ever sees it.',
-      why: `${source.name} has its own sign-in, so MOS needs a ${source.name} access token to reach it for your assistants. ${source.token?.hint || `Create an access token in ${source.name}.`}`,
-    };
+  return {
+    autoComplete: 'new-password',
+    label: `${source.name} access token`,
+    refused: `${source.name} did not accept that token`,
+    stays: 'The token stays on your suite. No assistant ever sees it.',
+    why: `${source.name} has its own sign-in, so MOS needs a ${source.name} access token to reach it for your assistants. ${source.token?.hint || `Create an access token in ${source.name}.`}`,
+  };
 }
 
 // The first time an app is opened to any assistant, it gives MOS an access token once.
@@ -73,7 +65,7 @@ function TokenStep({ onCancel, onSave, source }: { onCancel: () => void; onSave:
     setSaving(false);
   }
 
-  const tokenPage = source.token?.signIn ? null : source.token?.tokenPageUrl;
+  const tokenPage = source.token?.tokenPageUrl;
   return <form className="suite-ai-token-step" onSubmit={(event) => void submit(event)}>
     <Notice title={`Connect ${source.name} once`} variant="info">
       <p>{words.why}</p>
@@ -114,11 +106,23 @@ function SourceLabel({ client, source }: { client: AiClient; source: AiSource })
 // a level that cannot take effect; the levels appear once the token is accepted.
 function TokenLevel({ client, disabled, onSourceToken, source }: { client: AiClient; disabled: boolean; onSourceToken: (token: string) => Promise<string>; source: AiSource }) {
   const [settingUp, setSettingUp] = useState(false);
+  const [issueError, setIssueError] = useState('');
+  // An app whose package issues the token is set up by the switch alone.
+  async function choose(choice: SetupChoice) {
+    if (choice !== 'setup' || !source.token?.issued) {
+      setSettingUp(choice === 'setup');
+      return;
+    }
+    setSettingUp(true);
+    setIssueError(await onSourceToken(''));
+    setSettingUp(false);
+  }
   return <>
     <Row help={tokenHelp(source, levelOf(client, source.id))} label={<SourceLabel client={client} source={source} />}>
-      <Segmented<SetupChoice> disabled={disabled} label={`${source.name} for ${client.name}`} onChange={(choice) => setSettingUp(choice === 'setup')} options={SETUP_OPTIONS} value={settingUp ? 'setup' : 'off'} />
+      <Segmented<SetupChoice> disabled={disabled || (settingUp && Boolean(source.token?.issued))} label={`${source.name} for ${client.name}`} onChange={(choice) => void choose(choice)} options={SETUP_OPTIONS} value={settingUp ? 'setup' : 'off'} />
     </Row>
-    {settingUp ? <TokenStep onCancel={() => setSettingUp(false)} onSave={onSourceToken} source={source} /> : null}
+    {settingUp && !source.token?.issued ? <TokenStep onCancel={() => setSettingUp(false)} onSave={onSourceToken} source={source} /> : null}
+    <FailedChange message={issueError || undefined} />
   </>;
 }
 
@@ -346,7 +350,7 @@ export function SourceTokenDialog({ busy, error, onClose, onSave, source }: { bu
   const [draft, setDraft] = useState('');
   const configured = Boolean(source.token?.configured);
   const words = accessWords(source);
-  const title = source.token?.signIn ? `Sign in to ${source.name}` : configured ? `Replace the ${source.name} token` : `Connect ${source.name} once`;
+  const title = configured ? `Replace the ${source.name} token` : `Connect ${source.name} once`;
 
   function submit(event: FormEvent) {
     event.preventDefault();

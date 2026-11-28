@@ -8,3 +8,8 @@ FROM ghcr.io/paperless-ngx/paperless-ngx@sha256:8508853b8a0f8394074260957d0be186
 RUN apt-get update \
   && apt-get install -y --no-install-recommends tesseract-ocr-nld \
   && rm -rf /var/lib/apt/lists/*
+
+# Make the owner the administrator, and issue or revoke the AI tools' token; Suite
+# Manager runs them in the running container.
+COPY mos-account mos-ai-token /usr/local/bin/
+RUN sed -i 's/\r$//' /usr/local/bin/mos-account /usr/local/bin/mos-ai-token && chmod 0755 /usr/local/bin/mos-account /usr/local/bin/mos-ai-token

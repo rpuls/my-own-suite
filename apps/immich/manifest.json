@@ -16,7 +16,8 @@
     "screenshots/people.png",
     "screenshots/detail.png",
     "screenshots/albums.png",
-    "screenshots/CREDITS.md"
+    "screenshots/CREDITS.md",
+    "mos-account"
   ],
   "summary": "Every photo and video you own, backed up off your phone and searchable, on your own server.",
   "category": "media",
@@ -140,15 +141,6 @@
         "default": "${owner.email}"
       },
       {
-        "id": "adminPassword",
-        "type": "password",
-        "label": "Immich administrator password. If Immich is already set up, your current Immich password.",
-        "required": true,
-        "secret": true,
-        "forgetAfterStart": true,
-        "redactedLabel": "Immich administrator password"
-      },
-      {
         "id": "postgresPassword",
         "type": "password",
         "label": "PostgreSQL password",
@@ -175,6 +167,18 @@
         }
       }
     ]
+  },
+  "account": {
+    "service": "immich-server",
+    "command": [
+      "/usr/local/bin/mos-account"
+    ],
+    "username": {
+      "field": "adminEmail"
+    },
+    "password": {
+      "maxBytes": 72
+    }
   },
   "resources": {
     "services": {
@@ -234,9 +238,7 @@
           "MOS_SMTP_FROM": "${smtp.fromAddress}",
           "MOS_SMTP_FROM_NAME": "${smtp.fromName}",
           "MOS_SMTP_IMPLICIT_TLS": "${smtp.implicitTls}",
-          "MOS_SMTP_ALLOW_INVALID_CERT": "${smtp.allowInvalidCert}",
-          "MOS_ADMIN_EMAIL": "${config.adminEmail}",
-          "MOS_ADMIN_PASSWORD": "${secret.adminPassword}"
+          "MOS_SMTP_ALLOW_INVALID_CERT": "${smtp.allowInvalidCert}"
         },
         "volumes": [
           "library:/usr/src/app/upload",

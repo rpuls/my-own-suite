@@ -134,22 +134,52 @@ test('install and update jobs answer at once with what they were handed', async 
   const begun = [];
   const installJobs = { begin: (id, input) => { begun.push(['install', id, input]); return { status: 'running' }; } };
   const updateJobs = { begin: (id, input) => { begun.push(['update', id, input]); return { status: 'running' }; } };
+  const appPackages = { checkInstallAccount: (id) => (id === 'immich' ? { username: 'owner' } : null) };
 
-  await withRoutes({ installJobs, updateJobs }, async (call) => {
+  await withRoutes({ appPackages, installJobs, updateJobs }, async (call) => {
     const install = await call('POST', '/apps/packages/notes/install-job', { body: { config: { title: 'Notes' }, drive: '1A2B-3C4D', showOnHomepage: 'yes' } });
     assert.equal(install.status, 202);
     assert.deepEqual(install.json(), { installJob: { status: 'running' } });
     assert.equal((await call('POST', '/apps/packages/notes/install-job', { body: {} })).status, 202);
+    assert.equal((await call('POST', '/apps/packages/immich/install-job', { body: { account: { password: 'typed once' } } })).status, 202);
     const update = await call('POST', '/apps/packages/notes/update-job', { body: { confirmationToken: 'token' } });
     assert.equal(update.status, 202);
     assert.deepEqual(update.json(), { updateJob: { status: 'running' } });
   });
 
   assert.deepEqual(begun, [
-    ['install', 'notes', { config: { title: 'Notes' }, drive: '1A2B-3C4D', showOnHomepage: false }],
-    ['install', 'notes', { config: {}, drive: null, showOnHomepage: false }],
+    ['install', 'notes', { account: null, config: { title: 'Notes' }, drive: '1A2B-3C4D', showOnHomepage: false }],
+    ['install', 'notes', { account: null, config: {}, drive: null, showOnHomepage: false }],
+    ['install', 'immich', { account: { password: 'typed once' }, config: {}, drive: null, showOnHomepage: false }],
     ['update', 'notes', { confirmationToken: 'token' }],
   ]);
+});
+
+test('a new app password needs the Suite Manager password first', async () => {
+  const reset = [];
+  const appPackages = { resetPackageAccount: async (id, input) => { reset.push([id, input]); return { result: 'updated' }; } };
+  const setup = { verifyOwnerPassword: async (password) => password === 'owner secret' };
+  await withRoutes({ appPackages, setup }, async (call) => {
+    const refused = await call('POST', '/apps/packages/immich/account/reset', { body: { ownerPassword: 'guess', password: 'new app password' } });
+    assert.equal(refused.status, 400);
+    assert.equal(refused.json().code, 'INVALID_PASSWORD');
+    assert.equal((await call('POST', '/apps/packages/immich/account/reset', { body: { password: 'new app password' } })).status, 400);
+    assert.deepEqual((await call('POST', '/apps/packages/immich/account/reset', { body: { ownerPassword: 'owner secret', password: 'new app password' } })).json(), { result: 'updated' });
+  });
+  assert.deepEqual(reset, [['immich', { password: 'new app password' }]]);
+});
+
+test('a sign-in is taken again only for an app still waiting for one', async () => {
+  const claimed = [];
+  const appPackages = {
+    checkInstallAccount: (id) => (id === 'immich' ? { username: 'owner' } : null),
+    claimPackageAccount: async (id, input) => { claimed.push([id, input]); return { result: 'created' }; },
+  };
+  await withRoutes({ appPackages }, async (call) => {
+    assert.deepEqual((await call('POST', '/apps/packages/immich/account', { body: { password: 'typed again' } })).json(), { result: 'created' });
+    assert.equal((await call('POST', '/apps/packages/notes/account', { body: { password: 'typed again' } })).status, 409);
+  });
+  assert.deepEqual(claimed, [['immich', { password: 'typed again' }]]);
 });
 
 test('connecting two apps passes the slot field by field, and a guide takes only its three statuses', async () => {

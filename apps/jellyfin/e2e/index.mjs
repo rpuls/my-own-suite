@@ -4,6 +4,8 @@ import { expect } from '@playwright/test';
 
 const CLIENT = 'MediaBrowser Client="MOS E2E", Device="Playwright", DeviceId="mos-e2e", Version="1"';
 const adminPassword = (env) => env.read('MOS_E2E_JELLYFIN_PASSWORD', 'jellyfin-test-password');
+// The name comes from the install form's setup values; the password was typed into its sign-in section.
+const signInWith = (setup, env) => ({ ...setup, adminPassword: adminPassword(env) });
 
 // Jellyfin's own API from inside its page, signed in as the administrator the
 // package created at install.
@@ -56,9 +58,14 @@ async function playsInTheBrowser(page, url, film) {
 }
 
 export default {
-  setupValue({ env, field }) {
-    if (field.id === 'adminPassword' || /password/iu.test(field.label || '')) return adminPassword(env);
-    return null;
+  account({ env }) {
+    return { password: adminPassword(env) };
+  },
+
+  // Whether the app accepts this password, asked the way its own clients sign in.
+  async signsIn({ password, request, setup, url }) {
+    const answer = await request.post(new URL('/Users/AuthenticateByName', url).toString(), { data: { Pw: password, Username: setup.adminName }, headers: { Authorization: CLIENT } });
+    return answer.ok();
   },
 
   secrets({ env }) {
@@ -69,7 +76,8 @@ export default {
     await reloadUntil(page, /Jellyfin|Sign In|Favorites/iu, 'Jellyfin should answer');
   },
 
-  async journey({ drive, make, page, setup, shot, state, step, url }) {
+  async journey({ drive, env, make, page, setup: values, shot, state, step, url }) {
+    const setup = signInWith(values, env);
     await step('sign in as the administrator chosen at install', () => signIn(page, setup));
     await step('the Movies and Series libraries are already there', async () => {
       const libraries = (await api(page, setup, '/Library/VirtualFolders')).body || [];
@@ -97,7 +105,8 @@ export default {
     Object.assign(state, { filmId: film.Id, title });
   },
 
-  async verify({ page, setup, shot, state, step, url }) {
+  async verify({ env, page, setup: values, shot, state, step, url }) {
+    const setup = signInWith(values, env);
     if (!state.title) throw new Error('Jellyfin verify needs the film its journey put on the drive (run app:jellyfin first, or carry it in with --continue).');
     await step('sign in', () => signIn(page, setup));
     let film;
