@@ -9,11 +9,15 @@ const password = (env) => env.read('MOS_E2E_MEMOS_PASSWORD', 'memos-test-passwor
 const savedNote = (page, text) => page.locator('[data-memo-content]').filter({ hasText: text }).first();
 
 // MOS created the administrator before the address opened, so every visit is a sign-in.
+// Once Memos has a user, a signed-out visit opens the public Explore page with a sign-in link.
 async function signIn(page, env) {
   const create = page.getByRole('button', { name: 'Create admin account' });
   const signInButton = page.getByRole('button', { exact: true, name: 'Sign in' });
-  await expect(create.or(signInButton)).toBeVisible({ timeout: 60000 });
+  const signInLink = page.getByRole('link', { name: 'Sign in to Memos' });
+  await expect(create.or(signInButton).or(signInLink)).toBeVisible({ timeout: 60000 });
   if (await create.isVisible()) throw new Error('Memos offers its first-run screen, so it has no administrator: MOS did not create it, or the server lost its accounts.');
+  if (await signInLink.isVisible()) await signInLink.click();
+  await expect(signInButton).toBeVisible({ timeout: 30000 });
   await page.getByPlaceholder('Username').fill(username(env));
   await page.getByPlaceholder('Password').fill(password(env));
   await signInButton.click();

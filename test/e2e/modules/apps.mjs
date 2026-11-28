@@ -1,3 +1,4 @@
+import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 
@@ -67,10 +68,11 @@ async function fillSetupFields(ctx, app, dialog) {
   return values;
 }
 
-// The platform's own sign-in section, for an app whose account MOS creates.
+// The platform's own sign-in section, for an app whose account MOS creates. Without a module
+// password it is random, so the account-leaks search never matches source code on the server.
 async function fillAccountPassword(ctx, app, dialog) {
   const module = await loadAppModule(app.id);
-  const password = module?.account?.({ env: ctx.env })?.password || `${app.id}-account-test-password`;
+  const password = module?.account?.({ env: ctx.env })?.password || `${app.id}-${crypto.randomBytes(12).toString('base64url')}`;
   await dialog.getByLabel(`Password for ${app.name}`, { exact: true }).fill(password);
   return password;
 }
@@ -371,7 +373,7 @@ async function setPasswordInSettings(ctx, app, password) {
   } else {
     await action.click();
     const dialog = page.getByRole('dialog', { name: `New ${app.name} password` });
-    await dialog.getByLabel(`New password for ${app.name}`, { exact: true }).fill(password);
+    await dialog.getByRole('textbox', { name: `New password for ${app.name}` }).fill(password);
     await dialog.getByLabel('Your Suite Manager password', { exact: true }).fill(ctx.env.owner.password);
     await dialog.getByRole('button', { name: 'Set new password' }).click();
     await expect(dialog.getByText('New password set')).toBeVisible({ timeout: 180000 });

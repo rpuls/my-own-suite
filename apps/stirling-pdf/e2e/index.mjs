@@ -4,8 +4,6 @@ import fs from 'node:fs';
 
 import { expect } from '@playwright/test';
 
-const adminPassword = (env) => env.read('MOS_E2E_STIRLING_PASSWORD', 'stirling-test-password');
-
 async function submitLogin(page, username, password) {
   await page.getByRole('textbox', { name: 'Username' }).fill(username);
   await page.getByRole('textbox', { name: 'Password' }).fill(password);
@@ -13,7 +11,8 @@ async function submitLogin(page, username, password) {
 }
 
 // MOS replaced the published default with the owner's login before the address opened.
-async function signIn(page, env, setup) {
+// The password is the random one the install typed: Stirling PDF cannot take a canary later.
+async function signIn(page, state, setup) {
   await expect(page.locator('body')).toContainText(/Stirling|Login|Tools/iu, { timeout: 90000 });
   if (!/\/login/iu.test(page.url())) {
     await page.keyboard.press('Escape');
@@ -22,7 +21,7 @@ async function signIn(page, env, setup) {
   if (await page.getByText('Default Login Credentials').waitFor({ timeout: 5000 }).then(() => true, () => false)) {
     throw new Error('Stirling PDF still offers its published default login, so MOS did not replace it.');
   }
-  await submitLogin(page, setup.adminUsername, adminPassword(env));
+  await submitLogin(page, setup.adminUsername, state.accountPassword);
   await expect(page.getByRole('textbox', { name: 'Search tools...' }), 'Stirling PDF should open its tools once signed in').toBeVisible({ timeout: 60000 });
   // The "Welcome to Stirling V2" tour opens over the tools on first sign-in.
   await page.keyboard.press('Escape');
@@ -53,27 +52,19 @@ async function mergeTwo(page, make, stamp) {
 export default {
   showcase: { 'app-update-review': 4 },
 
-  secrets({ env }) {
-    return [{ label: 'admin password', value: adminPassword(env) }];
-  },
-
   async landed({ page }) {
     await expect(page.locator('body')).toContainText(/Stirling|PDF|Login/iu, { timeout: 90000 });
   },
 
-  account({ env }) {
-    return { password: adminPassword(env) };
-  },
-
-  async journey({ env, make, page, setup, shot, step }) {
-    await step('sign in as the owner MOS set up', () => signIn(page, env, setup));
+  async journey({ make, page, setup, shot, state, step }) {
+    await step('sign in as the owner MOS set up', () => signIn(page, state, setup));
     await shot('tools');
     await step('merge two PDFs and download the result', () => mergeTwo(page, make, Date.now().toString(36)));
     await shot('merge-review');
   },
 
-  async verify({ env, page, setup, shot, step }) {
-    await step('sign in with the owner\'s login', () => signIn(page, env, setup));
+  async verify({ page, setup, shot, state, step }) {
+    await step('sign in with the owner\'s login', () => signIn(page, state, setup));
     await shot('tools');
   },
 };
