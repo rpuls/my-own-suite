@@ -13,6 +13,7 @@ const { AI_TEMPLATE_KEYS } = require('../ai/ai-service-values.cjs');
 const { AI_TOOLS_FILENAME, TOOL_NAME_PATTERN, readAiToolsFile, validateAiTools } = require('./ai-tools-file.cjs');
 const { PACKAGE_TESTS_DIR, compareSemver } = require('./package-contracts.cjs');
 const { commandShaped } = require('../../../../shared/app-account-contract.cjs');
+const { KINDS: RETIRED_KINDS, volumeNamesOf } = require('./retired-items.cjs');
 
 const APP_ID_PATTERN = /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/u;
 const FIELD_ID_PATTERN = /^[a-z][a-z0-9]*(?:[A-Z][a-z0-9]*)*$/u;
@@ -182,6 +183,25 @@ function validateResourceSemantics(manifest, packageDir, errors) {
         }
       }
     }
+  }
+}
+
+function validateRetiredSemantics(manifest, errors) {
+  if (!Array.isArray(manifest.update?.retired)) return;
+  const declared = { setup: new Set(setupFieldsOf(manifest).map((field) => field.id)), volume: volumeNamesOf(manifest) };
+  const seen = new Set();
+  for (const [index, entry] of manifest.update.retired.entries()) {
+    if (!isRecord(entry)) continue;
+    const prefix = `update.retired[${index}]`;
+    const kinds = RETIRED_KINDS.filter((kind) => typeof entry[kind] === 'string');
+    if (kinds.length !== 1) {
+      errors.push(`${prefix} must name exactly one of: ${RETIRED_KINDS.join(', ')}.`);
+      continue;
+    }
+    const [kind] = kinds;
+    if (declared[kind].has(entry[kind])) errors.push(`${prefix} retires the ${kind} "${entry[kind]}", which this version still declares.`);
+    if (seen.has(`${kind}:${entry[kind]}`)) errors.push(`${prefix} retires the ${kind} "${entry[kind]}" twice.`);
+    seen.add(`${kind}:${entry[kind]}`);
   }
 }
 
@@ -672,6 +692,7 @@ function validateManifestSemantics(manifest, { packageDir = null } = {}) {
   validateAccountSemantics(manifest, errors);
   validateResourceSemantics(manifest, packageDir, errors);
   validateStorageSemantics(manifest, errors);
+  validateRetiredSemantics(manifest, errors);
   validateRouteSemantics(manifest, errors);
   validateHealthSemantics(manifest, errors);
   validateCatalogSemantics(manifest, packageDir, errors);

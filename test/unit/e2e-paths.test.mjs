@@ -169,3 +169,10 @@ test('compare pairs the first and last time a screen was taken, across steps and
   ]);
   assert.deepEqual(pairs.map((pair) => `${pair.app}/${pair.name}: ${pair.before.file} -> ${pair.after.file}`), ['app-a/home: run-1/3/home.png -> run-2/5/home.png']);
 });
+
+test('@upgrade updates every app that is offered an update, between using it and checking it', () => {
+  assert.deepEqual(tokens(resolvePath(['@upgrade', 'plain-a,plain-b'], catalog)), [
+    'reset', 'owner', 'install:plain-a', 'install:plain-b', 'connect', 'app:plain-a', 'app:plain-b',
+    'platform-update:wait', 'update-offered:plain-a', 'update-offered:plain-b', 'verify:plain-a', 'verify:plain-b', 'routes', 'network',
+  ]);
+});

@@ -5,7 +5,7 @@
   "expiresAt": "2027-02-11T00:00:00.000Z",
   "scope": {
     "packageVersion": "0.4.5",
-    "packageDigest": "sha256:4f270d051ee22ce50ecf2eb7247ad7b58c5d28d6431fad668aebca3a4d95de4e",
+    "packageDigest": "sha256:6d8aff156b934b58190f0ae01e6d9c71e99ad6a6e24ec8858cabe8b0f386b486",
     "source": {
       "kind": "official-git",
       "repository": "https://github.com/rpuls/my-own-suite",

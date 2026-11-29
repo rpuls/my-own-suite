@@ -14,7 +14,7 @@
     "immich": {
       "appVersion": "3.4.1",
       "minimumMosVersion": "0.24.0",
-      "packageDigest": "sha256:4f364cbd7846206ace76311bdd54b27374f434b1bd815c671e4408f0ae622ab8",
+      "packageDigest": "sha256:576f3fee15a0052736d4af976a5964d71c44883b503c8766a87b693e18b6de3d",
       "packageVersion": "0.9.2",
       "path": "apps/immich",
       "privacy": {
@@ -25,7 +25,7 @@
     "jellyfin": {
       "appVersion": "12.4",
       "minimumMosVersion": "0.24.0",
-      "packageDigest": "sha256:afddee8e4f21a769da0c3aabaa8ec8e8f1a9f3668bd88c5facf33629f85fe357",
+      "packageDigest": "sha256:e8e8e9b857b5477307b7105d409730bb9d21a76df7fc4e3228a88e6cdeae523e",
       "packageVersion": "0.1.4",
       "path": "apps/jellyfin",
       "privacy": {
@@ -47,7 +47,7 @@
     "navidrome": {
       "appVersion": "0.64.2",
       "minimumMosVersion": "0.24.0",
-      "packageDigest": "sha256:16a25cfc90644dcd6036c27600018af6d253e516cddcb1bc8455017e89fddee3",
+      "packageDigest": "sha256:b5c1eaf3f7b6e94883393273d3bef535c9a1a37a960bec49e9a11a4bf9ddd30d",
       "packageVersion": "0.1.1",
       "path": "apps/navidrome",
       "privacy": {
@@ -69,7 +69,7 @@
     "paperless-ngx": {
       "appVersion": "3.5.1",
       "minimumMosVersion": "0.24.0",
-      "packageDigest": "sha256:4f270d051ee22ce50ecf2eb7247ad7b58c5d28d6431fad668aebca3a4d95de4e",
+      "packageDigest": "sha256:6d8aff156b934b58190f0ae01e6d9c71e99ad6a6e24ec8858cabe8b0f386b486",
       "packageVersion": "0.4.5",
       "path": "apps/paperless-ngx",
       "privacy": {
@@ -80,7 +80,7 @@
     "radicale": {
       "appVersion": "3.9.2",
       "minimumMosVersion": "0.24.0",
-      "packageDigest": "sha256:bb1e2c15f118250a871e96161fd2b439bb59195b7884ccd521120a931a0ec237",
+      "packageDigest": "sha256:96ccb7a0cdc4c859efe53b833759d64d8744d0db5ef079ce34cc24581163aafe",
       "packageVersion": "0.6.1",
       "path": "apps/radicale",
       "privacy": {
@@ -91,7 +91,7 @@
     "seafile": {
       "appVersion": "13.0.28",
       "minimumMosVersion": "0.24.0",
-      "packageDigest": "sha256:73d3b98e7667f5d165e2178e398d646eed843bfd9b3b265794f5a50cc2370181",
+      "packageDigest": "sha256:e75ec25a1436576d4ef0cf65c2560059693638cf3b0febb7aa3c561b5d41de3c",
       "packageVersion": "0.4.1",
       "path": "apps/seafile",
       "privacy": {

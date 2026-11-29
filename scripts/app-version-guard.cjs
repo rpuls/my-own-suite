@@ -1,7 +1,8 @@
 #!/usr/bin/env node
 // Refuses a catalog that changes what a package contains without changing the
-// version number that package is published under, or that drops a storage folder
-// its published version declared.
+// version number that package is published under, that drops a storage folder its
+// published version declared, or that drops a stored value or volume without
+// retiring it.
 //
 // A MOS box installs an official app from its own checkout and afterwards only
 // ever learns about newer packages by version: the catalog's job is to say "there
@@ -18,6 +19,8 @@
 const { execFileSync } = require('node:child_process');
 const fs = require('node:fs');
 const path = require('node:path');
+
+const { droppedItems, reshapedFields, staleRetirements } = require('../suite-manager/backend/src/apps/retired-items.cjs');
 
 const repoRoot = path.resolve(__dirname, '..');
 const catalogPath = path.join(repoRoot, 'apps', 'catalog.json');
@@ -65,7 +68,10 @@ function main(args = process.argv.slice(2)) {
 
   const current = JSON.parse(fs.readFileSync(catalogPath, 'utf8'));
   const errors = compareCatalogs(baseline, current);
-  const folderErrors = compareStorageFolders(readPublishedManifests(ref, baseline), readCurrentManifests(current));
+  const publishedManifests = readPublishedManifests(ref, baseline);
+  const currentManifests = readCurrentManifests(current);
+  const folderErrors = compareStorageFolders(publishedManifests, currentManifests);
+  const heldErrors = compareHeldItems(publishedManifests, currentManifests);
 
   if (errors.length) {
     process.stderr.write(`App packages changed without a version bump (compared against ${ref}):\n${errors.join('\n')}\n\nAfter bumping, run npm run apps:catalog and re-stamp each privacy review's scope.packageVersion.\n`);
@@ -73,11 +79,14 @@ function main(args = process.argv.slice(2)) {
   if (folderErrors.length) {
     process.stderr.write(`App packages drop storage folders their published version declared (compared against ${ref}):\n${folderErrors.join('\n')}\n`);
   }
-  if (errors.length || folderErrors.length) {
+  if (heldErrors.length) {
+    process.stderr.write(`App packages change what an installed app holds without accounting for it (compared against ${ref}):\n${heldErrors.join('\n')}\n`);
+  }
+  if (errors.length || folderErrors.length || heldErrors.length) {
     process.exitCode = 1;
     return;
   }
-  process.stdout.write(`App package versions and storage folders are consistent with ${ref}.\n`);
+  process.stdout.write(`App package versions, storage folders and retired items are consistent with ${ref}.\n`);
 }
 
 function readPublishedManifests(ref, catalog) {
@@ -129,6 +138,27 @@ function compareStorageFolders(publishedManifests, currentManifests) {
   return errors;
 }
 
+// Reads a drop the way the update preview does on an owner's server, and holds an
+// official package to more: it says what it stops holding, in the one version that does.
+function compareHeldItems(publishedManifests, currentManifests) {
+  const errors = [];
+  for (const [packageId, published] of Object.entries(publishedManifests)) {
+    const candidate = currentManifests[packageId];
+    if (!candidate || candidate.version === published.version) continue;
+    for (const item of droppedItems(published, candidate).filter((dropped) => !dropped.retired)) {
+      const entry = item.kind === 'setup' ? `{ "setup": "${item.id}" }` : `{ "volume": "${item.id}" }`;
+      errors.push(`${packageId}: no longer declares the ${item.kind === 'setup' ? 'setup field' : 'volume'} ${item.id}, which ${published.version} holds for installed apps. If the new version works without it, add ${entry} to update.retired with a note for the owner; otherwise keep it.`);
+    }
+    for (const field of reshapedFields(published, candidate)) {
+      errors.push(`${packageId}: setup field ${field.id} changes its secrecy or type, and MOS cannot carry a stored value across that. Give the new shape a new id and retire ${field.id}.`);
+    }
+    for (const entry of staleRetirements(published, candidate)) {
+      errors.push(`${packageId}: update.retired names the ${entry.kind} ${entry.id}, which ${published.version} does not hold. An entry lives for one version; remove it.`);
+    }
+  }
+  return errors;
+}
+
 function storageFolderNames(manifest) {
   return Array.isArray(manifest?.storage?.folders) ? manifest.storage.folders.map((folder) => folder.name) : [];
 }
@@ -147,4 +177,4 @@ function compare(left, right) {
 
 if (require.main === module) main();
 
-module.exports = { baselineRefs, compareCatalogs, compareStorageFolders, main, readBaselineCatalog };
+module.exports = { baselineRefs, compareCatalogs, compareHeldItems, compareStorageFolders, main, readBaselineCatalog };

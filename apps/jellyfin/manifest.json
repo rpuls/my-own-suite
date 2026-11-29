@@ -181,7 +181,13 @@
   "update": {
     "backupRequired": true,
     "downtime": "brief",
-    "rollback": "safe"
+    "rollback": "safe",
+    "retired": [
+      {
+        "setup": "adminPassword",
+        "note": "Your sign-in in Jellyfin stays as it is."
+      }
+    ]
   },
   "packageFiles": [
     "mos-account"

@@ -29,6 +29,7 @@ export const STEPS = {
   ai: { arg: 'app', budgetMinutes: 8, https: true, describe: "Connect a scripted assistant through the AI gateway with See and do for the app: it must be offered exactly the tools the app's ai-tools.json offers, and the app's own AI checks must call every one." },
   'ai-service': { arg: 'app', budgetMinutes: 20, describe: "Add a fake AI service on this machine in Settings and turn it on for the app, which restarts it; the app's own module makes the app ask it something as a user would, the request must reach it with the model and key, and the app is turned off and the service removed again." },
   update: { arg: 'app', budgetMinutes: 30, describe: 'Review and apply the update the app is offered, and wait until the new version runs.' },
+  'update-offered': { arg: 'app', budgetMinutes: 30, describe: 'As `update`, for an app that may be offered none: one already on the newest package is left as it is.' },
   lifecycle: { arg: 'app', budgetMinutes: 15, describe: 'Stop the app, start it again, and wait until it runs.' },
   password: { arg: 'app', budgetMinutes: 10, describe: "Set a new app password from the app's settings with the Suite Manager password: the app must take the new one and refuse the old, and is set back. An app that cannot reset must not offer it." },
   tiles: { arg: 'none', budgetMinutes: 6, describe: 'Every installed app tile on Homepage leads to that app on the current address.' },
@@ -124,6 +125,11 @@ export const NAMED_PATHS = {
       return ['reset', 'owner', ...installTogether(group), 'platform-update:wait', `update:${app}`, ...each('verify', group), ...each('ai', offeringAi(group, catalog)), 'routes', 'compare', 'network'];
     },
   },
+  upgrade: {
+    apps: true,
+    describe: "Upgrade insurance on a lab installed from the last release: every catalog app (or the listed ones) is installed and used there, the platform is updated, each app is updated if it is offered one, and each app's own check must find its data and its sign-in.",
+    build: (apps) => ['reset', 'owner', ...each('install', apps), 'connect', ...each('app', apps), 'platform-update:wait', ...each('update-offered', apps), ...each('verify', apps), 'routes', 'network'],
+  },
   full: {
     apps: true,
     describe: 'The whole platform with every catalog app (or the listed ones): what e2e:full ran, for all apps.',
@@ -156,7 +162,7 @@ export const NAMED_PATHS = {
   },
 };
 
-const STEPS_NEEDING_HTTPS = new Set(['install', 'app', 'verify', 'ai-service', 'update', 'lifecycle', 'password']);
+const STEPS_NEEDING_HTTPS = new Set(['install', 'app', 'verify', 'ai-service', 'update', 'update-offered', 'lifecycle', 'password']);
 const STEPS_WITH_DESTINATION = new Set(['backup', 'restore']);
 
 // A plain backup or restore goes where the lab keeps its backups: the bucket, on a lab with no backup disk.

@@ -1,6 +1,6 @@
 import { ai } from './ai.mjs';
 import { aiService } from './ai-service.mjs';
-import { absent, app, connect, install, installed, lifecycle, password, routes, tiles, update, verify } from './apps.mjs';
+import { absent, app, connect, install, installed, lifecycle, password, routes, tiles, update, updateOffered, verify } from './apps.mjs';
 import { backup, cleanup, driveAway, driveFound, eraseOtherArchive, renameStorage, restore, takeover } from './backups.mjs';
 import { compare } from './compare.mjs';
 import { diagnostics } from './diagnostics.mjs';
@@ -59,6 +59,7 @@ export const MODULES = {
   tiles,
   uninstall,
   update,
+  'update-offered': updateOffered,
   'use-again': useAgain,
   verify,
 };

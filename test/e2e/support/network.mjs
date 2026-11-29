@@ -291,7 +291,7 @@ export function summarize({ appIds, appsByRouteHost = new Map(), browser = [], e
   for (const event of events.sort((left, right) => left.at - right.at)) {
     const owner = event.app || 'platform';
     if (!groups.has(owner)) {
-      const update = timeline.find((step) => step.name === 'update' && step.arg === owner);
+      const update = timeline.find((step) => ['update', 'update-offered'].includes(step.name) && step.arg === owner);
       groups.set(owner, { destinations: new Map(), id: owner, updateStep: update || null });
     }
     const group = groups.get(owner);

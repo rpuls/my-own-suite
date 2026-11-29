@@ -13,7 +13,13 @@
   "update": {
     "backupRequired": false,
     "downtime": "brief",
-    "rollback": "safe"
+    "rollback": "safe",
+    "retired": [
+      {
+        "setup": "adminPassword",
+        "note": "Your sign-in in Radicale stays as it is."
+      }
+    ]
   },
   "summary": "Your calendar and contacts, synced to every device, from a server you own.",
   "category": "office",

@@ -57,7 +57,7 @@ const CHECKS = [
   {
     lane: 'workspace',
     id: 'versions',
-    title: 'Check app package versions against the published catalog',
+    title: 'Check app package versions and dropped items against the published catalog',
     // The guard compares against the catalog installed boxes actually read, so
     // it needs origin/main. A shallow CI checkout does not have it; offline the
     // fetch just fails and whatever ref is already here is used instead.

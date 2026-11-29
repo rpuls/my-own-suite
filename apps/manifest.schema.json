@@ -527,12 +527,17 @@
       "type": "object",
       "properties": {
         "backupRequired": { "type": "boolean" },
-        "breakingChanges": {
+        "retired": {
           "type": "array",
           "items": {
-            "enum": ["capabilities", "health", "integrations", "resources", "routes", "setup", "volumes"]
+            "type": "object",
+            "properties": {
+              "setup": { "$ref": "#/$defs/fieldId" },
+              "volume": { "type": "string", "minLength": 1 },
+              "note": { "$ref": "#/$defs/text" }
+            }
           },
-          "description": "Structural areas this package version changes relative to its predecessor. An undeclared structural change makes the update unofferable."
+          "description": "What the published version of this package holds for an install and this version no longer does: a setup field (`setup`, its id) or a volume (`volume`, its name), one per entry, with an optional sentence for the owner. MOS deletes the stored value of a retired setup field and leaves a retired volume in place. An entry lives for the one version that drops the item."
         },
         "downtime": { "enum": ["none", "brief", "extended", "unknown"] },
         "migrations": {

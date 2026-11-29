@@ -343,6 +343,8 @@ Do not introduce new canonical Dockerfiles in nested subfolders like `apps/<app>
 
 When adding or changing a package service, update the package manifest and keep generated runtime projections rooted at `apps/<app>`.
 
+A package version that stops declaring a setup field or a volume its published version declares names it under `update.retired`, with a sentence for the owner, and only when the new version works without it. `npm run apps:version:check` refuses the drop otherwise, and refuses an entry kept in a later version. Never add an entry just so the check passes: if the app still needs the value or the data, keep the field or the volume.
+
 ### Manifest Contract Amendment Policy
 
 The manifest shape (generation 1, `manifestVersion: 1`) is a locked public contract with package authors. `apps/manifest.schema.json` is the canonical schema and the published reference is `/docs/reference/manifest/`.

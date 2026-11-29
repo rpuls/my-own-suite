@@ -4,6 +4,29 @@ This file records architectural decisions that should survive beyond a single is
 
 For documentation ownership rules, see [docs/README.md](./README.md).
 
+## 2026-11-29: A Package Says What It Stops Holding, And The Check Runs Before Signing
+
+Decision: An app update must carry forward, or name as retired, everything MOS holds for the installed version: the stored value of each setup field and each named volume. A version that drops one lists it under the optional `update.retired` (added to the manifest contract in 0.24.0), one item per entry with a sentence for the owner. `npm run apps:version:check` compares every changed official package with the published catalog and refuses a drop with no entry, so the author hears it before the catalog is signed. On a server, a drop from a MOS-reviewed package is applied and described; a drop with no entry from any other source asks the owner to agree first. `update.breakingChanges` is ignored.
+
+Whether an update breaks something is three questions with three different knowers:
+
+| Question | Who knows | Where it is checked |
+| --- | --- | --- |
+| Is this server ready? | MOS (`minimumMosVersion`, app agent contract, host requirements) | On the server, which refuses; the owner can fix it |
+| What happens to what MOS holds for the app? | MOS sees the drop; only the author knows whether it is still needed | Before signing, from `update.retired` |
+| Does the app still open its own data? | Only the author, and only a test proves it | The `@upgrade` E2E path; on the server, backup, health check and automatic rollback |
+
+Reason: The earlier rule guessed "breaking" from the manifest's shape and ran only on the owner's server, where nobody can fix a package. It refused six packages that dropped a password used once at first start, and the declaration that opened the gate named an area rather than an item, was lost on a jump across versions, and changed nothing about what MOS did.
+
+Consequences:
+
+- **An entry lives for one version.** Once the release that dropped the item is published, the check refuses the entry in the next version of that package, so a manifest never carries history.
+- **A jump across versions rests on the signature.** Every step in the official catalog passed the check before it was signed, so a server does not need the entry to still be there; an owner who skips the version that carried it reads MOS's own sentence without the author's.
+- **MOS deletes the stored value of a dropped setup field** once the update has applied, and leaves a dropped volume on the server, where uninstalling the app does not remove it.
+- **A field cannot keep its id and change `secret` or `type`.** MOS stores a value by both, so the check and the server both refuse it; the new shape takes a new id and the old one is retired.
+- **Nothing on a server can see an app that starts healthy with empty data.** A moved mount path or a changed data format is caught only by `@upgrade`, which installs the last release, uses each app, updates the platform and every app, and runs each app's own check that its data survived.
+- **This amends a locked field's meaning without a new generation.** No published package declared `update.breakingChanges`, and ignoring it can only make a package that relied on it ask the owner where it used to pass.
+
 ## 2026-11-28: An Owner's App Password Travels Once, On A Command's Stdin, And An App Opens Only Once It Has Its Owner
 
 Decision: MOS never stores an owner's app password. A package that lets MOS create its first administrator declares an `account` block: a service and a fixed command it ships. When the app is healthy, the app agent reads that block from the verified snapshot, runs the command in the running container, and writes `{username, email, password}` to its stdin; the password lives in the install job's memory and nowhere else. Until the command has succeeded, the app's address serves a "being set up" page in place of the app, so nobody else can claim an unclaimed app. The same command, run again, is the retry after a failed install and **Set a new password**. A second pair of commands under the AI tools export, `auth.token`, issues and revokes the token MOS's AI gateway uses, so switching AI tools on asks for nothing.

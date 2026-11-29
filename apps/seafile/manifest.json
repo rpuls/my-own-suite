@@ -311,5 +311,13 @@
         }
       }
     }
+  },
+  "update": {
+    "retired": [
+      {
+        "setup": "adminPassword",
+        "note": "Your sign-in in Seafile stays as it is."
+      }
+    ]
   }
 }

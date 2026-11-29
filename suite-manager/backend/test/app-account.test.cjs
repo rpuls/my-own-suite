@@ -36,6 +36,7 @@ test('a valid account block passes, and each broken part is named', () => {
 test('a manifest from before accounts, with the password as a secret setup field, still validates', () => {
   const before = (forget) => paperless((manifest) => {
     delete manifest.account;
+    delete manifest.update.retired;
     manifest.setup.fields.push({ id: 'adminPassword', label: 'Admin password', secret: true, type: 'password', ...(forget ? { forgetAfterStart: true } : {}) });
     manifest.resources.services.paperless.env.PAPERLESS_ADMIN_PASSWORD = '${secret.adminPassword}';
   });
@@ -161,6 +162,7 @@ test('an app from before accounts is never held and is asked for no sign-in', as
   const h = await serviceHarness();
   const dir = path.join(h.root, 'apps', 'paperless-ngx');
   const { account, ...manifest } = JSON.parse(await fsp.readFile(path.join(dir, 'manifest.json'), 'utf8'));
+  delete manifest.update.retired;
   manifest.setup.fields.push({ forgetAfterStart: true, id: 'adminPassword', label: 'Admin password', required: true, secret: true, type: 'password' });
   manifest.resources.services.paperless.env.PAPERLESS_ADMIN_PASSWORD = '${secret.adminPassword}';
   await fsp.writeFile(path.join(dir, 'manifest.json'), `${JSON.stringify(manifest, null, 2)}\n`);

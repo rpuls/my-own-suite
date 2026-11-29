@@ -238,6 +238,12 @@
   "update": {
     "backupRequired": true,
     "downtime": "brief",
-    "rollback": "not-guaranteed"
+    "rollback": "not-guaranteed",
+    "retired": [
+      {
+        "setup": "adminPassword",
+        "note": "Your sign-in in Navidrome stays as it is."
+      }
+    ]
   }
 }

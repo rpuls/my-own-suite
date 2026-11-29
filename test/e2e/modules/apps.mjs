@@ -45,6 +45,11 @@ function defaultSetupValue(app, field, env) {
   return `e2e-${field.id}`;
 }
 
+// A release from before MOS created accounts asks for the sign-in password as a setup field.
+function isSignInField(app, field) {
+  return !app.account && field.type === 'password' && !field.generated;
+}
+
 // The install dialog, field by field: the app module's own value where it has
 // one, the dialog's prefill or a predictable value otherwise. What was entered
 // is kept in the app's state, so the log check knows the secrets.
@@ -54,7 +59,9 @@ async function fillSetupFields(ctx, app, dialog) {
   for (const field of app.setup?.fields || []) {
     if (field.generated) continue;
     const input = dialog.getByLabel(field.label, { exact: true });
-    const value = module?.setupValue?.({ env: ctx.env, field }) ?? defaultSetupValue(app, field, ctx.env);
+    const value = module?.setupValue?.({ env: ctx.env, field })
+      ?? (isSignInField(app, field) ? module?.account?.({ env: ctx.env })?.password : null)
+      ?? defaultSetupValue(app, field, ctx.env);
     if (field.type === 'boolean') {
       if (value !== null) await input.setChecked(value === true || value === 'true');
       values[field.id] = String(await input.isChecked());
@@ -138,7 +145,9 @@ async function installViaUi(ctx, app) {
     const dialog = page.getByRole('dialog', { name: `Install ${app.name}` });
     await expect(dialog).toBeVisible({ timeout: 30000 });
     const values = await fillSetupFields(ctx, app, dialog);
+    const signInField = (app.setup?.fields || []).find((field) => isSignInField(app, field));
     if (app.account) ctx.state(app.id).accountPassword = await fillAccountPassword(ctx, app, dialog);
+    else if (signInField) ctx.state(app.id).accountPassword = values[signInField.id];
     ctx.state(app.id).setup = values;
     ctx.state(app.id).passwordFields = app.setup.fields.filter((field) => field.type === 'password' && field.id in values).map((field) => field.id);
     ctx.state(app.id).drive = await pickDrive(ctx, dialog, app.storage);
@@ -339,6 +348,13 @@ export async function update(ctx, id) {
 
   const after = await waitForRunning(page, id, { minutes: 20, version: target });
   ctx.state(id).installedVersion = after.instance.packageVersion;
+}
+
+export async function updateOffered(ctx, id) {
+  await openAppsScreen(ctx.page, ctx.url('/'));
+  const status = (await packageById(ctx.page, id)).catalogUpdate?.status || 'none';
+  if (status === 'update-available') await update(ctx, id);
+  else console.log(`[update-offered] ${id} is offered no update (catalog status ${status})`);
 }
 
 async function updateDialogOutcome(dialog, minutes) {

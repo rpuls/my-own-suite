@@ -317,6 +317,12 @@
       "Immich migrates its database the first time 3.4 starts, adding people sharing, passkeys and new indexes, and cannot go back to 3.2 afterwards. Large libraries take longer to come back.",
       "The machine-learning service switches to Immich's optimised v2 models and downloads them once from Hugging Face the first time each is needed. Results stay the same, so no jobs need to run again."
     ],
-    "rollback": "unsupported"
+    "rollback": "unsupported",
+    "retired": [
+      {
+        "setup": "adminPassword",
+        "note": "Your sign-in in Immich stays as it is."
+      }
+    ]
   }
 }

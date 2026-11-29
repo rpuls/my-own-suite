@@ -32,6 +32,7 @@ The **baseline** is generation 1 as locked in MOS 0.17.0: every package must set
 | [`${ai.*}`](#the-ai-service-namespace) | 0.24.0 | The AI service the owner chose for the app, projected into an app that has AI features. |
 | [`catalog.aiFeatures`](#the-ai-service-namespace) | 0.24.0 | One sentence on what the app does with that AI service, shown beside its switch and on the site. |
 | [`account`](#the-first-administrator-account) | 0.24.0 | A command the package ships that makes the owner the app's administrator, with the address held until it has run. |
+| [`update.retired`](#what-a-version-stops-holding-updateretired) | 0.24.0 | The setup fields and volumes a version stops declaring, each with a sentence for the owner. Replaces `update.breakingChanges`, which is ignored. |
 
 ## A complete minimal manifest
 
@@ -194,7 +195,29 @@ Guides are data, never behavior: no scripts, no app-specific components, no host
 
 ## Update expectations (`update`)
 
-What updating **to** this package version means for an installed machine: `backupRequired`, `breakingChanges` (declared structural areas — an undeclared structural change makes the update unofferable), `downtime` (`none`/`brief`/`extended`/`unknown`), `migrations[]`, `ownerActions[]`, `minimumAppAgentVersion`, `rollback` (`safe`/`not-guaranteed`/`unsupported`).
+What updating **to** this package version means for an installed machine: `backupRequired`, `downtime` (`none`/`brief`/`extended`/`unknown`), `migrations[]`, `ownerActions[]`, `minimumAppAgentVersion`, `rollback` (`safe`/`not-guaranteed`/`unsupported`), and `retired[]`.
+
+### What a version stops holding (`update.retired`)
+
+MOS holds two things for an installed app that a new version can stop declaring: the stored value of a setup field, and a named volume. MOS can see that one is gone, but only you know whether the new version still works without it. A version that drops one says so:
+
+```json
+"update": {
+  "retired": [
+    { "setup": "adminPassword", "note": "Your sign-in in Example stays as it is." },
+    { "volume": "cache", "note": "Example rebuilds its cache the first time it starts." }
+  ]
+}
+```
+
+Each entry names one setup field id or one volume name, with an optional sentence the owner reads in the update dialog. MOS deletes the stored value of a retired setup field once the update has applied, and leaves a retired volume and what is in it on the server.
+
+- **An entry lives for one version**: the one that drops the item. Remove it from the next version you publish.
+- **A dropped item with no entry asks the owner to agree** before the update applies, with what MOS will do stated. Packages in the official catalog are checked before the catalog is signed, so theirs is never missing.
+- **A volume is its name.** Mounting the same volume at another path is not a drop.
+- **A field cannot keep its id and change `secret` or `type`.** MOS stores a value by both and cannot carry it across, so the update is refused. Give the new shape a new id and retire the old one.
+
+`update.breakingChanges`, part of the baseline, is ignored since MOS 0.24.0: it named areas rather than items, and declaring it changed nothing about what MOS did.
 
 ## Server requirements (`requirements`)
 
