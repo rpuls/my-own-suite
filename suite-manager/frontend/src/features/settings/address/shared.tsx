@@ -40,16 +40,18 @@ export function AddressBand({ note, status, suite }: { note: string; status: Add
     return <PanelBand icon="check" note={note} title={<a href={status.address.url}>{status.address.url}</a>} tone="accent" />;
   }
   const target = change.target?.host || 'its new address';
+  const queue = change.live.apps?.queue.length ? change.live.apps.queue : status.appsToRebuild.map((name): RebuildQueueEntry => ({ name, seconds: null, state: 'waiting' }));
+  const queueBody = queue.length ? <RebuildQueue queue={queue} /> : null;
   if (change.stage === 'dns') {
-    return <PanelBand busy note={`${change.live.dns?.sentence || 'Looking up the domain.'} MOS checks again every few seconds for up to half an hour, and changes nothing until it points here.`} title={`Waiting for ${target} to point at this server`} tone="info">
+    return <><PanelBand busy note={`${change.live.dns?.sentence || 'Looking up the domain.'} MOS checks again every few seconds for up to half an hour, and changes nothing until it points here.`} title={`Waiting for ${target} to point at this server`} tone="info">
       <button className="mos-btn mos-btn-ghost mos-btn-sm" disabled={Boolean(suite.busy)} onClick={() => void suite.cancelChange()} type="button">{suite.busy === 'cancel' ? 'Cancelling...' : 'Cancel'}</button>
-    </PanelBand>;
+    </PanelBand>{queueBody}</>;
   }
   const apps = change.stage === 'apps' ? change.live.apps : null;
   const doing = apps ? appsSentence(apps) : CHANGE_STAGE_SENTENCES[change.stage || ''] || 'Starting.';
   return <>
     <PanelBand busy note={`${doing}${suite.contact === 'unreachable' ? ' The web server is restarting, so this page has no answer for a moment. It keeps asking.' : ''}`} title={`Moving your suite to ${target}`} tone="info" />
-    {apps?.queue.length ? <RebuildQueue queue={apps.queue} /> : null}
+    {queueBody}
   </>;
 }
 
