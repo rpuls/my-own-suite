@@ -279,6 +279,10 @@ the list that keeps "we'll harden it at alpha" from being a sentence nobody wrot
   the same slice: a mirror can replay an older signed catalog, which GitHub's commit resolution
   prevents today, so the catalog needs a signed sequence MOS refuses to go backwards on. Platform code
   stays a `git` fetch, which is not on the REST budget. Gated by **OQ3**. *(Medium)*
+- **AL15 — Removing ChatGPT stops its tunnel before it forgets the assistant.** Today the remove
+  route deletes the assistant first, which cuts access at once, then stops the tunnel; when that stop
+  fails, no assistant is left on the screen to press Remove on again, and the tunnel service has to be
+  stopped some other way. A known shortcoming, accepted in 0.24.0. *(Small)*
 
 ### Carried in — already tracked above, and alpha gates rather than 1.0 wishes
 
