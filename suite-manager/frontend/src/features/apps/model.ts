@@ -1,5 +1,6 @@
 import type { AdvancedFact } from '../../components/ui';
-import { sourceCheckedLabel } from '../../lib/app-sources';
+import { appSourceLabel, fetchTime, sourceCheckedLabel, sourceFetchSummary } from '../../lib/app-sources';
+import type { AppSource } from '../../lib/app-sources';
 import type { AppJob, AppPackageSummary, CatalogStatus, ExternalCard, InstallStep, ServiceRequires, UpdateComparison, UpdateStep } from './types';
 
 const UPDATE_STEPS: UpdateStep[] = [
@@ -134,16 +135,57 @@ export function failureCopy({ errorCode, kind }: { errorCode: string | null; kin
 // this MOS version shipped with, so nothing is broken — but the reason for it
 // existed only in the browser console, which is not a place an owner can be
 // asked to look.
-export function catalogFacts(status: CatalogStatus): AdvancedFact[] {
+function catalogState(status: CatalogStatus) {
+  if (!status.fetchedAt) return status.error ? 'Never fetched' : 'Not fetched yet';
+  if (status.error) return `Not refreshing · using the copy from ${fetchTime(status.fetchedAt)}`;
+  return status.freshness === 'stale' ? 'Out of date' : 'Up to date';
+}
+
+function lastCheck(status: CatalogStatus) {
+  if (!status.checkedAt) return 'never';
+  if (status.error) {
+    const run = status.error.failures > 1 ? ` (${status.error.failures} in a row)` : '';
+    return `${fetchTime(status.checkedAt)} · failed${run}`;
+  }
+  return `${fetchTime(status.checkedAt)} · succeeded · ${status.changedAt === status.fetchedAt ? 'new revision' : 'nothing new'}`;
+}
+
+function nextCheck(status: CatalogStatus) {
+  if (!status.nextCheckAt) return 'when the Apps page is next opened';
+  const waitsForLimit = status.error?.retryAt === status.nextCheckAt;
+  return `${fetchTime(status.nextCheckAt)}${waitsForLimit ? ", when GitHub's limit resets" : ''} · or when the Apps page is opened`;
+}
+
+export function catalogFacts(status: CatalogStatus, { packages, sources }: { packages: AppPackageSummary[]; sources: AppSource[] }): AdvancedFact[] {
+  const updatesOffered = packages.filter((app) => app.catalogUpdate?.status === 'update-available' && app.catalogUpdate.available?.sourceChannel !== 'added-source').length;
+  const revision = status.revision ? status.revision.slice(0, 12) : 'none';
   const facts: AdvancedFact[] = [
-    { label: 'Source', value: status.repository },
-    { label: 'Branch', value: status.ref || 'not resolved' },
-    { label: 'State', value: status.freshness },
-    { label: 'Last fetched', value: status.fetchedAt ? new Date(status.fetchedAt).toLocaleString() : 'never' },
-    { code: true, label: 'Revision', value: status.revision ? status.revision.slice(0, 12) : 'none' },
+    { label: 'Source', value: `${status.repository} · ${status.ref || 'branch not resolved'}` },
+    { label: 'State', value: catalogState(status) },
+    { label: 'Last checked', value: lastCheck(status) },
   ];
-  if (status.error) facts.push({ code: true, label: 'Error', value: status.error.code });
-  if (status.advisories) facts.push({ label: 'Advisories', value: status.advisories.error ? status.advisories.error.code : status.advisories.freshness });
+  if (status.error) {
+    facts.push(
+      { label: 'Why', value: status.error.message },
+      { label: 'Failed while', value: status.error.step },
+      { code: true, label: 'Error', value: status.error.code },
+      { label: 'Last success', value: status.fetchedAt ? `${fetchTime(status.fetchedAt)} · ${revision}` : 'never' },
+    );
+  } else {
+    facts.push({ label: 'Last changed', value: status.changedAt ? `${fetchTime(status.changedAt)} · ${revision}` : revision });
+  }
+  facts.push({ label: 'Next check', value: nextCheck(status) });
+  if (status.packageCount !== null) {
+    facts.push({ label: 'Offers', value: `${status.packageCount} ${status.packageCount === 1 ? 'app' : 'apps'} · ${updatesOffered} newer than installed` });
+  }
+  if (status.advisories) {
+    const advisories = status.advisories;
+    const published = typeof advisories.count === 'number' ? ` · ${advisories.count} published` : '';
+    facts.push({ label: 'Advisories', value: advisories.error ? `${advisories.error.code} · ${advisories.error.message}` : `${advisories.freshness}${published}` });
+  }
+  for (const source of sources) {
+    facts.push({ label: appSourceLabel(source.repository), value: source.status === 'active' ? sourceFetchSummary(source.catalog) : source.statusReason || source.status });
+  }
   return facts;
 }
 
@@ -177,6 +219,7 @@ export function statusFor(app: AppPackageSummary, { paused = false } = {}) {
   if (healthFailed(app)) return { className: 'is-attention', label: 'Needs attention', tone: 'error' };
   if (app.installJob?.status === 'running') return { className: 'is-progress', label: 'Installing', tone: 'info' };
   if (app.updateJob?.status === 'running') return { className: 'is-progress', label: 'Updating', tone: 'info' };
+  if (app.instance?.awaitingAccount) return { className: 'is-attention', label: 'Choose your sign-in', tone: 'warning' };
   if (runtimeApplied(app) && paused) return { className: 'is-progress', label: 'Paused', tone: 'info' };
   if (runtimeApplied(app) && app.containersDown) return { className: 'is-attention', label: 'Not running', tone: 'error' };
   if (runtimeApplied(app)) return { className: 'is-ready', label: 'Running', tone: 'success' };
@@ -253,6 +296,7 @@ function defaultInstallSteps(showOnHomepage = true): InstallStep[] {
   return [
     { detail: 'Saving the app choice and generating any safe defaults.', id: 'prepare', label: 'Preparing app', status: 'pending' },
     { detail: 'Building and starting the app. Its first start can take a few minutes.', id: 'runtime', label: 'Starting app', status: 'pending' },
+    { detail: 'Creating your sign-in inside the app. Its address stays closed until it exists.', id: 'account', label: 'Your sign-in', status: 'pending' },
     { detail: 'Waiting until its web address opens, certificate included.', id: 'address', label: 'Web address', status: 'pending' },
     ...(showOnHomepage ? [{
       detail: showOnHomepage ? 'Adding a clean shortcut to your private Homepage.' : 'Leaving Homepage unchanged for now.',
@@ -382,6 +426,25 @@ export function permissionLabel(permission: string): { detail: string; label: st
   if (kind === 'volume') return { detail: 'Reads and writes its own private, named storage volume.', label: `Storage: ${value}` };
   if (kind === 'folder') return { detail: 'Reads its own folder on a drive you pick, which you fill from any computer.', label: `Folder: ${value}` };
   if (kind === 'integration') return { detail: 'Can connect to a compatible app you choose. Nothing connects automatically.', label: `Integration: ${value}` };
+  if (permission === 'ai-tools') return { detail: 'Use it from any AI chat that supports MCP. Nothing is shared until you choose, under Settings → AI assistants, what each AI may do.', label: 'Works with your AI' };
   if (permission === 'provides-capability') return { detail: 'Other installed apps can connect to this one.', label: 'Provides a capability to other apps' };
   return { detail: '', label: permission };
+}
+
+// The app agent's limit on every account value; shared/app-account-contract.cjs holds the same number.
+const ACCOUNT_VALUE_MAX_LENGTH = 1024;
+
+export type AccountRules = { maxBytes: number | null; minLength: number; usernameField: string | null; usernamePattern: string | null };
+
+// The same checks the server makes before anything is built, so a refusal shows while typing.
+export function accountProblem(rules: AccountRules, { password, username }: { password: string; username: string }) {
+  if (rules.usernameField && !username.trim()) return { field: 'username', message: 'Choose a sign-in name.' };
+  if (rules.usernameField && rules.usernamePattern && username && !new RegExp(`^(?:${rules.usernamePattern})$`, 'u').test(username)) {
+    return { field: 'username', message: 'This app does not accept that sign-in name.' };
+  }
+  if ([...password].length < rules.minLength) return { field: 'password', message: `At least ${rules.minLength} characters.` };
+  if (password.length > ACCOUNT_VALUE_MAX_LENGTH) return { field: 'password', message: `At most ${ACCOUNT_VALUE_MAX_LENGTH} characters.` };
+  if (rules.maxBytes && new TextEncoder().encode(password).length > rules.maxBytes) return { field: 'password', message: `At most ${rules.maxBytes} bytes; choose a shorter one.` };
+  if (/[\u0000-\u001f\u007f]/u.test(password)) return { field: 'password', message: 'A password cannot contain control characters.' };
+  return null;
 }

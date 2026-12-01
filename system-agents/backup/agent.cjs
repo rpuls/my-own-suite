@@ -11,7 +11,7 @@ const os = require('node:os');
 const path = require('node:path');
 const { spawn } = require('node:child_process');
 const { BackupAgentCore, isRestorePointPath, sha256, validatePackagePayloads } = require('./agent-core.cjs');
-const { PROGRESS_FILENAME, UNAVAILABLE_PAGE_ROOT } = require('../../infrastructure/control-plane-runtime.cjs');
+const { PROGRESS_FILENAME, UNAVAILABLE_PAGE_ROOT, writeHomepagePlatformFiles } = require('../../infrastructure/control-plane-runtime.cjs');
 const { SuiteAddressFile, suiteAddressDir } = require('../../shared/suite-address.cjs');
 const { bodyReader, respond, serveOnSocket } = require('../lib/agent-server.cjs');
 const { BUILD_TIMINGS_FILENAME, expectedBuildSeconds, readBuildTimings } = require('../lib/app-build-timings.cjs');
@@ -158,8 +158,9 @@ async function survey() {
       reason: open ? null : drive.state !== 'available' && drive.reason ? drive.reason : 'MOS has not opened this drive yet. Unplug it and plug it back in.',
       sizeBytes: drive.sizeBytes ?? null,
       state: open ? 'ready' : drive.state,
-      storageKind: drive.transport === 'usb' || drive.removable ? 'external' : 'local',
+      storageKind: drive.kind === 'share' ? 'network' : drive.transport === 'usb' || drive.removable ? 'external' : 'local',
       transport: drive.transport || null,
+      ...(drive.share ? { share: drive.share } : {}),
     });
   }
   for (const record of destinationResolver.bucketRecords()) {
@@ -579,6 +580,7 @@ async function rebuildRestoredHomepage(logMessage) {
     const homepageService = new HomepageService({ agent: new HomepageAgentClient(), store, suiteAddress });
     const result = await appPackages.reconcileHomepageUrls(homepageService, { publicUrlFor: (packageId) => restoreRequestContext(packageId) });
     if (result.homepage?.status === 'failed') throw new Error(result.homepage.errorCode || 'HOMEPAGE_PUBLIC_URL_RECONCILE_FAILED');
+    writeHomepagePlatformFiles({ mosRoot: repoDir, stateRoot });
     logMessage('Homepage re-rendered on this machine\'s address');
   } finally {
     store.close();
@@ -656,9 +658,12 @@ async function recoveryKit(key) {
   const { archives, places } = await survey();
   const chosen = primary.read()?.destinationId;
   const holding = places.filter((place) => place.id === chosen || archives.some((archive) => archive.placeId === place.id && archive.owner === 'this'));
-  const destinations = holding.map((place) => (place.kind === 'disk'
-    ? { kind: 'drive', label: place.label }
-    : { bucket: place.bucket, endpoint: place.endpoint, folder: place.folder || '', kind: 'bucket', label: place.label, region: place.region || '' }));
+  const destinations = holding.map((place) => {
+    if (place.share) return { folder: place.share.folder, kind: 'share', label: place.label, server: place.share.server, share: place.share.share, username: place.share.username };
+    return place.kind === 'disk'
+      ? { kind: 'drive', label: place.label }
+      : { bucket: place.bucket, endpoint: place.endpoint, folder: place.folder || '', kind: 'bucket', label: place.label, region: place.region || '' };
+  });
   const hostname = os.hostname();
   const now = new Date();
   return {

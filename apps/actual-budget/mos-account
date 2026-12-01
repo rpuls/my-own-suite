@@ -1,0 +1,79 @@
+#!/usr/bin/env node
+// MOS account command: one JSON line {username, email, password} on stdin. Actual has a password and no username.
+const { spawn } = require('node:child_process');
+const fs = require('node:fs');
+
+const api = 'http://127.0.0.1:5006';
+
+class Refusal extends Error {
+  constructor(code, detail) { super(detail); this.code = code; }
+}
+
+async function call(path, body) {
+  try {
+    const response = await fetch(`${api}${path}`, {
+      body: body === undefined ? undefined : JSON.stringify(body),
+      headers: { 'Content-Type': 'application/json' },
+      method: body === undefined ? 'GET' : 'POST',
+      signal: AbortSignal.timeout(30_000),
+    });
+    return { ok: response.ok, status: response.status, body: await response.json().catch(() => ({})) };
+  } catch {
+    throw new Refusal('not-ready', `${path} did not answer`);
+  }
+}
+
+// Actual's own reset tool, the documented way to replace a forgotten password, reads a terminal.
+// It runs under `script` for one, and each answer is typed once its prompt has appeared.
+function resetWithTool(password) {
+  return new Promise((resolve, reject) => {
+    const tool = spawn('script', ['-q', '-e', '-c', 'node /app/bin/actual-server.js --reset-password', '/dev/null'], {
+      cwd: '/app',
+      env: { ...process.env, ACTUAL_DATA_DIR: process.env.ACTUAL_DATA_DIR || '/data' },
+      stdio: ['pipe', 'pipe', 'ignore'],
+    });
+    const answers = [password, '\r', password, '\r'];
+    let output = '';
+    let prompts = 0;
+    const timer = setTimeout(() => { tool.kill('SIGKILL'); reject(new Refusal('failed', 'the reset tool did not finish')); }, 60_000);
+    const type = (chunks) => chunks.reduce((done, chunk) => done.then(() => new Promise((next) => {
+      tool.stdin.write(chunk);
+      setTimeout(next, 300);
+    })), new Promise((next) => { setTimeout(next, 300); }));
+    tool.stdout.on('data', (data) => {
+      output += data.toString();
+      const seen = (output.match(/press enter: /gu) || []).length;
+      while (prompts < seen && prompts < 2) {
+        prompts += 1;
+        type(answers.slice((prompts - 1) * 2, prompts * 2));
+      }
+    });
+    tool.on('close', (code) => {
+      clearTimeout(timer);
+      if (code === 0 && /Password (changed|set)!/u.test(output)) resolve();
+      else reject(new Refusal(/invalid-password/u.test(output) ? 'password-rejected' : 'failed', 'the reset tool refused'));
+    });
+  });
+}
+
+async function main() {
+  const { password } = JSON.parse(fs.readFileSync(0, 'utf8'));
+  if (!password) throw new Refusal('password-rejected', 'password is empty');
+  const { body: state } = await call('/account/needs-bootstrap');
+  if (!state?.data?.bootstrapped) {
+    const created = await call('/account/bootstrap', { password: String(password) });
+    if (!created.ok) throw new Refusal(created.body?.reason === 'invalid-password' ? 'password-rejected' : 'failed', `bootstrap answered ${created.status}`);
+    return 'created';
+  }
+  const signedIn = await call('/account/login', { loginMethod: 'password', password: String(password) });
+  if (!signedIn.ok || !signedIn.body?.data?.token) await resetWithTool(String(password));
+  return 'updated';
+}
+
+main().then(
+  (result) => { console.log(JSON.stringify({ result })); },
+  (error) => {
+    console.log(JSON.stringify({ error: error.code || 'failed', detail: error.code ? error.message : 'unexpected failure' }));
+    process.exitCode = 1;
+  },
+);

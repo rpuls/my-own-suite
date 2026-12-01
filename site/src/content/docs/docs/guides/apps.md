@@ -21,6 +21,14 @@ If you used the quick hosts-file approach from the [own-hardware install guide](
 
 **Setup guides.** Apps that need steps on your other devices — like pointing your phone's calendar at [Radicale](/docs/apps/radicale/) — include a built-in guide in their detail view, with copyable values and per-device instructions. Guides track whether you've completed or skipped them.
 
+## Signing in to your apps
+
+An app with its own accounts asks for your sign-in in the install form: a name or email, and a password. MOS starts the app once, hands the password straight to it to create your account, and does not keep it. Until your account exists, the app's address shows a "being set up" page, so nobody else can claim the app first.
+
+- **If the install is interrupted, or the app refuses the password,** the app stays installed and its page says **Choose your sign-in**. Enter it there and MOS creates the account.
+- **To change your password later,** open the app's **Settings** and choose **Set a new password**. MOS asks for your Suite Manager password first.
+- **Navidrome and Stirling PDF cannot take a new password that way,** so they do not offer it. Change it inside the app.
+
 ## Connecting apps to each other
 
 Some apps become more than the sum of their parts when connected — the classic pair being [Seafile](/docs/apps/seafile/) and [ONLYOFFICE](/docs/apps/onlyoffice/): connect them and every document in your file cloud opens for editing right in the browser.

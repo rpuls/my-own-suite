@@ -1,5 +1,5 @@
-# Paperless-ngx 3.3.4.
-FROM ghcr.io/paperless-ngx/paperless-ngx@sha256:9bc6e8248891bcfa6f52fffe8b81e4ea8cae75790c3ec1b9906961a7ba55c969
+# Paperless-ngx 3.5.1.
+FROM ghcr.io/paperless-ngx/paperless-ngx@sha256:8508853b8a0f8394074260957d0be186c8c64f346973b24a7583de4580f306b9
 
 # The upstream image ships Tesseract data for eng, deu, fra, ita and spa only.
 # PAPERLESS_OCR_LANGUAGES installs further languages at every container start,
@@ -8,3 +8,8 @@ FROM ghcr.io/paperless-ngx/paperless-ngx@sha256:9bc6e8248891bcfa6f52fffe8b81e4ea
 RUN apt-get update \
   && apt-get install -y --no-install-recommends tesseract-ocr-nld \
   && rm -rf /var/lib/apt/lists/*
+
+# Make the owner the administrator, and issue or revoke the AI tools' token; Suite
+# Manager runs them in the running container.
+COPY mos-account mos-ai-token /usr/local/bin/
+RUN sed -i 's/\r$//' /usr/local/bin/mos-account /usr/local/bin/mos-ai-token && chmod 0755 /usr/local/bin/mos-account /usr/local/bin/mos-ai-token

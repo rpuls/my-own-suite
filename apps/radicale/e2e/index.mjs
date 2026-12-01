@@ -3,19 +3,20 @@
 import { expect } from '@playwright/test';
 
 const username = (env) => env.read('MOS_E2E_RADICALE_USERNAME', 'admin');
-const password = (env) => env.read('MOS_E2E_RADICALE_PASSWORD', 'radicale-test-password');
+// The password is the random one the install typed, kept in run state.
+const password = (state) => state.accountPassword;
 
-function basicAuth(env) {
-  return `Basic ${Buffer.from(`${username(env)}:${password(env)}`).toString('base64')}`;
+function basicAuth(env, state) {
+  return `Basic ${Buffer.from(`${username(env)}:${password(state)}`).toString('base64')}`;
 }
 
 const collections = (page) => page.locator('#collectionsscene:not(.hidden)');
 
-async function signIn(page, env) {
+async function signIn(page, env, state) {
   if (await collections(page).isVisible().catch(() => false)) return;
   await expect(page.locator('#loginscene:not(.hidden)'), 'Radicale login form should be visible').toBeVisible({ timeout: 60000 });
   await page.locator('input[data-name="user"]').fill(username(env));
-  await page.locator('input[data-name="password"]').fill(password(env));
+  await page.locator('input[data-name="password"]').fill(password(state));
   await page.locator('form[data-name="form"] button[type="submit"]').click();
   await expect(collections(page), 'Radicale should reach the signed-in collections view').toBeVisible({ timeout: 60000 });
 }
@@ -41,25 +42,28 @@ function itemUrl(entry, currentUrl) {
   return new URL(entry.file, new URL(entry.path, currentUrl)).toString();
 }
 
-async function putItem(page, env, url, entry, contentType, body) {
+async function putItem(page, auth, url, entry, contentType, body) {
   const response = await page.request.fetch(itemUrl(entry, url), {
     data: body,
-    headers: { Authorization: basicAuth(env), 'Content-Type': `${contentType}; charset=utf-8` },
+    headers: { Authorization: auth, 'Content-Type': `${contentType}; charset=utf-8` },
     method: 'PUT',
   });
   expect(response.status(), `PUT of ${entry.file}`).toBeLessThan(300);
 }
 
-async function expectItem(page, env, url, entry, line) {
-  const response = await page.request.get(itemUrl(entry, url), { headers: { Authorization: basicAuth(env) } });
+async function expectItem(page, auth, url, entry, line) {
+  const response = await page.request.get(itemUrl(entry, url), { headers: { Authorization: auth } });
   expect(response.status(), `${entry.file} should still be there`).toBe(200);
   expect(await response.text()).toContain(line);
 }
 
+const eventDay = '2026-10-12';
+
 function eventIcs(uid, summary) {
+  const day = eventDay.replaceAll('-', '');
   return [
     'BEGIN:VCALENDAR', 'VERSION:2.0', 'PRODID:-//MOS//E2E//EN', 'BEGIN:VEVENT',
-    `UID:${uid}`, 'DTSTAMP:20261005T080000Z', 'DTSTART:20261012T090000Z', 'DTEND:20261012T100000Z',
+    `UID:${uid}`, 'DTSTAMP:20261005T080000Z', `DTSTART:${day}T090000Z`, `DTEND:${day}T100000Z`,
     `SUMMARY:${summary}`, 'END:VEVENT', 'END:VCALENDAR', '',
   ].join('\r\n');
 }
@@ -73,12 +77,18 @@ export default {
 
   setupValue({ env, field }) {
     if (field.id === 'adminUsername') return username(env);
-    if (field.id === 'adminPassword') return password(env);
     return undefined;
   },
 
-  secrets({ env }) {
-    return [{ label: 'password', value: password(env) }];
+  // Whether the app accepts this password, asked the way its own clients sign in.
+  async signsIn({ env, password, request, url }) {
+    const auth = Buffer.from(`${username(env)}:${password}`).toString('base64');
+    const answer = await request.fetch(new URL(`/${encodeURIComponent(username(env))}/`, url).toString(), { headers: { Authorization: `Basic ${auth}`, Depth: '0' }, method: 'PROPFIND' });
+    return answer.status() === 207;
+  },
+
+  secrets({ state }) {
+    return [{ label: 'password', value: password(state) }];
   },
 
   async landed({ page }) {
@@ -89,7 +99,7 @@ export default {
   // and a contact put into them over CalDAV and CardDAV, the way every client
   // the owner connects will reach them.
   async journey({ env, page, shot, state, step, url }) {
-    await step('sign in', () => signIn(page, env));
+    await step('sign in', () => signIn(page, env, state));
     const stamp = Date.now().toString(36);
     const calendar = { file: `mos-e2e-${stamp}.ics`, line: `SUMMARY:MOS E2E event ${stamp}`, title: `MOS E2E calendar ${stamp}` };
     const addressBook = { file: `mos-e2e-${stamp}.vcf`, line: `FN:MOS E2E Contact ${stamp}`, title: `MOS E2E contacts ${stamp}` };
@@ -98,8 +108,8 @@ export default {
       addressBook.path = await createCollection(page, 'ADDRESSBOOK', addressBook.title);
     });
     await step('put an event over CalDAV and a contact over CardDAV', async () => {
-      await putItem(page, env, url, calendar, 'text/calendar', eventIcs(`mos-e2e-${stamp}`, `MOS E2E event ${stamp}`));
-      await putItem(page, env, url, addressBook, 'text/vcard', contactVcf(`mos-e2e-contact-${stamp}`, `MOS E2E Contact ${stamp}`));
+      await putItem(page, basicAuth(env, state), url, calendar, 'text/calendar', eventIcs(`mos-e2e-${stamp}`, `MOS E2E event ${stamp}`));
+      await putItem(page, basicAuth(env, state), url, addressBook, 'text/vcard', contactVcf(`mos-e2e-contact-${stamp}`, `MOS E2E Contact ${stamp}`));
     });
     Object.assign(state, { addressBook, calendar });
     await page.locator('#logoutview a[data-name="refresh"]').click().catch(() => undefined);
@@ -108,15 +118,45 @@ export default {
     await shot('collections');
   },
 
+  // The journey's calendar, event and contact, read by a scripted assistant that
+  // then adds an event and moves and renames it.
+  async ai({ call, expect, state, step }) {
+    if (!state.calendar) throw new Error('Radicale ai needs the collections its journey made (run app:radicale first, or carry it in with --continue).');
+    const stamp = Date.now().toString(36);
+    const day = new Date(Date.now() + 86400000).toISOString().slice(0, 10);
+    let eventId;
+    await step('see the calendars, the journey\'s event and its contact', async () => {
+      expect((await call('list_calendars')).text).toContain(state.calendar.title);
+      const journeyEvent = state.calendar.line.replace(/^SUMMARY:/u, '');
+      expect((await call('list_events', { calendar: state.calendar.title, end: eventDay, start: eventDay, time_zone: 'UTC' })).text).toContain(journeyEvent);
+      const contact = state.addressBook.line.replace(/^FN:/u, '');
+      expect((await call('search_contacts', { query: contact })).text).toContain(contact);
+    });
+    await step('add an event, then move and rename it', async () => {
+      const added = await call('add_event', { start: `${day} 09:00`, time_zone: 'UTC', title: `MOS E2E assistant ${stamp}` });
+      expect(added.text).toContain('09:00-10:00');
+      eventId = /id (\S+\.ics)/u.exec(added.text)?.[1];
+      expect(eventId, 'the added event names its id').toBeTruthy();
+      const changed = await call('change_event', { event_id: eventId, start: `${day} 10:30`, time_zone: 'UTC', title: `MOS E2E assistant moved ${stamp}` });
+      expect(changed.text).toContain('10:30-11:30');
+      const listed = await call('list_events', { end: day, query: stamp, start: day, time_zone: 'UTC' });
+      expect(listed.text).toContain(`MOS E2E assistant moved ${stamp}`);
+      expect(listed.text).toContain(eventId);
+    });
+    await step('a repeating event is left alone', async () => {
+      expect((await call('change_event', { event_id: 'default-calendar/mos-welcome.ics', title: 'Renamed' })).isError).toBe(true);
+    });
+  },
+
   async verify({ env, page, shot, state, step, url }) {
     if (!state.calendar) throw new Error('Radicale verify needs the collections its journey made (run app:radicale first, or carry it in with --continue).');
-    await step('sign in', () => signIn(page, env));
+    await step('sign in', () => signIn(page, env, state));
     for (const entry of [state.calendar, state.addressBook]) {
       await expect(collectionCard(page, entry.title), `"${entry.title}" should still be listed`).toBeVisible({ timeout: 30000 });
     }
     await step('read the event and the contact back', async () => {
-      await expectItem(page, env, url, state.calendar, state.calendar.line);
-      await expectItem(page, env, url, state.addressBook, state.addressBook.line);
+      await expectItem(page, basicAuth(env, state), url, state.calendar, state.calendar.line);
+      await expectItem(page, basicAuth(env, state), url, state.addressBook, state.addressBook.line);
     });
     await shot('collections');
   },

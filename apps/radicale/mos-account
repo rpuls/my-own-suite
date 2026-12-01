@@ -1,0 +1,42 @@
+#!/venv/bin/python
+# MOS account command: one JSON line {username, email, password} on stdin.
+import json
+import os
+import re
+import sys
+
+from passlib.apache import HtpasswdFile
+
+USERS = "/data/users"
+
+
+def answer(**fields):
+    print(json.dumps(fields))
+    sys.exit(0 if "result" in fields else 1)
+
+
+try:
+    account = json.loads(sys.stdin.readline())
+    username = str(account.get("username", "")).strip()
+    password = str(account.get("password", ""))
+except ValueError:
+    answer(error="failed", detail="input is not JSON")
+
+# Radicale 3.9 refuses these logins.
+if not username or re.search(r"^@|@$|@.*@|[,:'\"*?`$]", username):
+    answer(error="username-rejected", detail="at most one @, not first or last, and none of , : ' \" * ? ` $")
+if username == os.environ.get("RADICALE_SERVICE_USERNAME"):
+    answer(error="username-rejected", detail="this username is MOS's own sign-in")
+if not password:
+    answer(error="password-rejected", detail="password is empty")
+if len(password.encode()) > 72:
+    answer(error="password-rejected", detail="bcrypt takes at most 72 bytes")
+if not os.path.exists(USERS):
+    answer(error="not-ready", detail="Radicale has not written its users file yet")
+
+users = HtpasswdFile(USERS, default_scheme="bcrypt")
+created = username not in users.users()
+if created or not users.check_password(username, password):
+    users.set_password(username, password)
+    users.save()
+answer(result="created" if created else "updated")

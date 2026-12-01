@@ -323,14 +323,20 @@ class SuiteAddressService {
   // the change anyway. Time left is the pace so far times the apps still to go.
   liveProgress() {
     const apps = this.live?.apps;
-    const elapsedMs = apps ? this.now().getTime() - Date.parse(apps.startedAt) : 0;
+    if (!apps) return { apps: null, dns: this.live?.dns || null };
+    const now = this.now().getTime();
+    const queue = apps.queue.map(({ name, startedAt, state }) => ({
+      name,
+      seconds: state === 'rebuilding' ? Math.max(0, Math.round((now - Date.parse(startedAt)) / 1000)) : null,
+      state,
+    }));
+    const done = queue.filter((entry) => entry.state === 'done' || entry.state === 'failed').length;
+    const rebuilding = queue.some((entry) => entry.state === 'rebuilding');
     return {
-      apps: apps ? {
-        current: apps.current,
-        done: apps.done,
-        remainingSeconds: apps.done && apps.current ? Math.round(((elapsedMs / apps.done) * (apps.total - apps.done)) / 1000) : null,
-        total: apps.total,
-      } : null,
+      apps: {
+        queue,
+        remainingSeconds: done && rebuilding ? Math.round((((now - Date.parse(apps.startedAt)) / done) * (queue.length - done)) / 1000) : null,
+      },
       dns: this.live?.dns || null,
     };
   }
@@ -443,7 +449,7 @@ class SuiteAddressService {
       let rebake;
       try {
         const startedAt = at();
-        rebake = await this.rebake(this.suiteAddress.read(), { onApp: (progress) => { this.live.apps = { ...progress, startedAt }; } });
+        rebake = await this.rebake(this.suiteAddress.read(), { onApp: (queue) => { this.live.apps = { queue, startedAt }; } });
       } catch (error) {
         this.logger?.error('suite-address-rebake-failed', { error });
         rebake = { errorCode: error?.code || 'APP_PUBLIC_URL_RECONCILE_FAILED', skipped: false, status: 'failed' };

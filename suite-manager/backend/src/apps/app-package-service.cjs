@@ -44,6 +44,7 @@ const {
   runtimeHealthFor,
   runtimeRouteApplied,
   secretFilePath,
+  setupFields,
   writeSecretFile,
 } = require('./app-package-internals.cjs');
 const { AppOperationLimiter } = require('./app-operation-limits.cjs');
@@ -64,9 +65,12 @@ const {
   publicPackageSummary,
   readAppPackageManifest,
 } = require('./package-manifest.cjs');
+const { accountInputProblem, accountOf } = require('../../../../shared/app-account-contract.cjs');
 const { baseHostOf } = require('../../../../shared/suite-address.cjs');
 const { buildOperationDiagnostics } = require('../diagnostics/operation-diagnostics.cjs');
 const { readStoredRelay, smtpTemplateValues } = require('../settings/smtp-relay.cjs');
+const { AiServiceStore } = require('../ai/ai-service-store.cjs');
+const { aiValuesForApp } = require('../ai/ai-service-values.cjs');
 
 // How long MOS waits for an app to come back healthy after an owner environment
 // change before treating the change as the reason it did not. 90 s is
@@ -278,6 +282,12 @@ class AppPackageService {
     return smtpTemplateValues(relay);
   }
 
+  // The ${ai.*} values for one app's runtime materialize: the AI service the
+  // owner chose for it, or all empty.
+  aiRuntimeValues(packageId) {
+    return aiValuesForApp(this.store, packageId, (ref) => readSecretValue(this.secretDir, ref));
+  }
+
   installProgressOf(packageId) {
     const instance = this.store.getAppInstanceByPackageId(packageId);
     const projections = instance ? this.store.getAppProjections(instance.id) : [];
@@ -323,8 +333,9 @@ class AppPackageService {
     try {
       result = await this.agent.apply({
         appHost,
+        ...(instance.awaitingAccountSince ? { awaitingAccount: true } : {}),
         caddy: materializeRuntimeCaddy(caddyProjection.content, configRows),
-        compose: materializeRuntimeCompose(composeProjection.content, configRows, envRows, { smtp: this.smtpRuntimeValues() }),
+        compose: materializeRuntimeCompose(composeProjection.content, configRows, envRows, { ai: this.aiRuntimeValues(packageId), smtp: this.smtpRuntimeValues() }),
         health: runtimeHealthFor(manifest, healthProjection),
         instanceId: instance.id,
         packageDigest: instance.packageDigest,
@@ -350,7 +361,7 @@ class AppPackageService {
           kind: 'apply',
           operationId: crypto.randomUUID(),
           request: { packageId: manifest.id, target: 'runtime' },
-          ...buildOperationDiagnostics(error, { fallbackCode: 'APP_RUNTIME_APPLY_FAILED', secrets: [...redactionSecretsFor(configRows, envRows), this.smtpRuntimeValues()?.get('password')].filter(Boolean) }),
+          ...buildOperationDiagnostics(error, { fallbackCode: 'APP_RUNTIME_APPLY_FAILED', secrets: [...redactionSecretsFor(configRows, envRows), this.smtpRuntimeValues()?.get('password'), this.aiRuntimeValues(packageId).get('apiKey')].filter(Boolean) }),
         });
       } catch { /* the original failure is the one that matters */ }
       throw error;
@@ -378,6 +389,88 @@ class AppPackageService {
       agent: result,
       instance: this.publicView(this.store.getAppInstanceByPackageId(packageId)),
     };
+  }
+
+  // A setup field the new package no longer declares has nothing left to read it.
+  // Integration values live in the same table, so only former setup fields go.
+  retiredConfigKeys({ from, to }) {
+    const declared = new Set(setupFields(to).map((field) => field.id));
+    return setupFields(from).map((field) => field.id).filter((id) => !declared.has(id));
+  }
+
+  // After a committed update, so a failure here leaves a stale row, never an uncommitted update.
+  dropRetiredConfig(instance, retiredKeys) {
+    try {
+      const keys = this.store.getAppConfig(instance.id).map((row) => row.key).filter((key) => retiredKeys.includes(key));
+      if (keys.length) this.store.deleteAppConfigRows({ instanceId: instance.id, keys });
+      for (const key of retiredKeys) fs.rmSync(secretFilePath(this.secretDir, instance.id, key), { force: true });
+    } catch {}
+  }
+
+
+  // The sign-in an install will hand to the package's account command, checked
+  // before anything is built. The name is the setup field the package points at.
+  accountRequestFor(manifest, { config = {}, password } = {}) {
+    const declared = accountOf(manifest);
+    if (!declared) return null;
+    const username = declared.usernameField ? String(config[declared.usernameField] ?? '').trim() : '';
+    const problem = accountInputProblem(declared, { password, username });
+    if (problem) throw new AppPackageServiceError('APP_ACCOUNT_INPUT_INVALID', problem.message, 422);
+    return { email: this.store.getOwner()?.email || '', password, username };
+  }
+
+  // Null for a package MOS does not make an account for; otherwise the sign-in is
+  // checked here, so a refused password never costs a build.
+  checkInstallAccount(packageId, { config = {}, password } = {}) {
+    const instance = this.store.getAppInstanceByPackageId(packageId);
+    if (instance) {
+      if (!instance.awaitingAccountSince) return null;
+      const stored = Object.fromEntries(this.store.getAppConfig(instance.id).filter((row) => !row.secret).map((row) => [row.key, row.value]));
+      return this.accountRequestFor(this.installedPackageFor(instance).manifest, { config: stored, password });
+    }
+    const packageDir = path.join(this.appsDir, packageId);
+    if (!fs.existsSync(path.join(packageDir, 'manifest.json'))) return null;
+    return this.accountRequestFor(readAppPackageManifest(packageDir).manifest, { config, password });
+  }
+
+  // The AI gateway's token for an app, made and revoked by the package's own commands for
+  // the owner's sign-in name (the owner's email for an app without one).
+  async aiTokenCommand(packageId, verb, extra = {}) {
+    const instance = this.store.getAppInstanceByPackageId(packageId);
+    if (!instance) throw new AppPackageServiceError('APP_NOT_INSTALLED', 'Install this app first.', 409);
+    const { manifest } = this.installedPackageFor(instance);
+    const field = accountOf(manifest)?.usernameField;
+    const username = String((field && this.store.getAppConfig(instance.id).find((row) => row.key === field)?.value) || this.store.getOwner()?.email || '');
+    return this.agent.aiToken({ input: { username, ...extra }, instanceId: instance.id, packageDigest: instance.packageDigest, packageId: instance.packageId, verb });
+  }
+
+  issueAiToken(packageId) {
+    return this.aiTokenCommand(packageId, 'issue');
+  }
+
+  revokeAiToken(packageId, token) {
+    return this.aiTokenCommand(packageId, 'revoke', { token });
+  }
+
+  // "Set a new password": the same command as the first sign-in, for an app that has one.
+  async resetPackageAccount(packageId, { password } = {}) {
+    const instance = this.store.getAppInstanceByPackageId(packageId);
+    if (!instance || instance.awaitingAccountSince) throw new AppPackageServiceError('APP_ACCOUNT_NOT_CLAIMED', 'Choose the app\'s sign-in first.', 409);
+    const declared = accountOf(this.installedPackageFor(instance).manifest);
+    if (!declared?.reset) throw new AppPackageServiceError('APP_ACCOUNT_RESET_UNSUPPORTED', 'MOS cannot set a new password for this app.', 409);
+    return this.claimPackageAccount(packageId, { password });
+  }
+
+  async claimPackageAccount(packageId, { password } = {}) {
+    const instance = this.store.getAppInstanceByPackageId(packageId);
+    if (!instance) throw new AppPackageServiceError('APP_NOT_INSTALLED', 'Install this app first.', 409);
+    const { manifest } = this.installedPackageFor(instance);
+    const config = Object.fromEntries(this.store.getAppConfig(instance.id).filter((row) => !row.secret).map((row) => [row.key, row.value]));
+    const account = this.accountRequestFor(manifest, { config, password });
+    if (!account) throw new AppPackageServiceError('APP_ACCOUNT_NOT_DECLARED', `MOS cannot create the account for ${manifest.name}.`, 409);
+    const result = await this.limiter.runExclusive(packageId, () => this.agent.claim({ account, instanceId: instance.id, packageDigest: instance.packageDigest, packageId: instance.packageId }));
+    this.store.markAppAccountClaimed({ at: this.now().toISOString(), instanceId: instance.id });
+    return { result: result.result, instance: this.publicView(this.store.getAppInstanceByPackageId(packageId)) };
   }
 
   async connectPackages({ consumerPackageId, providerCapabilityId, providerPackageId, requestContext = {}, slotId }) {
@@ -1468,7 +1561,7 @@ class AppPackageService {
         at,
         config,
         folders,
-        instance,
+        instance: { ...instance, awaitingAccount: Boolean(accountOf(installedManifest)) },
         operationId: crypto.randomUUID(),
         projections,
         request: {
@@ -1647,15 +1740,18 @@ class AppPackageService {
   // Everything that baked the suite's address in, rebuilt on the current one:
   // Homepage's managed entries and routes first, then every installed app's
   // runtime. Per-app failures are reported, never thrown, because the address
-  // has already changed and each app is one retry away. `onApp` hears which app
-  // is being rebuilt, because one at a time is slow enough to need saying.
+  // has already changed and each app is one retry away. `onApp` hears the whole
+  // queue each time an app starts or ends, because one at a time is slow enough to need showing.
   async reconcilePublicUrls(homepageService, requestContext = {}, { onApp = () => {} } = {}) {
     const { homepage, homepageEntryFailures } = await this.reconcileHomepageUrls(homepageService, requestContext);
     const runtime = [];
 
     const installed = this.store.getAppInstances().filter((instance) => instance.status === 'installed');
-    for (const [done, instance] of installed.entries()) {
-      onApp({ current: instance.displayNameSnapshot || instance.packageId, done, total: installed.length });
+    const queue = installed.map((instance) => ({ name: instance.displayNameSnapshot || instance.packageId, startedAt: null, state: 'waiting' }));
+    const report = () => onApp(queue.map((entry) => ({ ...entry })));
+    for (const [index, instance] of installed.entries()) {
+      Object.assign(queue[index], { startedAt: this.now().toISOString(), state: 'rebuilding' });
+      report();
       const packageContext = requestContextForPackage(instance.packageId, requestContext);
       try {
         const result = await this.applyPackageRuntime(instance.packageId, packageContext);
@@ -1674,8 +1770,9 @@ class AppPackageService {
           status: 'failed',
         });
       }
+      queue[index].state = runtime.at(-1).status === 'failed' ? 'failed' : 'done';
     }
-    onApp({ current: null, done: installed.length, total: installed.length });
+    report();
 
     // Applying recreated every container, so each connected pair is joined
     // again, the way a restart joins it, with the consumer's imports re-resolved.
@@ -1880,6 +1977,8 @@ class AppPackageService {
       status: 'removed',
     });
     this.store.deleteAppInstance({ instanceId: instance.id });
+    // Installed again later, the app starts with its AI off, as any app does.
+    new AiServiceStore(this.store).setAppService(packageId, null);
     return {
       agent,
       homepage,

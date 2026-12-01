@@ -1,0 +1,110 @@
+#!/bin/bash
+# MOS account command: one JSON line {username, email, password} on stdin.
+set -uo pipefail
+
+API=http://127.0.0.1:8096
+KEY_FILE=/config/mos-api-key
+CLIENT='MediaBrowser Client="MOS", Device="MOS", DeviceId="mos-package", Version="1"'
+TOKEN=''
+
+fail() { printf '{"error":"%s","detail":"%s"}\n' "$1" "$2"; exit 1; }
+
+# MOS writes the line with JSON.stringify, so each value is a plain JSON string literal.
+IFS= read -r line || [ -n "$line" ] || fail failed 'no input'
+literal() {
+  [[ $line =~ \"$1\":(\"([^\"\\]|\\.)*\") ]] && printf '%s' "${BASH_REMATCH[1]}"
+}
+NAME=$(literal username) || fail username-rejected 'username is missing'
+PASSWORD=$(literal password) || fail password-rejected 'password is missing'
+[ "$NAME" != '""' ] || fail username-rejected 'username is empty'
+[ "$PASSWORD" != '""' ] || fail password-rejected 'password is empty'
+
+# The body arrives on stdin and the token through a pipe, so neither is on a command line.
+api() {
+  local method=$1 path=$2 auth=$CLIENT
+  [ -n "$TOKEN" ] && auth="$CLIENT, Token=\"$TOKEN\""
+  curl -fsS -m 60 -X "$method" -H 'Content-Type: application/json' -H @<(printf 'Authorization: %s\n' "$auth") \
+    --data-binary @- "$API$path"
+}
+
+wizard_completed() { curl -fsS -m 5 "$API/System/Info/Public" | grep -q '"StartupWizardCompleted":true'; }
+
+finish_wizard() {
+  printf '{"UICulture":"en-US","MetadataCountryCode":"US","PreferredMetadataLanguage":"en"}' | api POST /Startup/Configuration \
+    && api GET /Startup/User </dev/null >/dev/null \
+    && printf '{"Name":%s,"Password":%s}' "$NAME" "$PASSWORD" | api POST /Startup/User \
+    && printf '{"EnableRemoteAccess":true,"EnableAutomaticPortMapping":false}' | api POST /Startup/RemoteAccess \
+    && api POST /Startup/Complete </dev/null
+}
+
+mint_api_key() {
+  local session
+  session=$(printf '{"Username":%s,"Pw":%s}' "$NAME" "$PASSWORD" | api POST /Users/AuthenticateByName) || return 1
+  TOKEN=$(printf '%s' "$session" | sed -n 's/.*"AccessToken":"\([^"]*\)".*/\1/p')
+  [ -n "$TOKEN" ] || return 1
+  api POST '/Auth/Keys?app=MOS' </dev/null || return 1
+  TOKEN=$(api GET /Auth/Keys </dev/null | sed -n 's/.*"AccessToken":"\([0-9a-f]*\)","DeviceId":"[^"]*","AppName":"MOS".*/\1/p')
+  [ -n "$TOKEN" ] || return 1
+  (umask 077 && printf '%s' "$TOKEN" > "$KEY_FILE")
+}
+
+kept_key() {
+  TOKEN=$(cat "$KEY_FILE" 2>/dev/null || true)
+  [ -n "$TOKEN" ] && api GET /System/Info </dev/null >/dev/null 2>&1
+}
+
+# Jellyfin writes characters such as + and ø as \uXXXX and MOS sends them as they are,
+# so both names are decoded before they are compared.
+decoded() { LC_ALL=C.UTF-8 printf '%b' "$1"; }
+
+user_id() {
+  local want entry name
+  want=$(decoded "${NAME:1:${#NAME}-2}")
+  api GET /Users </dev/null | grep -oE '"Name":"([^"\\]|\\.)*","ServerId":"[^"]*","Id":"[0-9a-f]*"' | while IFS= read -r entry; do
+    name=${entry#\"Name\":\"}
+    name=${name%%\",\"ServerId\":*}
+    if [ "$(decoded "$name")" = "$want" ]; then
+      printf '%s\n' "$entry" | sed -n 's/.*"Id":"\([0-9a-f]*\)"/\1/p'
+      break
+    fi
+  done
+}
+
+set_administrator() {
+  local id
+  id=$(user_id)
+  if [ -z "$id" ]; then
+    id=$(printf '{"Name":%s,"Password":%s}' "$NAME" "$PASSWORD" | api POST /Users/New | sed -n 's/.*"Id":"\([0-9a-f]*\)".*/\1/p')
+    [ -n "$id" ] || return 1
+    api GET "/Users/$id" </dev/null | sed -n 's/.*"Policy":\({.*}\),"Has.*/\1/p' \
+      | sed 's/"IsAdministrator":false/"IsAdministrator":true/' | api POST "/Users/$id/Policy" || return 1
+  fi
+  printf '{"NewPw":%s}' "$PASSWORD" | api POST "/Users/Password?userId=$id"
+}
+
+# MOS_LIBRARIES is "Name|collection type|path" entries separated by ";".
+add_libraries() {
+  local existing entry name type path
+  existing=$(api GET /Library/VirtualFolders </dev/null) || return 1
+  IFS=';' read -ra entries <<< "${MOS_LIBRARIES:-}"
+  for entry in "${entries[@]}"; do
+    IFS='|' read -r name type path <<< "$entry"
+    [ -d "$path" ] || continue
+    printf '%s' "$existing" | grep -qF "\"$path\"" && continue
+    printf '{"LibraryOptions":{"EnableRealtimeMonitor":true,"SaveLocalMetadata":false,"SaveSubtitlesWithMedia":false,"SaveLyricsWithMedia":false,"SaveTrickplayWithMedia":false,"PathInfos":[{"Path":"%s"}]}}' "$path" \
+      | api POST "/Library/VirtualFolders?name=${name// /%20}&collectionType=$type&refreshLibrary=false" >/dev/null || return 1
+  done
+  api POST /Library/Refresh </dev/null
+}
+
+curl -fsS -m 5 "$API/System/Info/Public" 2>/dev/null | grep -q '"StartupWizardCompleted"' || fail not-ready 'Jellyfin is not answering'
+
+result=updated
+if ! wizard_completed; then
+  finish_wizard >/dev/null && wizard_completed || fail failed 'could not finish the first-run setup'
+  result=created
+fi
+kept_key || mint_api_key || fail failed 'no API key and the password does not sign in'
+set_administrator >/dev/null || fail failed 'could not set the administrator password'
+add_libraries >/dev/null || fail failed 'could not add the libraries'
+printf '{"result":"%s"}\n' "$result"

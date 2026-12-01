@@ -1,11 +1,11 @@
 {
   "schemaVersion": 1,
   "appId": "paperless-ngx",
-  "reviewedAt": "2026-10-25T12:00:00.000Z",
+  "reviewedAt": "2026-11-19T12:00:00.000Z",
   "expiresAt": "2027-02-11T00:00:00.000Z",
   "scope": {
-    "packageVersion": "0.3.7",
-    "packageDigest": "sha256:37d9c06668703644d0b58d5ff1c018f905a193cc480c1c862e22035e787da801",
+    "packageVersion": "0.4.5",
+    "packageDigest": "sha256:6d8aff156b934b58190f0ae01e6d9c71e99ad6a6e24ec8858cabe8b0f386b486",
     "source": {
       "kind": "official-git",
       "repository": "https://github.com/rpuls/my-own-suite",
@@ -16,9 +16,9 @@
     "components": [
       {
         "name": "Paperless-ngx",
-        "version": "3.3.4",
+        "version": "3.5.1",
         "artifact": "ghcr.io/paperless-ngx/paperless-ngx",
-        "digest": "sha256:9bc6e8248891bcfa6f52fffe8b81e4ea8cae75790c3ec1b9906961a7ba55c969"
+        "digest": "sha256:8508853b8a0f8394074260957d0be186c8c64f346973b24a7583de4580f306b9"
       },
       {
         "name": "Valkey",
@@ -106,7 +106,7 @@
     },
     {
       "type": "documented",
-      "claim": "The two features that would send document content to a third party are off unless the owner configures them. PAPERLESS_AI_ENABLED defaults to NO, so AI suggestions and the document chat are inactive and no LLM endpoint, model or API key is set. PAPERLESS_REMOTE_OCR_ENGINE is unset, so cloud OCR through Azure AI is inactive. MOS sets neither variable and exposes neither in its install form, so reaching an external AI or OCR service requires the owner to add configuration that the MOS package does not provide.",
+      "claim": "The two features that would send document content to a third party are off unless the owner configures them. PAPERLESS_AI_ENABLED defaults to NO, so AI suggestions and the document chat are inactive and no LLM endpoint, model or API key is set. PAPERLESS_REMOTE_OCR_ENGINE is unset, so cloud OCR through Azure AI is inactive, and MOS neither sets it nor exposes it in its install form. MOS sets the AI variables only for an AI service the owner turns on for Paperless, as a later claim describes.",
       "source": "src/paperless/settings/__init__.py AI_ENABLED, LLM_BACKEND and REMOTE_OCR_ENGINE at v3.0.5, and apps/paperless-ngx/manifest.json",
       "retrievedAt": "2026-08-11"
     },
@@ -118,14 +118,19 @@
     },
     {
       "type": "documented",
-      "claim": "Where the app does accept an owner-supplied URL, it defends the operator's own network against it. src/paperless/network.py resolves every outbound hostname, refuses the request if it resolves to a private, loopback, link-local, multicast or unspecified address unless internal access is explicitly allowed, and then connects to the vetted IP while preserving the original Host header and TLS SNI so the pinning cannot be defeated by DNS rebinding. This governs the AI, embedding and remote-OCR endpoints. It is a deliberate anti-SSRF design rather than an egress allow-list, and this review records it as a point in the package's favour.",
+      "claim": "Where the app does accept an owner-supplied URL, it defends the operator's own network against it. src/paperless/network.py resolves every outbound hostname, refuses the request if it resolves to a private, loopback, link-local, multicast or unspecified address unless internal access is explicitly allowed, and then connects to the vetted IP while preserving the original Host header and TLS SNI so the pinning cannot be defeated by DNS rebinding. This governs the AI, embedding and remote-OCR endpoints. At v3.5.1 PAPERLESS_AI_LLM_ALLOW_INTERNAL_ENDPOINTS defaults to true, so the AI and embedding endpoints may be on a private address, which a model on the owner's own network needs; the pinning to the resolved address still applies. It is a deliberate anti-SSRF design rather than an egress allow-list, and this review records it as a point in the package's favour.",
       "source": "src/paperless/network.py at v3.0.5",
       "retrievedAt": "2026-08-11"
     },
     {
       "type": "configured",
-      "claim": "Only the paperless service is published through the generated app route; the Valkey broker has no route and stays internal to the package network. The first administrator account is created from the MOS install form directly inside the container through PAPERLESS_ADMIN_USER and PAPERLESS_ADMIN_PASSWORD, with no upstream Paperless-ngx account, no registration and no licence check. Documents, the originals as received, thumbnails, the search index and the SQLite database persist to package-owned MOS volumes.",
+      "claim": "Only the paperless service is published through the generated app route; the Valkey broker has no route and stays internal to the package network. The first administrator account is created from the MOS install form by the package's mos-account command, run inside the container with the password on its stdin and stored nowhere else, with no upstream Paperless-ngx account, no registration and no licence check. Documents, the originals as received, thumbnails, the search index and the SQLite database persist to package-owned MOS volumes.",
       "source": "apps/paperless-ngx/manifest.json and apps/paperless-ngx/README.md"
+    },
+    {
+      "type": "configured",
+      "claim": "The mcp service is the MCP server MOS ships for AI access. It is built from the same pinned Paperless-ngx image, runs only the package's own mcp-server.py on the Python standard library, and its only outbound connection is to http://paperless:8000/api on the package network. It has no route: the host publishes it on loopback for Suite Manager alone, and it answers only requests carrying the key MOS generated for this install. It holds no password: when the owner switches AI tools on for Paperless, the package's mos-ai-token command issues the owner's own API token inside the paperless container, Suite Manager keeps only that token, and switching AI tools off revokes it in Paperless. It offers searching, reading, adding notes and changing how a document is filed; it has no tool that deletes or shares a document.",
+      "source": "apps/paperless-ngx/mcp-server.py and apps/paperless-ngx/manifest.json"
     },
     {
       "type": "documented",
@@ -138,6 +143,11 @@
       "type": "configured",
       "claim": "MOS wires Paperless's outbound email settings (PAPERLESS_EMAIL_HOST and related) to the shared, optional MOS email relay. They resolve empty unless the owner configures a relay under Settings → Email relay, so Paperless sends no mail by default, and the ten-minute mail-account job remains inbound-only and unaffected. When a relay is set, Paperless sends password-reset, share and workflow mail through the owner's own chosen provider, which handles that mail; MOS never uses the relay itself.",
       "source": "apps/paperless-ngx/manifest.json"
+    },
+    {
+      "type": "configured",
+      "claim": "MOS wires Paperless's AI settings (PAPERLESS_AI_ENABLED, PAPERLESS_AI_LLM_ENDPOINT, the key and the models) to an AI service the owner adds under Settings → AI in your apps and turns on for Paperless by its own switch. Until then they are left out of the container, PAPERLESS_AI_ENABLED stays at its false default, and Paperless calls no AI service. Once turned on, Paperless sends the text of the documents it suggests for, indexes or answers questions about to the address the owner entered, which may be a model on the owner's own network or a provider on the internet that then handles that text. MOS never calls the service on Paperless's behalf beyond the owner's own test from Settings.",
+      "source": "apps/paperless-ngx/manifest.json and src/paperless_ai/client.py, src/paperless_ai/embedding.py at v3.5.1"
     },
     {
       "type": "observed",
@@ -168,6 +178,45 @@
       "claim": "A packet capture inside the 3.3.4 package container's network namespace, attached about a second after it started on volumes left by 3.3.0, covered the search index rebuild, an upload with Dutch and English OCR, search, the suggestions, thumbnail, preview and download endpoints, and the settings, config, tasks, statistics and status endpoints. The only DNS name it resolved was the internal alias 'broker', and every conversation was with the broker, Docker's resolver or the published port. A control request to example.org from the same container appeared in a second capture, so the silence is a measurement. This was a local docker run with the package's environment rather than the MOS runtime projection; the MOS E2E network step is the authoritative check.",
       "source": "local tcpdump of the apps/paperless-ngx Dockerfile build at 3.3.4, observed 2026-10-25",
       "retrievedAt": "2026-10-25"
+    },
+    {
+      "type": "documented",
+      "claim": "Paperless-ngx 3.3.4 to 3.4.0 adds no outbound endpoint. The set of http(s) hosts in the server's Python source is identical in the two pinned images, and the compiled en-US web client gains only http://fake, the base an Angular URL helper parses relative links against and never fetches. RemoteVersionView remains the only hardcoded fetch. The changed server files are thumbnail rendering through Poppler's pdftoppm instead of ImageMagick, permission-helper refactors, workflow and barcode fixes, and an optional skip of local two-factor for trusted OIDC logins, which needs a social account MOS does not configure. A search for sentry, posthog, matomo and google-analytics finds no library. The dependency changes are security bumps (django-allauth 65.16.1 to 65.20.1, oauthlib 3.3.1 to 4.0.0, djangorestframework 3.18.1 to 3.18.3, brotli, msgpack, filelock, setuptools) and the removal of ImageMagick from the image.",
+      "source": "diff of /usr/src/paperless/src between the pinned 3.3.4 (sha256:9bc6e8248891bcfa6f52fffe8b81e4ea8cae75790c3ec1b9906961a7ba55c969) and 3.4.0 (sha256:7c1d98afd200def9e2bad3a377d30829e8d486554b3c818995af5860114ea17f) images, and the v3.4.0 release notes",
+      "url": "https://github.com/paperless-ngx/paperless-ngx/releases/tag/v3.4.0",
+      "retrievedAt": "2026-10-30"
+    },
+    {
+      "type": "observed",
+      "claim": "A packet capture inside the 3.4.0 package container's network namespace, attached about twenty seconds after it started on volumes left by 3.3.4, covered a start with no migrations and no index rebuild, a form sign-in through the allauth login page, an upload with Dutch and English OCR, search, the thumbnail, preview, download and suggestions endpoints, and the settings, config, statistics, status and mail-account endpoints. The only DNS names it resolved were the internal alias 'broker' and the control host example.org, and the only public address it reached was the control host's, contacted once by a request the reviewer sent from inside the container, so the silence is a measurement. This was a local docker run with the package's environment rather than the MOS runtime projection; the MOS E2E network step is the authoritative check.",
+      "source": "local tcpdump of the apps/paperless-ngx Dockerfile build at 3.4.0, observed 2026-10-30",
+      "retrievedAt": "2026-10-30"
+    },
+    {
+      "type": "documented",
+      "claim": "Paperless-ngx 3.4.0 to 3.4.2 adds no outbound endpoint. The set of http(s) hosts in the server's Python source and in the compiled en-US web client is identical in the two pinned images, and RemoteVersionView remains the only hardcoded fetch. The changed server files are lazy imports, a PAPERLESS_URL hostname check, loading of bulk-edit tasks in Celery workers, workflow, barcode and mail-OAuth error handling fixes. The web client replaces ngx-bootstrap-icons with icons bundled in the app, so no icon is fetched from elsewhere. The dependency changes are Django 5.2.17 to 5.2.18, django-filter 26.2, django-guardian 3.5.2, drf-spectacular-sidecar 2026.10.1, filelock 4.2.6 and turbohtml 1.15.3.",
+      "source": "diff of /usr/src/paperless/src and /etc/s6-overlay between the pinned 3.4.0 (sha256:7c1d98afd200def9e2bad3a377d30829e8d486554b3c818995af5860114ea17f) and 3.4.2 (sha256:d704e84f88300eb6ab001ab15720a2330ff99169cf9f94d6b8fcc44b63a84c84) images, and the v3.4.1 and v3.4.2 release notes",
+      "url": "https://github.com/paperless-ngx/paperless-ngx/releases/tag/v3.4.2",
+      "retrievedAt": "2026-11-16"
+    },
+    {
+      "type": "observed",
+      "claim": "A packet capture inside the 3.4.2 package container's network namespace, attached as it started on volumes left by 3.4.0, covered a start with no migrations and no index rebuild, an upload with Dutch and English OCR, search, the thumbnail, preview and suggestions endpoints for documents made on both versions, a bulk edit, and the settings, config, statistics, status, tasks and mail-account endpoints. The only addresses it reached were the broker, the Docker network gateway and the control host example.org, contacted once by a request the reviewer sent from inside the container, so the silence is a measurement. This was a local docker run with the package's environment rather than the MOS runtime projection; the MOS E2E network step is the authoritative check.",
+      "source": "local tcpdump of the apps/paperless-ngx Dockerfile build at 3.4.2, observed 2026-11-16",
+      "retrievedAt": "2026-11-16"
+    },
+    {
+      "type": "documented",
+      "claim": "Paperless-ngx 3.4.2 to 3.5.1 adds no outbound endpoint. The set of http(s) hosts in the server's Python source and in the compiled en-US web client is identical in the two pinned images, and RemoteVersionView remains the only hardcoded fetch. The changed server files are the tag hierarchy rewrite that replaces django-treenode, bulk edits handed to the Celery worker, Markdown notes, a manual workflow trigger, a daily local task that deletes expired sessions, row locking for first-user signup, permission fixes for tag deletion and the config view, and the ALLOWED_HOSTS default. The one network-related change is in the optional AI embedding code: a Hugging Face embedding model already cached under data/hf_cache now loads with local_files_only instead of checking the Hub, which only narrows egress for an owner who has turned AI on. MOS never configures Hugging Face embeddings: with a search model it sets the openai-like backend, and without one the index is off. A search for sentry, posthog, matomo and google-analytics finds no library. The dependency changes are django-allauth 65.20.1 to 65.21.1, python-dotenv 1.2.4 and the removal of django-treenode.",
+      "source": "diff of /usr/src/paperless/src and /etc/s6-overlay between the pinned 3.4.2 (sha256:d704e84f88300eb6ab001ab15720a2330ff99169cf9f94d6b8fcc44b63a84c84) and 3.5.1 (sha256:8508853b8a0f8394074260957d0be186c8c64f346973b24a7583de4580f306b9) images, and the v3.5.0 and v3.5.1 release notes",
+      "url": "https://github.com/paperless-ngx/paperless-ngx/releases/tag/v3.5.0",
+      "retrievedAt": "2026-11-19"
+    },
+    {
+      "type": "observed",
+      "claim": "A packet capture inside the 3.5.1 package container's network namespace, attached as it started on a database already migrated from 3.4.2, covered a start with no index rebuild, a document upload, full-text search, a bulk tag edit run as a background task, adding a note, the thumbnail, preview and suggestions endpoints, and the settings, config, statistics, status, tasks, mail-account, workflow and saved-view endpoints. The only DNS name it resolved was the internal alias 'broker', apart from the control host example.org, and the only public address it reached was the control host's, contacted once by a request the reviewer sent from inside the container, so the silence is a measurement. This was a local docker run with the package's environment rather than the MOS runtime projection; the MOS E2E network step is the authoritative check.",
+      "source": "local tcpdump of the apps/paperless-ngx Dockerfile build at 3.5.1, observed 2026-11-19",
+      "retrievedAt": "2026-11-19"
     }
   ],
   "outbound": [],
@@ -200,8 +249,8 @@
     "model": "claude-opus-5-5",
     "modelIdentifierSource": "runtime-reported",
     "skill": "assess-app-privacy",
-    "skillRevision": "5146372c3c87e81d66115b21d5885a186232cc9a",
-    "repositoryCommit": "91dbeb466ec0008e687e9287d269b72ba3076933"
+    "skillRevision": "ee359ccdb5a6099484d6649414059f3d4c1dc25c",
+    "repositoryCommit": "ee359ccdb5a6099484d6649414059f3d4c1dc25c"
   },
   "lastHumanReview": {
     "reviewer": "Rasmus Puls",
@@ -213,15 +262,36 @@
     "The client-side result rests on the reviewer watching the browser network panel during the session rather than on a retained HAR. No artifact exists to re-analyse, so unlike the server-side capture it cannot be revisited if the finding is later challenged, and nothing is claimed about request headers, cookies or bodies. Capturing and keeping a HAR would close this.",
     "The capture was taken over loopback, so browser requests carried localhost as their origin. A deployment reached through a public domain would send that domain in Referer and Origin headers to any external host it contacted; no external host was contacted, so nothing was observed leaving, but the reasoning is an inference from the absence of destinations rather than a measurement against a domain-based install.",
     "The packet capture attached about three seconds after the containers started. Database migrations, superuser creation and the application's own startup all fall inside the window, since Paperless takes considerably longer than that to answer, but the first few seconds of container life are not covered.",
-    "Features an owner can add after installation are outside this result: mail accounts, which would connect to an IMAP server every ten minutes; AI suggestions and document chat through an OpenAI-compatible service or Ollama; remote OCR through Azure AI; and documents deposited into the consume volume by a scanner. MOS configures none of them and exposes none in its install form, and the review deliberately does not disable them."
+    "Features an owner can add after installation are outside this result: mail accounts, which would connect to an IMAP server every ten minutes; remote OCR through Azure AI; and documents deposited into the consume volume by a scanner. MOS configures none of them and exposes none in its install form, and the review deliberately does not disable them. AI suggestions and document chat are covered above: MOS turns them on only for the AI service the owner chooses, and no capture with an AI service turned on has been taken yet."
   ],
   "security": [
     {
       "type": "documented",
-      "claim": "GHSA-c8f3-pqr2-rr24 (moderate, CVSS 4.3) let an AI classification workflow processing an ownerless document send other users' private document titles and excerpts to the configured AI provider; it is fixed in 3.3.2 and only reachable when an owner has turned AI on, which MOS does not. 3.3.4 also updates Pillow, which reads every uploaded image and builds every thumbnail, and aiohttp for upstream-reported vulnerabilities; this package runs 3.3.4.",
+      "claim": "GHSA-c8f3-pqr2-rr24 (moderate, CVSS 4.3) let an AI classification workflow processing an ownerless document send other users' private document titles and excerpts to the configured AI provider; it is fixed in 3.3.2 and only reachable when an owner has turned AI on for Paperless. 3.3.4 also updates Pillow, which reads every uploaded image and builds every thumbnail, and aiohttp for upstream-reported vulnerabilities; this package runs 3.3.4.",
       "source": "Paperless-ngx security advisories and the v3.3.2 and v3.3.4 release notes",
       "url": "https://github.com/paperless-ngx/paperless-ngx/security/advisories/GHSA-c8f3-pqr2-rr24",
       "retrievedAt": "2026-10-25"
+    },
+    {
+      "type": "documented",
+      "claim": "3.4.0 updates django-allauth, which serves the login page every owner signs in through, djangorestframework, which serves the API, and brotli, msgpack, filelock and frontend packages, all described upstream as security fixes without naming advisories. It also removes ImageMagick from the image, so that parser no longer reads uploaded files. This package runs 3.4.0.",
+      "source": "Paperless-ngx v3.4.0 release notes and installed package metadata in the pinned image",
+      "url": "https://github.com/paperless-ngx/paperless-ngx/releases/tag/v3.4.0",
+      "retrievedAt": "2026-10-30"
+    },
+    {
+      "type": "documented",
+      "claim": "3.4.2 updates Django, which handles every request to Paperless, to 5.2.18, along with django-guardian, which enforces per-document permissions, and filelock for access-control fixes. Upstream names no advisory for them. This package runs 3.4.2.",
+      "source": "Paperless-ngx v3.4.2 release notes and requirements.txt in the pinned image",
+      "url": "https://github.com/paperless-ngx/paperless-ngx/releases/tag/v3.4.2",
+      "retrievedAt": "2026-11-16"
+    },
+    {
+      "type": "documented",
+      "claim": "3.5.0 checks a user's permission on every descendant before deleting a parent tag, applies the same permission check to reading and changing the application configuration, locks rows so two simultaneous first-user signups cannot both become the first user, and updates django-allauth, which serves the login page, to 65.21.1. Upstream publishes no advisory for them. This package runs 3.5.1.",
+      "source": "Paperless-ngx v3.5.0 release notes (#14687, #14709, #14688, #14672) and src/paperless/adapter.py in the pinned image",
+      "url": "https://github.com/paperless-ngx/paperless-ngx/releases/tag/v3.5.0",
+      "retrievedAt": "2026-11-19"
     }
   ]
 }

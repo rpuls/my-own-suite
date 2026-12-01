@@ -257,6 +257,7 @@ test('system adapter builds, runs, health-checks, writes routes, and reloads Cad
     dockerBinary: 'docker',
     routesPath,
     async execute(file, args, options = {}) {
+      if (args[0] === 'image' && args[1] === 'inspect') throw new Error('No such image');
       commands.push({ args, cwd: options.cwd, file });
     },
     async waitForReady(url, options) {
@@ -336,6 +337,7 @@ test('system adapter applies runtime for an external app under its namespaced id
     dockerBinary: 'docker',
     routesPath,
     async execute(file, args, options = {}) {
+      if (args[0] === 'image' && args[1] === 'inspect') throw new Error('No such image');
       commands.push({ args, cwd: options.cwd, file });
     },
     async waitForReady(url) {
@@ -438,6 +440,7 @@ http://second-app.mos.home {
     dockerBinary: 'docker',
     routesPath,
     async execute(file, args, options = {}) {
+      if (args[0] === 'image' && args[1] === 'inspect') throw new Error('No such image');
       commands.push({ args, cwd: options.cwd, file });
     },
   });
@@ -513,6 +516,7 @@ test('system adapter runs multi-service packages on a private package network', 
     dockerBinary: 'docker',
     routesPath,
     async execute(file, args, options = {}) {
+      if (args[0] === 'image' && args[1] === 'inspect') throw new Error('No such image');
       commands.push({ args, cwd: options.cwd, file });
     },
     async waitForReady(url) {
@@ -578,7 +582,10 @@ test('system adapter builds an identity-bound update candidate without touching 
   const adapter = new SystemAppAdapter({
     appPackageRoot,
     dockerBinary: 'docker',
-    async execute(file, args, options = {}) { commands.push({ args, cwd: options.cwd, file }); },
+    async execute(file, args, options = {}) {
+      if (args[0] === 'image' && args[1] === 'inspect') throw new Error('No such image');
+      commands.push({ args, cwd: options.cwd, file });
+    },
   });
   const result = await adapter.buildAppPackageUpdate({
     candidateDigest: digestAppPackage(candidate),
@@ -616,6 +623,18 @@ test('a missing base image is downloaded before the build and outside its time l
   assert.ok(pull.timeoutMs > build.timeoutMs);
   assert.ok(build.args.includes('mos.package=example-tool'));
   assert.deepEqual(activities, ['downloading vendor/app@sha256:aaa for service "web"', 'docker build for service "web"']);
+});
+
+test('an image already built under its tag is reused, not built again', async () => {
+  const root = await tempDir();
+  await fsp.writeFile(path.join(root, 'Dockerfile'), 'FROM vendor/app@sha256:aaa\n');
+  const commands = [];
+  const adapter = new SystemAppAdapter({ dockerBinary: 'docker', async execute(file, args) { commands.push(args); } });
+
+  const built = await adapter.buildServiceImage({ dockerfile: 'Dockerfile', id: 'web', imageTag: 'mos-app-example-tool-web:0.1.0-pkg-aaa-src-bbb' }, { cwd: root, labels: {} }, () => {});
+
+  assert.equal(built, false);
+  assert.deepEqual(commands, [['image', 'inspect', '--format', '{{.Id}}', 'mos-app-example-tool-web:0.1.0-pkg-aaa-src-bbb']]);
 });
 
 test('system adapter restores the installed runtime when an update candidate fails health', async () => {
@@ -1360,6 +1379,7 @@ test('system adapter records how long each app took to build and come up, and no
     now: () => clock,
     routesPath: path.join(root, 'routes.caddy'),
     async execute(file, args) {
+      if (args[0] === 'image' && args[1] === 'inspect') throw new Error('No such image');
       if (args[0] === 'build') {
         if (failBuild) throw new Error('build exploded');
         clock += 200_000;

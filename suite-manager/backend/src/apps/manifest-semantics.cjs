@@ -9,7 +9,11 @@ const fs = require('node:fs');
 const path = require('node:path');
 
 const { SMTP_TEMPLATE_KEYS } = require('../../../../shared/smtp-contract.cjs');
+const { AI_TEMPLATE_KEYS } = require('../ai/ai-service-values.cjs');
+const { AI_TOOLS_FILENAME, TOOL_NAME_PATTERN, readAiToolsFile, validateAiTools } = require('./ai-tools-file.cjs');
 const { PACKAGE_TESTS_DIR, compareSemver } = require('./package-contracts.cjs');
+const { commandShaped } = require('../../../../shared/app-account-contract.cjs');
+const { KINDS: RETIRED_KINDS, volumeNamesOf } = require('./retired-items.cjs');
 
 const APP_ID_PATTERN = /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/u;
 const FIELD_ID_PATTERN = /^[a-z][a-z0-9]*(?:[A-Z][a-z0-9]*)*$/u;
@@ -20,7 +24,7 @@ const ENV_KEY_PATTERN = /^[A-Z_][A-Z0-9_]*$/u;
 // ${no-dot}, $plain — is literal text and passes through untouched, so shell
 // and app-native ${VAR} syntax in env values keeps working.
 const TEMPLATE_REFERENCE = /\$\{([a-z][a-zA-Z0-9]*)\.([^}]*)\}/gu;
-const KNOWN_NAMESPACES = new Set(['app', 'config', 'export', 'import', 'owner', 'secret', 'smtp']);
+const KNOWN_NAMESPACES = new Set(['ai', 'app', 'config', 'export', 'import', 'owner', 'secret', 'smtp']);
 const APP_KEYS = new Set(['host', 'publicUrl', 'scheme']);
 const OWNER_KEYS = new Set(['email', 'name']);
 // The owner's shared outbound email relay, projected into a service's runtime
@@ -28,6 +32,10 @@ const OWNER_KEYS = new Set(['email', 'name']);
 // references it must raise minimumMosVersion to 0.19.0. ${smtp.password} is
 // secret-grade and resolves like ${secret.*}: real only at materialize time.
 const SMTP_KEYS = new Set(SMTP_TEMPLATE_KEYS);
+// The AI service the owner chose for this app. Added in MOS 0.24.0; a package
+// that references it must raise minimumMosVersion to 0.24.0. ${ai.apiKey} is
+// secret-grade, like ${smtp.password}.
+const AI_KEYS = new Set(AI_TEMPLATE_KEYS);
 
 const SUPPORTED_SECRET_SCOPES = new Set(['consumer-instance', 'generated-client', 'provider-instance', 'relationship']);
 const SUPPORTED_INTEGRATION_APPLY_KINDS = new Set(['service-env']);
@@ -103,6 +111,47 @@ function validateSetupSemantics(manifest, errors) {
   }
 }
 
+function validRegExp(source) {
+  try {
+    new RegExp(source, 'u');
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+function validateAccountSemantics(manifest, errors) {
+  const account = manifest.account;
+  if (account === undefined) return;
+  if (!isRecord(account)) {
+    errors.push('account must be an object when present.');
+    return;
+  }
+  if (!serviceIdsOf(manifest).has(account.service)) errors.push('account.service must name a service the package declares.');
+  const command = account.command;
+  if (!isStringArray(command) || !command.length || !path.posix.isAbsolute(command[0]) || command[0].split('/').includes('..')) {
+    errors.push('account.command must be a list of strings whose first is an absolute path.');
+  } else if (command.some((part) => part.includes('${'))) {
+    errors.push('account.command must not contain ${...} templates.');
+  }
+  if (account.username !== undefined) {
+    if (!isRecord(account.username)) {
+      errors.push('account.username must be an object when present.');
+    } else {
+      const { field: fieldId, pattern } = account.username;
+      const field = fieldId === undefined ? null : setupFieldsOf(manifest).find((candidate) => candidate.id === fieldId);
+      if (fieldId !== undefined && (!field || field.secret === true)) errors.push('account.username.field must name a non-secret setup field.');
+      if (pattern !== undefined && (typeof pattern !== 'string' || !validRegExp(pattern))) errors.push('account.username.pattern must be a regular expression.');
+    }
+  }
+  if (account.password !== undefined) {
+    const limits = isRecord(account.password) ? account.password : null;
+    const positive = (value) => value === undefined || (Number.isInteger(value) && value > 0);
+    if (!limits || !positive(limits.minLength) || !positive(limits.maxBytes)) errors.push('account.password limits must be positive whole numbers.');
+  }
+  if (account.reset !== undefined && typeof account.reset !== 'boolean') errors.push('account.reset must be true or false.');
+}
+
 function validateResourceSemantics(manifest, packageDir, errors) {
   const services = isRecord(manifest.resources?.services) ? manifest.resources.services : {};
   const volumeNames = new Map();
@@ -134,6 +183,25 @@ function validateResourceSemantics(manifest, packageDir, errors) {
         }
       }
     }
+  }
+}
+
+function validateRetiredSemantics(manifest, errors) {
+  if (!Array.isArray(manifest.update?.retired)) return;
+  const declared = { setup: new Set(setupFieldsOf(manifest).map((field) => field.id)), volume: volumeNamesOf(manifest) };
+  const seen = new Set();
+  for (const [index, entry] of manifest.update.retired.entries()) {
+    if (!isRecord(entry)) continue;
+    const prefix = `update.retired[${index}]`;
+    const kinds = RETIRED_KINDS.filter((kind) => typeof entry[kind] === 'string');
+    if (kinds.length !== 1) {
+      errors.push(`${prefix} must name exactly one of: ${RETIRED_KINDS.join(', ')}.`);
+      continue;
+    }
+    const [kind] = kinds;
+    if (declared[kind].has(entry[kind])) errors.push(`${prefix} retires the ${kind} "${entry[kind]}", which this version still declares.`);
+    if (seen.has(`${kind}:${entry[kind]}`)) errors.push(`${prefix} retires the ${kind} "${entry[kind]}" twice.`);
+    seen.add(`${kind}:${entry[kind]}`);
   }
 }
 
@@ -284,6 +352,8 @@ function checkTemplateString(value, location, rules, errors) {
       errors.push(`${location.label} references \${owner.${rest}}; supported owner keys are ${[...OWNER_KEYS].sort().join(', ')}.`);
     } else if (namespace === 'smtp' && !SMTP_KEYS.has(rest)) {
       errors.push(`${location.label} references \${smtp.${rest}}; supported smtp keys are ${[...SMTP_KEYS].sort().join(', ')}.`);
+    } else if (namespace === 'ai' && !AI_KEYS.has(rest)) {
+      errors.push(`${location.label} references \${ai.${rest}}; supported ai keys are ${[...AI_KEYS].sort().join(', ')}.`);
     } else if (namespace === 'export' && !rules.exportIds.has(rest.split('.')[0])) {
       errors.push(`${location.label} references \${export.${rest}}, which is not a declared export.`);
     } else if (namespace === 'import' && location.importSlot && rest.split('.')[0] !== location.importSlot) {
@@ -313,10 +383,11 @@ function walkStrings(value, trail, visit) {
 function validateTemplates(manifest, errors) {
   const rules = templateRulesFor(manifest);
   const runtime = new Set(['app', 'config', 'secret']);
-  // ${smtp.*} resolves only where a service's environment is materialized, so it
-  // is allowed there and nowhere else — validating it in a location that never
-  // resolves it (a bridge, a widget, an export) would ship a broken reference.
-  const serviceEnv = new Set([...runtime, 'smtp']);
+  // ${smtp.*} and ${ai.*} resolve only where a service's environment is
+  // materialized, so they are allowed there and nowhere else — validating one in
+  // a location that never resolves it (a bridge, a widget, an export) would ship
+  // a broken reference.
+  const serviceEnv = new Set([...runtime, 'ai', 'smtp']);
 
   for (const [index, field] of setupFieldsOf(manifest).entries()) {
     if (typeof field.default === 'string') {
@@ -389,12 +460,76 @@ function validateTemplates(manifest, errors) {
 // official packages, but explicitly outside the locked generation-1 baseline.
 // ---------------------------------------------------------------------------
 
+const MCP_EXPORT_TYPE = 'mcp-server';
+const MCP_AUTH_KINDS = new Set(['owner-token', 'package-secret']);
+const MCP_PATH_PATTERN = /^\/[A-Za-z0-9._~/-]{0,200}$/u;
+
+// A package secret MOS presents to the app's MCP server must be one MOS made
+// itself, so no owner ever has to type it and no AI ever sees it.
+function validatePackageSecretAuth(manifest, auth, prefix, errors) {
+  const field = setupFieldsOf(manifest).find((candidate) => candidate?.id === auth.secret);
+  if (!field || field.secret !== true || !isRecord(field.generated)) {
+    errors.push(`${prefix}.auth.secret must name a generated secret setup field.`);
+  }
+}
+
+// An app's MCP server is reached by service and path on its own loopback port,
+// never by URL. The tools it may offer are listed in ai-tools.json; a tools field
+// here is ignored like any unknown field, so packages installed before the move still read.
+function validateMcpExport(manifest, capability, prefix, errors) {
+  if (!serviceIdsOf(manifest).has(capability.service)) errors.push(`${prefix}.service must name a service the package declares.`);
+  if (typeof capability.path !== 'string' || !MCP_PATH_PATTERN.test(capability.path) || capability.path.split('/').includes('..')) {
+    errors.push(`${prefix}.path must be an absolute path such as /mcp.`);
+  }
+  if (capability.url !== undefined) errors.push(`${prefix} must not declare a url; MOS reaches the service itself.`);
+  if (capability.auth === undefined) return;
+  if (!isRecord(capability.auth) || !MCP_AUTH_KINDS.has(capability.auth.kind)) {
+    errors.push(`${prefix}.auth.kind must be one of: ${[...MCP_AUTH_KINDS].join(', ')}.`);
+    return;
+  }
+  if (capability.auth.token !== undefined) {
+    const token = capability.auth.token;
+    if (!isRecord(token) || !serviceIdsOf(manifest).has(token.service) || !commandShaped(token.issue) || !commandShaped(token.revoke)) {
+      errors.push(`${prefix}.auth.token must name a declared service and give issue and revoke commands, each a list of strings whose first is an absolute path, with no templates.`);
+    }
+  }
+  if (capability.auth.kind === 'package-secret') {
+    validatePackageSecretAuth(manifest, capability.auth, prefix, errors);
+    return;
+  }
+  if (capability.auth.hint !== undefined && (!hasText(capability.auth.hint) || capability.auth.hint.length > 200)) {
+    errors.push(`${prefix}.auth.hint must be a short sentence when present.`);
+  }
+  if (capability.auth.verifyTool !== undefined && !TOOL_NAME_PATTERN.test(String(capability.auth.verifyTool))) {
+    errors.push(`${prefix}.auth.verifyTool must be a tool name when present.`);
+  }
+  if (capability.auth.tokenPage !== undefined && !/^\/[^\s]{0,199}$/u.test(String(capability.auth.tokenPage))) {
+    errors.push(`${prefix}.auth.tokenPage must be a path in the app, starting with /, when present.`);
+  }
+}
+
+// Read only when the package folder is at hand. An export without the file offers no
+// tools rather than failing, because an installed snapshot must always stay readable.
+function validateAiToolsFile(manifest, packageDir, errors) {
+  if (!packageDir) return;
+  const exportsMcp = isRecord(manifest.exports) && Object.values(manifest.exports).some((capability) => capability?.type === MCP_EXPORT_TYPE);
+  const { document, error } = readAiToolsFile(packageDir);
+  if (!exportsMcp) {
+    if (document || error) errors.push(`${AI_TOOLS_FILENAME} needs an exports entry of type ${MCP_EXPORT_TYPE}.`);
+    return;
+  }
+  if (error) errors.push(error);
+  else if (document) errors.push(...validateAiTools(document));
+}
+
 function validateExportsSemantics(manifest, errors) {
   if (manifest.exports === undefined) return;
   if (!isRecord(manifest.exports)) {
     errors.push('exports must be an object when present.');
     return;
   }
+  const mcpExports = Object.values(manifest.exports).filter((capability) => capability?.type === MCP_EXPORT_TYPE);
+  if (mcpExports.length > 1) errors.push(`exports may declare at most one ${MCP_EXPORT_TYPE}.`);
   for (const [id, capability] of Object.entries(manifest.exports)) {
     const prefix = `exports.${id}`;
     if (!isRecord(capability)) {
@@ -402,6 +537,7 @@ function validateExportsSemantics(manifest, errors) {
       continue;
     }
     if (!hasText(capability.type)) errors.push(`${prefix}.type is required.`);
+    if (capability.type === MCP_EXPORT_TYPE) validateMcpExport(manifest, capability, prefix, errors);
     if (capability.interfaceVersion !== undefined && !Number.isInteger(capability.interfaceVersion)) {
       errors.push(`${prefix}.interfaceVersion must be a whole number when present.`);
     }
@@ -553,13 +689,16 @@ function validateManifestSemantics(manifest, { packageDir = null } = {}) {
   validatePackageFiles(manifest, packageDir, errors);
   validateIconSemantics(manifest, packageDir, errors);
   validateSetupSemantics(manifest, errors);
+  validateAccountSemantics(manifest, errors);
   validateResourceSemantics(manifest, packageDir, errors);
   validateStorageSemantics(manifest, errors);
+  validateRetiredSemantics(manifest, errors);
   validateRouteSemantics(manifest, errors);
   validateHealthSemantics(manifest, errors);
   validateCatalogSemantics(manifest, packageDir, errors);
   validateTemplates(manifest, errors);
   validateExportsSemantics(manifest, errors);
+  validateAiToolsFile(manifest, packageDir, errors);
   validateConfigTargetsSemantics(manifest, errors);
   validateIntegrationsSemantics(manifest, errors);
   validateUsefulnessSemantics(manifest, errors);

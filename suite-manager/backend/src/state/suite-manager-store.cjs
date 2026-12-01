@@ -501,6 +501,132 @@ const MIGRATIONS = [
     `,
     version: 21,
   },
+  {
+    // A source is an app's package id, or 'mos' for MOS's own tools. Tool names
+    // are the gateway's exposed names. Neither is a foreign key: rows of an
+    // uninstalled app are pruned when the AI connections service reads its
+    // catalog, and the activity log outlives the connection it names.
+    name: 'ai-connections',
+    sql: `
+      CREATE TABLE ai_clients (
+        id TEXT PRIMARY KEY,
+        name TEXT NOT NULL,
+        preset TEXT NOT NULL,
+        route TEXT NOT NULL CHECK (route IN ('direct', 'tunnel')),
+        token_hash TEXT NOT NULL UNIQUE,
+        default_level TEXT NOT NULL DEFAULT 'off' CHECK (default_level IN ('off', 'see', 'act')),
+        enabled INTEGER NOT NULL DEFAULT 1 CHECK (enabled IN (0, 1)),
+        created_at TEXT NOT NULL,
+        last_used_at TEXT
+      ) STRICT;
+      CREATE TABLE ai_app_levels (
+        client_id TEXT NOT NULL,
+        source TEXT NOT NULL,
+        level TEXT NOT NULL CHECK (level IN ('off', 'see', 'act')),
+        updated_at TEXT NOT NULL,
+        PRIMARY KEY (client_id, source),
+        FOREIGN KEY (client_id) REFERENCES ai_clients(id) ON DELETE CASCADE
+      ) STRICT;
+      CREATE TABLE ai_tool_exceptions (
+        client_id TEXT NOT NULL,
+        tool TEXT NOT NULL,
+        allowed INTEGER NOT NULL CHECK (allowed IN (0, 1)),
+        updated_at TEXT NOT NULL,
+        PRIMARY KEY (client_id, tool),
+        FOREIGN KEY (client_id) REFERENCES ai_clients(id) ON DELETE CASCADE
+      ) STRICT;
+      CREATE TABLE ai_tool_pins (
+        tool TEXT PRIMARY KEY,
+        hash TEXT NOT NULL,
+        pinned_at TEXT NOT NULL
+      ) STRICT;
+      CREATE TABLE ai_activity (
+        id INTEGER PRIMARY KEY,
+        at TEXT NOT NULL,
+        client_id TEXT,
+        client_name TEXT,
+        method TEXT NOT NULL,
+        tool TEXT,
+        tool_title TEXT,
+        source_name TEXT,
+        kind TEXT,
+        outcome TEXT NOT NULL,
+        duration_ms INTEGER NOT NULL
+      ) STRICT;
+      CREATE INDEX ai_activity_at_idx ON ai_activity(at);
+      CREATE INDEX ai_activity_client_idx ON ai_activity(client_id, id);
+    `,
+    version: 22,
+  },
+  {
+    // The dashboard files as they were after each change, so an owner can step
+    // back without a backup. Small text, kept to the most recent few.
+    name: 'homepage-checkpoints',
+    sql: `
+      CREATE TABLE homepage_checkpoints (
+        id INTEGER PRIMARY KEY,
+        at TEXT NOT NULL,
+        actor TEXT NOT NULL,
+        summary TEXT NOT NULL,
+        files TEXT NOT NULL,
+        digest TEXT NOT NULL
+      ) STRICT;
+    `,
+    version: 23,
+  },
+  {
+    // The same call repeated back to back is one row with a count, so a loop cannot bury the real log.
+    name: 'ai-activity-repeats',
+    sql: `
+      ALTER TABLE ai_activity ADD COLUMN repeats INTEGER NOT NULL DEFAULT 1;
+      ALTER TABLE ai_activity ADD COLUMN last_at TEXT NOT NULL DEFAULT '';
+      UPDATE ai_activity SET last_at = at;
+      DROP INDEX ai_activity_at_idx;
+      CREATE INDEX ai_activity_last_at_idx ON ai_activity(last_at);
+    `,
+    version: 24,
+  },
+  {
+    // An app uses at most one service. package_id is not a foreign key: an
+    // uninstalled app's row is simply never read again.
+    name: 'ai-services',
+    sql: `
+      CREATE TABLE ai_services (
+        id TEXT PRIMARY KEY,
+        name TEXT NOT NULL,
+        base_url TEXT NOT NULL,
+        key_ref TEXT,
+        model TEXT NOT NULL,
+        embedding_model TEXT,
+        created_at TEXT NOT NULL,
+        tested_at TEXT,
+        test_error TEXT
+      ) STRICT;
+      CREATE TABLE ai_service_apps (
+        package_id TEXT PRIMARY KEY,
+        service_id TEXT NOT NULL,
+        FOREIGN KEY (service_id) REFERENCES ai_services(id) ON DELETE CASCADE
+      ) STRICT;
+    `,
+    version: 25,
+  },
+  {
+    // The MCP address a direct assistant was given, so a suite that moves can tell who still has the old one.
+    name: 'ai-client-issued-url',
+    sql: `
+      ALTER TABLE ai_clients ADD COLUMN issued_url TEXT;
+    `,
+    version: 26,
+  },
+  {
+    // Set while an app's first administrator does not exist yet; null means claimed,
+    // which is what every app installed before accounts existed is.
+    name: 'app-awaiting-account',
+    sql: `
+      ALTER TABLE app_instances ADD COLUMN awaiting_account_since TEXT;
+    `,
+    version: 27,
+  },
 ];
 
 class OwnerAlreadyExistsError extends CodedError {
@@ -910,6 +1036,33 @@ class SuiteManagerStore {
     });
   }
 
+  latestHomepageCheckpoint() {
+    return this.database.prepare('SELECT id, at, actor, summary, files, digest FROM homepage_checkpoints ORDER BY id DESC LIMIT 1').get() || null;
+  }
+
+  homepageCheckpoint(id) {
+    return this.database.prepare('SELECT id, at, actor, summary, files, digest FROM homepage_checkpoints WHERE id = ?').get(id) || null;
+  }
+
+  homepageCheckpoints() {
+    return this.database.prepare('SELECT id, at, actor, summary FROM homepage_checkpoints ORDER BY id DESC').all();
+  }
+
+  addHomepageCheckpoint({ actor, at, digest, files, keep, summary }) {
+    this.transaction(() => {
+      this.database.prepare('INSERT INTO homepage_checkpoints (at, actor, summary, files, digest) VALUES (?, ?, ?, ?, ?)').run(at, actor, summary, files, digest);
+      this.database.prepare('DELETE FROM homepage_checkpoints WHERE id NOT IN (SELECT id FROM homepage_checkpoints ORDER BY id DESC LIMIT ?)').run(keep);
+    });
+  }
+
+  deleteHomepageCheckpoint(id) {
+    return this.database.prepare('DELETE FROM homepage_checkpoints WHERE id = ?').run(id).changes === 1;
+  }
+
+  deleteHomepageCheckpointsBefore(id) {
+    this.database.prepare('DELETE FROM homepage_checkpoints WHERE id < ?').run(id);
+  }
+
   failHomepageOperation({ at, errorCode, id }) {
     this.database.prepare(`
       UPDATE homepage_operations SET status = 'failed', error_code = ?, completed_at = ? WHERE id = ?
@@ -1024,6 +1177,7 @@ class SuiteManagerStore {
         status,
         update_recovery_error AS updateRecoveryError,
         update_recovery_state AS updateRecoveryState,
+        awaiting_account_since AS awaitingAccountSince,
         updated_at AS updatedAt
       FROM app_instances
       ORDER BY package_id
@@ -1055,11 +1209,16 @@ class SuiteManagerStore {
         status,
         update_recovery_error AS updateRecoveryError,
         update_recovery_state AS updateRecoveryState,
+        awaiting_account_since AS awaitingAccountSince,
         updated_at AS updatedAt
       FROM app_instances
       WHERE package_id = ?
     `).get(packageId);
     return row ? { ...row, enabled: row.enabled === 1 } : null;
+  }
+
+  markAppAccountClaimed({ at, instanceId }) {
+    this.database.prepare('UPDATE app_instances SET awaiting_account_since = NULL, updated_at = ? WHERE id = ?').run(at, instanceId);
   }
 
   getAppProjections(instanceId) {
@@ -1305,6 +1464,11 @@ class SuiteManagerStore {
         at,
       );
     }
+  }
+
+  deleteAppConfigRows({ instanceId, keys }) {
+    const remove = this.database.prepare('DELETE FROM app_instance_config WHERE instance_id = ? AND key = ?');
+    for (const key of keys) remove.run(instanceId, key);
   }
 
   replaceAppProjections({ at, instanceId, projections }) {
@@ -1806,9 +1970,9 @@ class SuiteManagerStore {
           id, package_id, package_version, manifest_digest, status, enabled,
           display_name_snapshot, category_snapshot, created_at, updated_at, installed_at,
           package_digest, source_kind, source_repository, source_path, source_revision, source_trust,
-          snapshot_path, snapshot_state, privacy_status, privacy_posture, privacy_reviewed_at
+          snapshot_path, snapshot_state, privacy_status, privacy_posture, privacy_reviewed_at, awaiting_account_since
         )
-        VALUES (?, ?, ?, ?, 'installed', 1, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'installed', ?, ?, ?)
+        VALUES (?, ?, ?, ?, 'installed', 1, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'installed', ?, ?, ?, ?)
       `).run(
         instance.id,
         instance.packageId,
@@ -1829,6 +1993,7 @@ class SuiteManagerStore {
         instance.privacy?.status ?? null,
         instance.privacy?.posture ?? null,
         instance.privacy?.reviewedAt ?? null,
+        instance.awaitingAccount ? at : null,
       );
 
       for (const item of config) {

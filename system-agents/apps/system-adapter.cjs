@@ -11,6 +11,8 @@ const { describeDuration, describeFailure, indent, maskValues, runCommand, tailO
 const { BUILD_TIMINGS_FILENAME, recordBuildTiming } = require('../lib/app-build-timings.cjs');
 const { STORAGE_ATTACH_IDENTIFIER } = require('../../infrastructure/control-plane-runtime.cjs');
 const { STORAGE_REGISTRY_FILENAME } = require('../../shared/storage-contract.cjs');
+const { COMMAND_TIMEOUT_MS, accountOf, aiTokenCommandsOf, parseAccountAnswer, parseAiTokenAnswer } = require('../../shared/app-account-contract.cjs');
+const { CodedError } = require('../../shared/coded-error.cjs');
 const { PausedPages, pausedByDrives } = require('./paused-pages.cjs');
 const { AppStorage, STORAGE_DRIVE_LABEL, StorageError } = require('./storage.cjs');
 
@@ -36,7 +38,9 @@ const HEALTH_TIMEOUT_MS = 15 * 60_000;
 // Base images are fetched before the build, on a clock of their own: a multi-GB
 // first download on a fresh or restored machine is not a build that hung.
 const BASE_IMAGE_PULL_TIMEOUT_MS = 40 * 60_000;
-const BUILD_TIMEOUT_MS = 5 * 60_000;
+// Each layer on a multi-GB base is committed in full: ONLYOFFICE's eleven steps took over five
+// minutes on a 4-CPU cloud server (2026-11-27).
+const BUILD_TIMEOUT_MS = 15 * 60_000;
 // Docker restarts a crashed container after a delay that doubles from 100 ms, so ten restarts
 // outlast a neighbouring database's first start by far, and a crash loop is told in minutes.
 const CRASH_LOOP_RESTARTS = 10;
@@ -116,6 +120,19 @@ class AppApplyError extends Error {
     this.details = details;
     this.statusCode = 502;
   }
+}
+
+const OPEN_ROUTES_FILENAME = 'open-routes.caddy';
+const ACCOUNT_FAILURES = {
+  failed: ['APP_ACCOUNT_FAILED', 'The app could not set up the account.', 502],
+  'not-ready': ['APP_ACCOUNT_NOT_READY', 'The app is not ready to set up the account yet.', 503],
+  'password-rejected': ['APP_ACCOUNT_PASSWORD_REJECTED', 'The app did not accept that password.', 422],
+  'username-rejected': ['APP_ACCOUNT_USERNAME_REJECTED', 'The app did not accept that sign-in name.', 422],
+};
+
+function accountFailure({ detail, error }) {
+  const [code, message, statusCode] = ACCOUNT_FAILURES[error] || ACCOUNT_FAILURES.failed;
+  return new CodedError(code, message, { details: detail ? [detail] : [], statusCode });
 }
 
 function environmentSecrets(services = []) {
@@ -367,6 +384,7 @@ class SystemAppAdapter {
     pausedPages,
     probeAddress: probe = probeAddress,
     routesPath = APP_ROUTES_PATH,
+    runtimeDir,
     storage,
     waitForReady = waitForHttp,
   } = {}) {
@@ -395,6 +413,7 @@ class SystemAppAdapter {
       registryPath: path.join(path.dirname(appPackageRoot), STORAGE_REGISTRY_FILENAME),
       execute: this.execute,
       executeCapture: this.executeCapture,
+      runtimeDir,
     });
     this.waitForReady = waitForReady;
   }
@@ -468,6 +487,33 @@ class SystemAppAdapter {
     const { restarted } = await this.reattachDrive(driveId);
     await this.logDriveEvent(`drive ${driveId} opened again from Suite Manager; restarted ${restarted} container(s)`);
     return { restarted };
+  }
+
+  // Kept, then opened like a drive plugged in, so the apps already reading it
+  // start again on the new mount.
+  async saveShare(input) {
+    const id = await this.storage.saveShare(input);
+    const { restarted } = await this.reattachDrive(id);
+    await this.logDriveEvent(`shared folder ${id} connected from Suite Manager; restarted ${restarted} container(s)`);
+    return { id, restarted };
+  }
+
+  // A shared folder has no plug-in event: every minute, each one that should be
+  // open and is answering is opened again, which is how a share that was away at
+  // boot, or while the NAS restarted, comes back by itself.
+  async reconnectShares() {
+    if (this.reconnecting) return;
+    this.reconnecting = true;
+    try {
+      for (const id of await this.storage.sharesWaiting()) {
+        await this.reattachDrive(id).then(
+          ({ restarted }) => this.logDriveEvent(`shared folder ${id} opened again; restarted ${restarted} container(s)`),
+          (error) => this.logDriveEvent(`shared folder ${id}: ${error.message}`),
+        );
+      }
+    } finally {
+      this.reconnecting = false;
+    }
   }
 
   async formatInstallerStick(devicePath) {
@@ -747,10 +793,15 @@ class SystemAppAdapter {
     }
   }
 
+  imagePresent(image) {
+    return this.execute(this.dockerBinary, ['image', 'inspect', '--format', '{{.Id}}', image], { timeoutMs: 30000 }).then(() => true, () => false);
+  }
+
   async buildServiceImage(service, { cwd, labels }, onActivity) {
+    // The tag names the package digest and source revision, so an image under it is this build already.
+    if (await this.imagePresent(service.imageTag)) return false;
     for (const image of baseImages(path.join(cwd, service.dockerfile))) {
-      const present = await this.execute(this.dockerBinary, ['image', 'inspect', '--format', '{{.Id}}', image], { timeoutMs: 30000 }).then(() => true, () => false);
-      if (present) continue;
+      if (await this.imagePresent(image)) continue;
       onActivity(`downloading ${image} for service "${service.id}"`);
       await this.execute(this.dockerBinary, ['pull', image], { timeoutMs: BASE_IMAGE_PULL_TIMEOUT_MS });
     }
@@ -760,6 +811,7 @@ class SystemAppAdapter {
       ...Object.entries(labels).flatMap(([key, value]) => ['--label', `mos.${key}=${value}`]),
       '.',
     ], { cwd, timeoutMs: BUILD_TIMEOUT_MS });
+    return true;
   }
 
   async buildAppPackageUpdate({ candidateDigest, expectedInstalledDigest, instanceId, packageId, packageVersion, services, sourceRevision }) {
@@ -865,6 +917,7 @@ class SystemAppAdapter {
       stage = 'health';
       await this.waitUntilHealthy(candidate);
 
+      await this.recordOpenRoutes(candidate.instanceId, candidate.openRoutes);
       const currentRoutes = fs.existsSync(this.routesPath) ? await fsp.readFile(this.routesPath, 'utf8') : null;
       const nextRoutes = upsertAppRouteBlock(currentRoutes, { caddyRoutes: candidate.caddyRoutes, packageId: candidate.packageId });
       routesChanged = currentRoutes !== nextRoutes;
@@ -1031,6 +1084,7 @@ class SystemAppAdapter {
       await this.startPackageContainers(installed);
       stage = 'health';
       await this.waitUntilHealthy(installed);
+      await this.recordOpenRoutes(installed.instanceId, installed.openRoutes);
       const currentRoutes = fs.existsSync(this.routesPath) ? await fsp.readFile(this.routesPath, 'utf8') : null;
       const nextRoutes = upsertAppRouteBlock(currentRoutes, { caddyRoutes: installed.caddyRoutes, packageId: installed.packageId });
       if (currentRoutes !== nextRoutes) {
@@ -1092,7 +1146,7 @@ class SystemAppAdapter {
     recordBuildTiming(this.buildTimingsPath, { buildSeconds, displayName, packageId, seconds: (this.now() - startedAt) / 1000 });
   }
 
-  async applyAppServices({ caddyRoutes, healthHost, healthTarget, instanceId, packageDigest, packageId, packageVersion, services, sourceRevision }) {
+  async applyAppServices({ caddyRoutes, healthHost, healthTarget, instanceId, openRoutes = null, packageDigest, packageId, packageVersion, services, sourceRevision }) {
     const packageDir = path.join(this.appPackageRoot, instanceId, 'installed');
     const routeSnapshot = `${this.routesPath}.before-${process.pid}`;
     let routesChanged = false;
@@ -1100,13 +1154,14 @@ class SystemAppAdapter {
     let activity = STAGE_ACTIVITY.build;
     const startedAt = this.now();
     let buildSeconds = null;
+    let built = false;
 
     try {
       verifySnapshotIdentity(packageDir, { errorMessage: 'PACKAGE_SNAPSHOT_MISMATCH', expectedDigest: packageDigest, packageId });
       const serviceCount = services.length;
       const labels = { package: packageId, 'package-version': packageVersion, 'package-digest': packageDigest, 'source-revision': sourceRevision };
       for (const service of services) {
-        await this.buildServiceImage(service, { cwd: packageDir, labels }, (next) => { activity = next; });
+        built = await this.buildServiceImage(service, { cwd: packageDir, labels }, (next) => { activity = next; }) || built;
       }
       buildSeconds = (this.now() - startedAt) / 1000;
 
@@ -1146,8 +1201,10 @@ class SystemAppAdapter {
       stage = 'health';
       activity = STAGE_ACTIVITY.health;
       await this.waitUntilHealthy({ healthHost, healthTarget, packageId, services });
-      this.recordAppTiming({ buildSeconds, packageDir, packageId, startedAt });
+      // Only a build says how long a first install takes; a restart on built images does not.
+      if (built) this.recordAppTiming({ buildSeconds, packageDir, packageId, startedAt });
 
+      await this.recordOpenRoutes(instanceId, openRoutes);
       const currentRoutes = fs.existsSync(this.routesPath) ? await fsp.readFile(this.routesPath, 'utf8') : null;
       const nextRoutes = upsertAppRouteBlock(currentRoutes, { caddyRoutes, packageId });
       routesChanged = currentRoutes !== nextRoutes;
@@ -1185,6 +1242,99 @@ class SystemAppAdapter {
       }
       throw failure;
     }
+  }
+
+  openRoutesPath(instanceId) {
+    return path.join(this.appPackageRoot, instanceId, OPEN_ROUTES_FILENAME);
+  }
+
+  // Kept only while the app is held, so a claim can open it without the request that built it.
+  async recordOpenRoutes(instanceId, openRoutes) {
+    if (openRoutes) await atomicWrite(this.openRoutesPath(instanceId), openRoutes, 0o600);
+    else await fsp.rm(this.openRoutesPath(instanceId), { force: true });
+  }
+
+  async claimAppAccount({ account, instanceId, packageDigest, packageId }) {
+    const packageDir = path.join(this.appPackageRoot, instanceId, 'installed');
+    verifySnapshotIdentity(packageDir, { errorMessage: 'PACKAGE_SNAPSHOT_MISMATCH', expectedDigest: packageDigest, packageId });
+    const manifest = JSON.parse(await fsp.readFile(path.join(packageDir, 'manifest.json'), 'utf8'));
+    const declared = accountOf(manifest);
+    const serviceIds = Object.keys(manifest.resources?.services || {});
+    if (!declared || !serviceIds.includes(declared.service)) {
+      throw new CodedError('APP_ACCOUNT_NOT_DECLARED', 'This app does not let MOS create its account.', { statusCode: 409 });
+    }
+    const mask = [account.password];
+    let output;
+    try {
+      ({ stdout: output } = await this.execute(this.dockerBinary, ['exec', '-i', this.containerName(packageId, declared.service, serviceIds.length), ...declared.command], {
+        input: `${JSON.stringify(account)}\n`,
+        mask,
+        timeoutMs: COMMAND_TIMEOUT_MS,
+      }));
+    } catch (error) {
+      if (error?.timedOut) throw accountFailure({ detail: 'The command did not finish within two minutes.', error: 'not-ready' });
+      output = error?.output || '';
+    }
+    const answer = parseAccountAnswer(maskValues(output, mask));
+    if (answer.error) throw accountFailure({ ...answer, detail: maskValues(answer.detail, mask) });
+    const opened = await this.openHeldRoutes({ instanceId, packageId });
+    return { result: answer.result, steps: ['account-set', ...(opened ? ['route-written', 'caddy-reloaded'] : [])] };
+  }
+
+  // The AI tools entry's own commands, from the verified snapshot. `verb` is issue or revoke.
+  async runAiTokenCommand({ input, instanceId, packageDigest, packageId, verb }) {
+    const packageDir = path.join(this.appPackageRoot, instanceId, 'installed');
+    verifySnapshotIdentity(packageDir, { errorMessage: 'PACKAGE_SNAPSHOT_MISMATCH', expectedDigest: packageDigest, packageId });
+    const manifest = JSON.parse(await fsp.readFile(path.join(packageDir, 'manifest.json'), 'utf8'));
+    const declared = aiTokenCommandsOf(manifest);
+    const serviceIds = Object.keys(manifest.resources?.services || {});
+    if (!declared || !serviceIds.includes(declared.service)) {
+      throw new CodedError('APP_AI_TOKEN_NOT_DECLARED', 'This app does not issue AI tokens by command.', { statusCode: 409 });
+    }
+    const mask = input.token ? [input.token] : [];
+    let output;
+    try {
+      ({ stdout: output } = await this.execute(this.dockerBinary, ['exec', '-i', this.containerName(packageId, declared.service, serviceIds.length), ...declared[verb]], {
+        input: `${JSON.stringify(input)}\n`,
+        mask,
+        timeoutMs: COMMAND_TIMEOUT_MS,
+      }));
+    } catch (error) {
+      throw new CodedError('APP_AI_TOKEN_FAILED', error?.timedOut ? 'The app did not answer within two minutes.' : 'The app could not do that.', { details: [maskValues(error?.output || '', mask)].filter(Boolean), statusCode: 502 });
+    }
+    const answer = parseAiTokenAnswer(output, verb);
+    if (!answer) throw new CodedError('APP_AI_TOKEN_FAILED', 'The app gave no answer MOS understands.', { statusCode: 502 });
+    return answer;
+  }
+
+  async openHeldRoutes({ instanceId, packageId }) {
+    let openRoutes;
+    try {
+      openRoutes = await fsp.readFile(this.openRoutesPath(instanceId), 'utf8');
+    } catch {
+      return false;
+    }
+    const currentRoutes = fs.existsSync(this.routesPath) ? await fsp.readFile(this.routesPath, 'utf8') : null;
+    const nextRoutes = upsertAppRouteBlock(currentRoutes, { caddyRoutes: openRoutes, packageId });
+    const routeSnapshot = `${this.routesPath}.before-claim-${process.pid}`;
+    const candidate = `${this.routesPath}.candidate-${process.pid}`;
+    try {
+      await fsp.writeFile(candidate, nextRoutes);
+      await this.execute(this.caddyBinary, ['validate', '--adapter', 'caddyfile', '--config', candidate], { timeoutMs: 20000 });
+      await snapshot(this.routesPath, routeSnapshot);
+      await atomicWrite(this.routesPath, nextRoutes);
+      await this.execute('/usr/bin/systemctl', ['reload', 'caddy.service'], { timeoutMs: 20000 });
+    } catch (error) {
+      if (fs.existsSync(routeSnapshot) || fs.existsSync(`${routeSnapshot}.missing`)) {
+        await restore(routeSnapshot, this.routesPath).catch(() => {});
+        await this.execute('/usr/bin/systemctl', ['reload', 'caddy.service'], { timeoutMs: 10000 }).catch(() => {});
+      }
+      throw new AppApplyError('caddy-reload', describeFailure(error, 'opening the app\'s address'));
+    } finally {
+      for (const file of [candidate, routeSnapshot, `${routeSnapshot}.missing`]) await fsp.rm(file, { force: true }).catch(() => {});
+    }
+    await fsp.rm(this.openRoutesPath(instanceId), { force: true });
+    return true;
   }
 
   async checkAppHealth({ healthHost, healthTarget }) {

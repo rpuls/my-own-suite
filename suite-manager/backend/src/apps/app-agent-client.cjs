@@ -15,6 +15,8 @@ const APP_AGENT_ACTIVATE_TIMEOUT_MS = 35 * 60_000;
 const APP_AGENT_DRIVE_TIMEOUT_MS = 20 * 60_000;
 // The agent gives an app's address five minutes before it reports it still waiting.
 const APP_AGENT_ADDRESS_TIMEOUT_MS = 6 * 60_000;
+// The account command may run two minutes, then the address is opened.
+const APP_AGENT_CLAIM_TIMEOUT_MS = 3 * 60_000;
 
 class AppAgentClient {
   constructor({ socketPath = process.env.MOS_APP_AGENT_SOCKET || '/run/mos-app-agent/agent.sock', timeoutMs = APP_AGENT_TIMEOUT_MS } = {}) {
@@ -47,6 +49,8 @@ class AppAgentClient {
   forgetDrive(input) { return this.request('POST', '/v1/storage/forget', input); }
   openDrive(input) { return this.request('POST', '/v1/storage/open', input, { timeoutMs: APP_AGENT_DRIVE_TIMEOUT_MS }); }
   renameStorage(input) { return this.request('POST', '/v1/storage/rename', input); }
+  testShare(input) { return this.request('POST', '/v1/storage/shares/test', input); }
+  saveShare(input) { return this.request('POST', '/v1/storage/shares', input); }
   formatInstallerStick(input) { return this.request('POST', '/v1/storage/format-installer', input, { timeoutMs: APP_AGENT_DRIVE_TIMEOUT_MS }); }
   filesCreateFolder(input) { return this.request('POST', '/v1/files/folder', input); }
   filesRename(input) { return this.request('POST', '/v1/files/rename', input); }
@@ -59,6 +63,8 @@ class AppAgentClient {
   apply(input) { return this.request('POST', '/v1/apps/apply', input, { timeoutMs: APP_AGENT_APPLY_TIMEOUT_MS }); }
   waitForAddress(input) { return this.request('POST', '/v1/apps/address', input, { timeoutMs: APP_AGENT_ADDRESS_TIMEOUT_MS }); }
   checkHealth(input) { return this.request('POST', '/v1/apps/check-health', input); }
+  claim(input) { return this.request('POST', '/v1/apps/claim', input, { timeoutMs: APP_AGENT_CLAIM_TIMEOUT_MS }); }
+  aiToken(input) { return this.request('POST', '/v1/apps/ai-token', input, { timeoutMs: APP_AGENT_CLAIM_TIMEOUT_MS }); }
   connectNetwork(input) { return this.request('POST', '/v1/apps/connect-network', input); }
   snapshotPackage(input) { return this.request('POST', '/v1/apps/snapshot', input); }
   snapshotExternalPackage(input) { return this.request('POST', '/v1/apps/snapshot-external', input); }

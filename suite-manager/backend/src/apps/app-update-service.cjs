@@ -42,7 +42,7 @@ function updateRecoveryStateForStage(stage) {
   return ROLLBACK_REQUIRED_STAGES.includes(stage) ? 'rollback-required' : 'retry-safe';
 }
 
-function updateRuntimeRequest({ config, env = [], expectedInstalledDigest, healthHost, instance, manifest, packageDigest, projections, requestContext, smtp = null, sourceRevision }) {
+function updateRuntimeRequest({ ai = null, config, env = [], expectedInstalledDigest, healthHost, instance, manifest, packageDigest, projections, requestContext, smtp = null, sourceRevision }) {
   const compose = projections.find((item) => item.kind === 'compose');
   const caddy = projections.find((item) => item.kind === 'caddy');
   const health = projections.find((item) => item.kind === 'health');
@@ -50,8 +50,9 @@ function updateRuntimeRequest({ config, env = [], expectedInstalledDigest, healt
   return {
     appHost: requestContext.appHost,
     caddy: materializeRuntimeCaddy(caddy.content, config),
-    compose: materializeRuntimeCompose(compose.content, config, env, { smtp }),
+    compose: materializeRuntimeCompose(compose.content, config, env, { ai, smtp }),
     ...(expectedInstalledDigest ? { expectedInstalledDigest } : {}),
+    ...(instance.awaitingAccountSince ? { awaitingAccount: true } : {}),
     health: { ...health.content, host: healthHost },
     instanceId: instance.id,
     packageDigest,
@@ -261,7 +262,7 @@ class AppUpdateService {
       packageId: instance.packageId,
     });
     const homepageApplied = homepageProjectionApplied(this.store.getAppProjections(instance.id));
-    return this.store.completeAppUpdate({
+    const committed = this.store.completeAppUpdate({
       at: this.now().toISOString(),
       config: addedConfig,
       folders: addedFolders,
@@ -281,6 +282,8 @@ class AppUpdateService {
       projections,
       snapshotPath: instance.snapshotPath,
     });
+    this.apps.dropRetiredConfig(instance, recovery.retiredConfig ?? []);
+    return committed;
   }
 
   // The owner-facing recovery action behind the "needs attention" notice. It
@@ -358,6 +361,7 @@ class AppUpdateService {
       packageDigest: instance.packageDigest,
       projections: installedProjections,
       requestContext,
+      ai: this.apps.aiRuntimeValues(instance.packageId),
       smtp: this.apps.smtpRuntimeValues(),
       sourceRevision: instance.sourceRevision,
     });
@@ -371,6 +375,7 @@ class AppUpdateService {
       packageDigest: operation.candidateDigest,
       projections: recovery.candidateProjections.map((projection) => ({ ...projection, content: JSON.parse(projection.contentJson) })),
       requestContext,
+      ai: this.apps.aiRuntimeValues(instance.packageId),
       smtp: this.apps.smtpRuntimeValues(),
       sourceRevision: recovery.candidateSource?.revision,
     });
@@ -607,6 +612,7 @@ class AppUpdateService {
               displayNameSnapshot: candidate.manifest.name,
               manifestDigest: digestFor(candidate.manifest),
               privacy: candidatePrivacy,
+              retiredConfig: this.apps.retiredConfigKeys({ from: installedPackage.manifest, to: candidate.manifest }),
             },
           },
         });
@@ -659,6 +665,7 @@ class AppUpdateService {
         packageDigest: instance.packageDigest,
         projections: installedProjections,
         requestContext,
+        ai: this.apps.aiRuntimeValues(instance.packageId),
         smtp: this.apps.smtpRuntimeValues(),
         sourceRevision: instance.sourceRevision,
       });
@@ -672,6 +679,7 @@ class AppUpdateService {
         packageDigest: candidate.packageDigest,
         projections: candidateProjections,
         requestContext,
+        ai: this.apps.aiRuntimeValues(instance.packageId),
         smtp: this.apps.smtpRuntimeValues(),
         sourceRevision: candidate.source.revision,
       });
@@ -716,6 +724,7 @@ class AppUpdateService {
         snapshotPath: promoted.snapshotPath,
         homepageApplied: homepageWasApplied,
       });
+      this.apps.dropRetiredConfig(instance, this.apps.retiredConfigKeys({ from: installedPackage.manifest, to: candidate.manifest }));
       // Reconciled after the commit on purpose: reapplying a consumer re-applies
       // its stored projections, and only after completeAppUpdate do those
       // describe the runtime that is actually serving. Run before the commit,

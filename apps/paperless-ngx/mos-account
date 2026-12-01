@@ -1,0 +1,31 @@
+#!/bin/sh
+# MOS account command: one JSON line {username, email, password} on stdin.
+code='
+import json, sys
+from django.contrib.auth.models import User
+
+def answer(**fields):
+    print(json.dumps(fields))
+    sys.exit(0 if "result" in fields else 1)
+
+try:
+    account = json.loads(sys.stdin.readline())
+    username = str(account.get("username", "")).strip()
+    password = str(account.get("password", ""))
+except ValueError:
+    answer(error="failed", detail="input is not JSON")
+if not username or len(username) > 150:
+    answer(error="username-rejected", detail="Paperless usernames are 1 to 150 characters")
+if not password:
+    answer(error="password-rejected", detail="password is empty")
+
+user, created = User.objects.get_or_create(username=username, defaults={"email": str(account.get("email", ""))})
+user.is_active = user.is_staff = user.is_superuser = True
+# A new hash would sign out every browser, so an unchanged password is left alone.
+if created or not user.check_password(password):
+    user.set_password(password)
+user.save()
+answer(result="created" if created else "updated")
+'
+cd /usr/src/paperless/src || exit 1
+exec /command/with-contenv s6-setuidgid paperless python3 manage.py shell -c "$code"

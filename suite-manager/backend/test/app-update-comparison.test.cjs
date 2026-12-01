@@ -73,35 +73,62 @@ test('an update that drops this host architecture is unsupported before it is st
   assert.equal(compareAppPackages(input).compatibility, 'compatible');
 });
 
-test('comparison is deterministic and refuses undeclared required-field and volume breaks', (t) => {
+const dropsEverything = (retired) => (manifest) => {
+  manifest.setup.fields = [];
+  manifest.resources.services.example.volumes = [];
+  if (retired) manifest.update = { retired };
+  return manifest;
+};
+const dropped = (comparison) => comparison.changes.filter((change) => ['setup', 'volumes'].includes(change.area));
+
+test('a reviewed update that drops a stored value and a volume applies, and says what happens to each', (t) => {
   const installed = appPackage('1.0.0');
-  const candidate = appPackage('2.0.0', (manifest) => {
-    manifest.setup.fields = [{ id: 'token', label: 'API token', required: true, secret: true, type: 'password' }];
-    manifest.resources.services.example.volumes = [];
-    return manifest;
-  });
+  const candidate = appPackage('2.0.0', dropsEverything([{ note: 'Your sign-in stays as it is.', setup: 'account' }]));
   t.after(() => [installed, candidate].forEach((item) => fs.rmSync(item.packageDir, { force: true, recursive: true })));
   const input = { agentContractVersion: APP_AGENT_CONTRACT_VERSION, candidate, installed, platformVersion: '0.11.0' };
-  const first = compareAppPackages(input);
-  const second = compareAppPackages(input);
-  assert.deepEqual(first, second);
-  assert.equal(first.compatibility, 'unsupported');
-  assert.deepEqual(first.requiredInput, [{ id: 'token', label: 'API token', secret: true, type: 'password' }]);
-  assert.match(first.validation.errors.join(' '), /setup.*volumes/u);
+  const comparison = compareAppPackages(input);
+  assert.deepEqual(comparison, compareAppPackages(input));
+  assert.equal(comparison.compatibility, 'compatible');
+  assert.deepEqual(comparison.validation.errors, []);
+  assert.deepEqual(dropped(comparison), [
+    { area: 'setup', classification: 'automatically-handled', summary: 'Account is no longer used by the new version, so MOS deletes the value it stored. Your sign-in stays as it is.' },
+    { area: 'volumes', classification: 'automatically-handled', summary: 'The new version no longer uses the volume data. What is in it stays on this server.' },
+  ]);
 });
 
-test('declared breaking changes remain owner-visible and require confirmation rather than silently passing', (t) => {
+test('an unreviewed update answers for a drop by retiring it, and otherwise the owner is asked', (t) => {
+  const installed = appPackage('1.0.0', (manifest) => manifest, EXTERNAL_SOURCE);
+  const silent = appPackage('2.0.0', dropsEverything(null), EXTERNAL_SOURCE);
+  const retiring = appPackage('2.0.0', dropsEverything([{ setup: 'account' }, { volume: 'data' }]), EXTERNAL_SOURCE);
+  t.after(() => [installed, silent, retiring].forEach((item) => fs.rmSync(item.packageDir, { force: true, recursive: true })));
+  const compare = (candidate) => compareAppPackages({ agentContractVersion: APP_AGENT_CONTRACT_VERSION, candidate, installed, platformVersion: '0.11.0' });
+  assert.equal(compare(silent).compatibility, 'owner-action-required');
+  assert.deepEqual(dropped(compare(silent)).map((change) => change.classification), ['operator-action-required', 'operator-action-required']);
+  assert.deepEqual(dropped(compare(retiring)).map((change) => change.classification), ['automatically-handled', 'automatically-handled']);
+});
+
+test('a volume mounted somewhere else is the same volume, not a dropped one', (t) => {
   const installed = appPackage('1.0.0');
   const candidate = appPackage('2.0.0', (manifest) => {
-    manifest.resources.services.example.volumes = [];
-    manifest.update = { backupRequired: true, breakingChanges: ['volumes'], downtime: 'extended', migrations: ['Export existing data.'], ownerActions: ['Confirm the data migration.'], rollback: 'unsupported' };
+    manifest.resources.services.example.volumes = ['data:/var/lib/example'];
     return manifest;
   });
   t.after(() => [installed, candidate].forEach((item) => fs.rmSync(item.packageDir, { force: true, recursive: true })));
   const comparison = compareAppPackages({ agentContractVersion: APP_AGENT_CONTRACT_VERSION, candidate, installed, platformVersion: '0.11.0' });
-  assert.equal(comparison.compatibility, 'owner-action-required');
-  assert.equal(comparison.metadata.backupRequired, true);
-  assert.equal(comparison.metadata.rollback, 'unsupported');
+  assert.deepEqual(dropped(comparison), []);
+});
+
+test('a field that keeps its id but changes how its value is stored is refused, whatever the package declares', (t) => {
+  const installed = appPackage('1.0.0');
+  const candidate = appPackage('2.0.0', (manifest) => {
+    manifest.setup.fields[0].secret = true;
+    manifest.update = { breakingChanges: ['setup'] };
+    return manifest;
+  });
+  t.after(() => [installed, candidate].forEach((item) => fs.rmSync(item.packageDir, { force: true, recursive: true })));
+  const comparison = compareAppPackages({ agentContractVersion: APP_AGENT_CONTRACT_VERSION, candidate, installed, platformVersion: '0.11.0' });
+  assert.equal(comparison.compatibility, 'unsupported');
+  assert.deepEqual(comparison.validation.errors, ['The new version stores Account differently, and MOS cannot carry the value it holds across.']);
 });
 
 test('privacy assessments carry their dimensions into both sides of the comparison', (t) => {
@@ -330,4 +357,20 @@ test('an update needing a newer MOS is refused unless its minimum is already met
   assert.equal(refused.compatibility, 'unsupported');
   assert.deepEqual(refused.validation.errors, ['Package requires MOS 0.12.0 or newer; current version is 0.11.0.']);
   assert.equal(compareAppPackages({ ...input, minimumMosMet: true }).compatibility, 'compatible');
+});
+
+test('a retirement names one thing, and only one this version no longer declares', (t) => {
+  const { validateManifestSemantics } = require('../src/apps/manifest-semantics.cjs');
+  const withRetired = (retired) => {
+    const item = appPackage('2.0.0', (manifest) => ({ ...manifest, update: { retired } }));
+    t.after(() => fs.rmSync(item.packageDir, { force: true, recursive: true }));
+    return validateManifestSemantics(item.manifest, { packageDir: item.packageDir });
+  };
+  assert.deepEqual(withRetired([{ note: 'Gone.', setup: 'oldToken' }, { volume: 'cache' }]), []);
+  assert.deepEqual(withRetired([{ setup: 'account' }, { volume: 'data' }, { note: 'Nothing named.' }, { setup: 'oldToken' }, { setup: 'oldToken' }]), [
+    'update.retired[0] retires the setup "account", which this version still declares.',
+    'update.retired[1] retires the volume "data", which this version still declares.',
+    'update.retired[2] must name exactly one of: setup, volume.',
+    'update.retired[4] retires the setup "oldToken" twice.',
+  ]);
 });

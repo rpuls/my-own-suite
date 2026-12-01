@@ -107,6 +107,13 @@ domain, and "what if myownsuite.org disappears" has a published answer.
   owner-visible settings, install-flow UI built from the shared primitives, and a review contract
   that can express a posture conditional on a choice rather than one fixed at packaging time.
   *(Medium)*
+- **B5 — Stop app pages telling third parties which server sent the visitor.** The Memos review
+  found map tile and geocoding requests carrying the app's own origin in `Origin` and `Referer`, so
+  OpenFreeMap and the OpenStreetMap Foundation learn the install's domain along with the viewer's IP.
+  Any app that embeds a third-party resource does the same. Caddy could send
+  `Referrer-Policy: no-referrer` on every app route, which drops the `Referer` and turns a CORS
+  `Origin` into `null`. Check app by app that no embed or sign-in flow depends on the header before
+  shipping it platform-wide. *(Small)*
 
 ### C. What a tester hits in the first hour
 
@@ -134,11 +141,8 @@ act on.
 - **C3 — App-install duration expectations.** `#235`. First installs of heavy apps take up to ~10
   minutes and nothing says so; a user watching "Starting app" has no reason to believe it isn't hung.
   Install stepper copy, `guides/apps.md`, first-start. *(Small)*
-- **C4 — Returning-owner welcome screen.** First-run state is handled; the returning-owner state has
-  no design — quicklinks, apps running, last-backup age, updates available. The post-setup redirect
-  question inside this item is settled: accepting the terms lands the owner on Suite Manager, because
-  first run is the only moment with a server login to hand over, and ordinary sign-ins go on to the
-  Homepage dashboard as before. *(Medium)*
+- **C4 — Returning-owner quicklinks.** The start page already shows apps running, last-backup age and
+  updates available; what is left is quicklinks to the owner's apps from it. *(Small)*
 - **C10 — A stopped app answers honestly at its own address.** An app paused by its drive already
   says so (the per-address page in `/etc/caddy/mos-status/apps/`). Every other down app still gets
   Suite Manager's "busy right now" page: a failed update should say so with the action that fixes
@@ -275,6 +279,10 @@ the list that keeps "we'll harden it at alpha" from being a sentence nobody wrot
   the same slice: a mirror can replay an older signed catalog, which GitHub's commit resolution
   prevents today, so the catalog needs a signed sequence MOS refuses to go backwards on. Platform code
   stays a `git` fetch, which is not on the REST budget. Gated by **OQ3**. *(Medium)*
+- **AL15 — Removing ChatGPT stops its tunnel before it forgets the assistant.** Today the remove
+  route deletes the assistant first, which cuts access at once, then stops the tunnel; when that stop
+  fails, no assistant is left on the screen to press Remove on again, and the tunnel service has to be
+  stopped some other way. A known shortcoming, accepted in 0.24.0. *(Small)*
 
 ### Carried in — already tracked above, and alpha gates rather than 1.0 wishes
 

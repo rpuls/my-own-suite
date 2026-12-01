@@ -25,7 +25,9 @@ const {
   STORAGE_ATTACH_UNIT,
   STORAGE_FILESYSTEMS,
   STORAGE_UDEV_RULE_PATH,
+  writeHomepagePlatformFiles,
 } = require('../infrastructure/control-plane-runtime.cjs');
+const { AI_TUNNEL_UNIT, renderAiTunnelUnit } = require('../shared/ai-tunnel.cjs');
 const { STORAGE_REGISTRY_FILENAME } = require('../shared/storage-contract.cjs');
 const { StorageRegistry } = require('../system-agents/lib/storage-registry.cjs');
 const { detectServerAddress } = require('../shared/easy-door.cjs');
@@ -223,6 +225,9 @@ function ensureAgentGroup() {
   }
 }
 
+// Suite Manager and the app agent hold an owner's app password in memory while setting an account.
+const NO_CORE_DUMPS = 'LimitCORE=0';
+
 function unit(name, content) {
   writeFile(path.join('/etc/systemd/system', name), content, 0o644);
 }
@@ -233,7 +238,7 @@ function unit(name, content) {
 // emptied on every boot, so the installer's one-time `install -d` never covered
 // any boot but its own, and a directory Suite Manager cannot enter is a socket
 // it cannot reach.
-function agentUnit({ after, description, env, gated = true, name, script, wants = 'network-online.target' }) {
+function agentUnit({ after, description, env, extra = '', gated = true, name, script, wants = 'network-online.target' }) {
   const envLines = Object.entries(env).map(([key, value]) => `Environment=${key}=${value}`).join('\n');
   return `[Unit]
 Description=${description}
@@ -250,7 +255,7 @@ RuntimeDirectoryMode=2770
 WorkingDirectory=${mosRoot}
 Environment=NODE_ENV=production
 ${envLines}
-ExecStart=/usr/bin/node ${mosRoot}/${script}
+ExecStart=/usr/bin/node ${mosRoot}/${script}${extra ? `\n${extra}` : ''}
 Restart=always
 RestartSec=3
 
@@ -323,6 +328,7 @@ Environment=MOS_LAB_RESET_AGENT_SOCKET=/run/mos-lab-reset-agent/agent.sock
 EnvironmentFile=-/etc/mos/secrets/owner-claim.env
 ExecStartPre=+/usr/bin/node ${config.mosRoot}/suite-manager/backend/src/server/frontend-release.cjs ${config.mosRoot}/suite-manager/frontend/dist
 ExecStart=/usr/bin/node ${config.mosRoot}/suite-manager/backend/src/server/start.cjs
+${NO_CORE_DUMPS}
 Restart=always
 RestartSec=3
 
@@ -356,10 +362,10 @@ function refreshCaddyBinary() {
 }
 
 // Here as well as in the installer, which an updated machine never runs again:
-// bzip2 unpacks restic's only Linux build, ntfs-3g's ntfsfix is Check drive, and
-// exfatprogs formats the install stick for storage.
+// bzip2 unpacks restic's only Linux build, ntfs-3g's ntfsfix is Check drive,
+// exfatprogs formats the install stick for storage, and cifs-utils opens shared folders.
 // Without a network, the feature that needs one reports the real failure.
-const HOST_TOOLS = [['bzip2', 'bzip2'], ['ntfsfix', 'ntfs-3g'], ['mkfs.exfat', 'exfatprogs']];
+const HOST_TOOLS = [['bzip2', 'bzip2'], ['ntfsfix', 'ntfs-3g'], ['mkfs.exfat', 'exfatprogs'], ['mount.cifs', 'cifs-utils']];
 
 function ensureHostTools() {
   const missing = HOST_TOOLS.filter(([tool]) => {
@@ -419,6 +425,7 @@ function renderUnits() {
       script: 'system-agents/vault/agent.cjs',
     }),
     'mos-homepage.service': homepageUnit(),
+    [AI_TUNNEL_UNIT]: renderAiTunnelUnit({ root: `${stateRoot}/ai-tunnel` }),
     'mos-suite-manager.service': suiteManagerUnit(),
     'mos-https-agent.service': agentUnit({
       after: 'network-online.target caddy.service',
@@ -439,6 +446,7 @@ function renderUnits() {
       description: 'MOS narrow app runtime agent',
       env: { MOS_APP_AGENT_SOCKET: '/run/mos-app-agent/agent.sock', MOS_APP_PACKAGE_ROOT: `${stateRoot}/app-packages`, MOS_APPS_ROOT: `${mosRoot}/apps` },
       name: 'mos-app-agent.service',
+      extra: NO_CORE_DUMPS,
       script: 'system-agents/apps/agent.cjs',
       wants: 'network-online.target docker.service',
     }),
@@ -566,6 +574,9 @@ function main() {
     }
     if (!dryRun) fs.writeFileSync(homepageSeedMarker, '');
   }
+  // The YAML above is the owner's from then on.
+  if (dryRun) log('would write the Homepage platform files');
+  else writeHomepagePlatformFiles({ mosRoot, stateRoot });
 
   // Docker's units are not MOS-owned, so its gate is a drop-in. The socket is
   // gated as well as the service: it is socket-activated, so anything touching
@@ -597,6 +608,8 @@ function main() {
     run('systemctl', ['enable', service]);
     run('systemctl', ['restart', service]);
   }
+  // Running only while the owner has ChatGPT connected, so restarted only then, onto the new image.
+  run('systemctl', ['try-restart', AI_TUNNEL_UNIT], { allowFailure: true });
   if (disposableLab === '1') {
     run('systemctl', ['enable', 'mos-lab-reset-agent.service']);
     run('systemctl', ['restart', 'mos-lab-reset-agent.service']);
@@ -617,6 +630,7 @@ if (require.main === module) {
 }
 
 module.exports = {
+  HOST_TOOLS,
   homeHostFromContract,
   homepageUnit,
   parseEnvFile,

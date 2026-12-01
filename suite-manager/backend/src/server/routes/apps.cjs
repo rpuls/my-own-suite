@@ -1,3 +1,4 @@
+const { CodedError } = require('../../../../../shared/coded-error.cjs');
 const { OfficialCatalogError } = require('../../apps/official-catalog-service.cjs');
 const { fileResponse, jsonResponse } = require('../responses.cjs');
 
@@ -29,6 +30,7 @@ function catalogRoutes({ appPackages, appUrls, catalogService, externalSourceSer
             installJob: installJobs.get(app.id),
             updateJob: updateJobs.get(app.id),
           })),
+          sources: externalSourceService.listSources(),
         });
         // After the answer, on purpose: the Apps page never waits on a git host,
         // and a source found to have moved shows up on the next load.
@@ -107,7 +109,7 @@ function appUpdateRoutes({ appPackages, appUrls, homepageConfig, updateJobs }) {
   ];
 }
 
-function packageRoutes({ appPackages, appUrls, homepageConfig, installJobs, updateJobs }) {
+function packageRoutes({ aiConnections, appPackages, appUrls, homepageConfig, installJobs, setup, updateJobs }) {
   const runtimeUrls = (packageId) => ({ ...appUrls.publicUrlOf(packageId), publicUrlFor: appUrls.publicUrls() });
 
   return [
@@ -128,7 +130,39 @@ function packageRoutes({ appPackages, appUrls, homepageConfig, installJobs, upda
       bodyLimit: 64 * 1024,
       handler: async ({ body, params: [packageId], response }) => {
         const input = await body();
-        jsonResponse(response, 202, { installJob: installJobs.begin(packageId, { config: input.config || {}, drive: typeof input.drive === 'string' ? input.drive : null, showOnHomepage: input.showOnHomepage === true }) });
+        const config = input.config || {};
+        const password = typeof input.account?.password === 'string' ? input.account.password : undefined;
+        const account = appPackages.checkInstallAccount(packageId, { config, password }) ? { password } : null;
+        jsonResponse(response, 202, { installJob: installJobs.begin(packageId, { account, config, drive: typeof input.drive === 'string' ? input.drive : null, showOnHomepage: input.showOnHomepage === true }) });
+      },
+    },
+    {
+      method: 'POST',
+      pattern: packageRoute('account'),
+      signIn: INSTALL,
+      bodyLimit: 8 * 1024,
+      handler: async ({ body, params: [packageId], response }) => {
+        const input = await body();
+        const password = typeof input.password === 'string' ? input.password : undefined;
+        if (!appPackages.checkInstallAccount(packageId, { password })) {
+          throw new CodedError('APP_ACCOUNT_NOT_WAITING', 'This app already has its sign-in.', { statusCode: 409 });
+        }
+        jsonResponse(response, 200, await appPackages.claimPackageAccount(packageId, { password }));
+      },
+    },
+    {
+      // Replaces a credential, so it asks for the Suite Manager password: an open PC is not enough.
+      method: 'POST',
+      pattern: packageRoute('account/reset'),
+      signIn: 'Sign in to set a new app password.',
+      bodyLimit: 8 * 1024,
+      handler: async ({ body, params: [packageId], response }) => {
+        const input = await body();
+        if (typeof input.ownerPassword !== 'string' || !await setup.verifyOwnerPassword(input.ownerPassword)) {
+          jsonResponse(response, 400, { code: 'INVALID_PASSWORD', error: 'Your Suite Manager password is incorrect.' });
+          return;
+        }
+        jsonResponse(response, 200, await appPackages.resetPackageAccount(packageId, { password: typeof input.password === 'string' ? input.password : undefined }));
       },
     },
     {
@@ -205,6 +239,8 @@ function packageRoutes({ appPackages, appUrls, homepageConfig, installJobs, upda
         const uninstalled = await appPackages.uninstallPackage(packageId, homepageConfig);
         installJobs.forget(packageId);
         updateJobs.forget(packageId);
+        // So a reinstall starts at each assistant's default level, not at what the removed app had.
+        aiConnections.housekeeping();
         jsonResponse(response, 200, uninstalled);
       },
     },

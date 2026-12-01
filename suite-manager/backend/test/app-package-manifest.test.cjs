@@ -55,7 +55,8 @@ test('Stirling PDF package is discoverable and validates as the first boring app
   assert.equal(stirling.manifest.manifestVersion, 1);
   assert.equal(stirling.manifest.name, 'Stirling PDF');
   assert.equal(stirling.manifest.category, 'office');
-  assert.equal(stirling.manifest.setup, undefined);
+  assert.deepEqual(stirling.manifest.setup.fields.map((field) => field.id), ['adminUsername']);
+  assert.deepEqual({ field: stirling.manifest.account.username.field, reset: stirling.manifest.account.reset }, { field: 'adminUsername', reset: false });
   assert.ok(stirling.manifest.catalog.tags.includes('adobe-acrobat-alternative'));
   assert.equal(stirling.manifest.resources.services['stirling-pdf'].internalPort, 8080);
   assert.deepEqual(validateAppPackageManifest(stirling.manifest, { packageDir: stirling.packageDir }), []);
@@ -86,7 +87,8 @@ test('Radicale package is discoverable and declares user-supplied credentials ge
 
   assert.ok(radicale);
   assert.equal(radicale.manifest.name, 'Radicale');
-  assert.equal(radicale.manifest.setup.fields.length, 4);
+  assert.equal(radicale.manifest.setup.fields.length, 5);
+  assert.deepEqual({ field: radicale.manifest.account.username.field, maxBytes: radicale.manifest.account.password.maxBytes }, { field: 'adminUsername', maxBytes: 72 });
   assert.deepEqual(radicale.manifest.setup.fields.map((field) => ({
     id: field.id,
     generated: Boolean(field.generated),
@@ -96,8 +98,9 @@ test('Radicale package is discoverable and declares user-supplied credentials ge
   })), [
     { generated: false, id: 'adminUsername', required: true, secret: false, type: 'text' },
     { generated: false, id: 'calendarName', required: true, secret: false, type: 'text' },
-    { generated: false, id: 'adminPassword', required: true, secret: true, type: 'password' },
     { generated: true, id: 'icalToken', required: true, secret: true, type: 'password' },
+    { generated: true, id: 'aiKey', required: true, secret: true, type: 'password' },
+    { generated: true, id: 'servicePassword', required: true, secret: true, type: 'password' },
   ]);
   assert.equal(radicale.manifest.homepage.widget.type, 'calendar');
   assert.equal(radicale.manifest.homepage.widget.integrations[0].url, '${app.publicUrl}__mos/ical/${secret.icalToken}');
@@ -119,7 +122,7 @@ test('Seafile package is discoverable and declares a multi-service core package 
 
   assert.ok(seafile);
   assert.equal(seafile.manifest.name, 'Seafile');
-  assert.deepEqual(Object.keys(seafile.manifest.resources.services).sort(), ['seafile', 'seafile-mysql', 'seafile-valkey']);
+  assert.deepEqual(Object.keys(seafile.manifest.resources.services).sort(), ['mcp', 'seafile', 'seafile-mysql', 'seafile-valkey']);
   assert.equal(seafile.manifest.routes.length, 1);
   assert.equal(seafile.manifest.routes[0].service, 'seafile');
   assert.equal(seafile.manifest.health.url, 'http://seafile:80/api2/ping/');
@@ -127,6 +130,7 @@ test('Seafile package is discoverable and declares a multi-service core package 
   assert.deepEqual(seafile.manifest.resources.services['seafile-mysql'].volumes, ['mysql-data:/var/lib/mysql']);
   assert.equal(seafile.manifest.resources.services['seafile-valkey'].internalPort, 6379);
   assert.equal(seafile.manifest.setup.fields.length, 5);
+  assert.equal(seafile.manifest.account.username.field, 'adminEmail');
   assert.deepEqual(seafile.manifest.setup.fields.map((field) => ({
     id: field.id,
     generated: Boolean(field.generated),
@@ -135,10 +139,10 @@ test('Seafile package is discoverable and declares a multi-service core package 
     type: field.type,
   })), [
     { generated: false, id: 'adminEmail', required: true, secret: false, type: 'email' },
-    { generated: false, id: 'adminPassword', required: true, secret: true, type: 'password' },
     { generated: true, id: 'mysqlRootPassword', required: true, secret: true, type: 'password' },
     { generated: true, id: 'mysqlUserPassword', required: true, secret: true, type: 'password' },
     { generated: true, id: 'jwtPrivateKey', required: true, secret: true, type: 'password' },
+    { generated: true, id: 'aiKey', required: true, secret: true, type: 'password' },
   ]);
   assert.equal(seafile.manifest.exports.filePlatform.type, 'document-platform');
   assert.equal(seafile.manifest.integrations.documentEditor.accepts[0].type, 'document-editor');
@@ -212,7 +216,7 @@ test('a connection puts the plugin on the network of the app it is a plugin for'
     side('paperless-ngx'),
   );
   assert.equal(filing.holderPackageId, 'paperless-ngx');
-  assert.equal(filing.holderServiceCount, 2);
+  assert.equal(filing.holderServiceCount, 3);
   assert.equal(filing.joinerPackageId, 'x-abcdef01-scan-bridge');
   assert.deepEqual(filing.joinerServices, ['bridge']);
 });
@@ -239,7 +243,8 @@ test('Immich package is discoverable and declares its heavy multi-service stack 
   assert.equal(immich.manifest.homepage.icon, 'immich');
   assert.equal(immich.manifest.routes[0].service, 'immich-server');
   assert.equal(immich.manifest.health.url, 'http://immich-server:2283/api/server/ping');
-  assert.deepEqual(immich.manifest.setup.fields.map((field) => field.id), ['adminEmail', 'adminPassword', 'postgresPassword', 'jwtSecret']);
+  assert.deepEqual(immich.manifest.setup.fields.map((field) => field.id), ['adminEmail', 'postgresPassword', 'jwtSecret']);
+  assert.deepEqual({ field: immich.manifest.account.username.field, service: immich.manifest.account.service }, { field: 'adminEmail', service: 'immich-server' });
   assert.deepEqual(immich.manifest.storage.folders, [{ name: 'Photos', path: '/media/photos', service: 'immich-server' }]);
   assert.equal(immich.manifest.storage.required, false);
   assert.equal(immich.manifest.storage.label, 'External photo library');
@@ -577,7 +582,7 @@ test('manifest validation enforces the template grammar', () => {
     'resources.services.example-app.env.SECRET_AS_CONFIG references ${config.adminToken}, which is not a declared non-secret setup field.',
   ]);
   assert.deepEqual(validateAppPackageManifest(withField({ UNKNOWN: '${mailer.host}' })), [
-    'resources.services.example-app.env.UNKNOWN references unknown template namespace "mailer" in ${mailer.host}. Known namespaces: app, config, export, import, owner, secret, smtp.',
+    'resources.services.example-app.env.UNKNOWN references unknown template namespace "mailer" in ${mailer.host}. Known namespaces: ai, app, config, export, import, owner, secret, smtp.',
   ]);
   // The shared SMTP relay resolves at runtime, so it is valid in service env.
   assert.deepEqual(validateAppPackageManifest(withField({
@@ -588,6 +593,11 @@ test('manifest validation enforces the template grammar', () => {
   })), []);
   assert.deepEqual(validateAppPackageManifest(withField({ BAD_SMTP_KEY: '${smtp.hostname}' })), [
     'resources.services.example-app.env.BAD_SMTP_KEY references ${smtp.hostname}; supported smtp keys are allowInvalidCert, configured, fromAddress, fromName, host, implicitTls, password, port, security, startTls, username.',
+  ]);
+  // The AI service an owner chose for the app follows the same rules.
+  assert.deepEqual(validateAppPackageManifest(withField({ AI_KEY: '${ai.apiKey}', AI_MODEL: '${ai.model}', AI_URL: '${ai.baseUrl}' })), []);
+  assert.deepEqual(validateAppPackageManifest(withField({ BAD_AI_KEY: '${ai.provider}' })), [
+    'resources.services.example-app.env.BAD_AI_KEY references ${ai.provider}; supported ai keys are apiKey, baseUrl, chatCompletionsUrl, embeddingModel, embeddingProtocol, enabled, model.',
   ]);
   assert.deepEqual(validateAppPackageManifest(withField({ BAD_APP_KEY: '${app.port}' })), [
     'resources.services.example-app.env.BAD_APP_KEY references ${app.port}; supported app keys are host, publicUrl, scheme.',

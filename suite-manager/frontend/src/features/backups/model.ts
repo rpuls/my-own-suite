@@ -27,7 +27,7 @@ export type BackupPlace = {
   region?: string;
   sizeBytes: number | null;
   state: StorageState;
-  storageKind: 'external' | 'local' | 'object';
+  storageKind: 'external' | 'local' | 'network' | 'object';
 };
 
 // One set of backups — an encrypted repository and its restore points — and whose
@@ -230,7 +230,7 @@ export function browserTimeZone() {
 
 // Scheduled times are wall-clock times in the zone the schedule was set from, so
 // every moment the panel shows is rendered in that same zone.
-function formatInZone(value: string | null, timeZone: string) {
+export function formatInZone(value: string | null, timeZone: string) {
   if (!value) return '';
   const parsed = new Date(value);
   if (Number.isNaN(parsed.getTime())) return value;

@@ -1,0 +1,27 @@
+#!/bin/sh
+# MOS AI token command. issue: {username} -> {token}. revoke: {username, token} -> {result: revoked}.
+code='
+import json, sys
+from django.contrib.auth.models import User
+from rest_framework.authtoken.models import Token
+
+def answer(**fields):
+    print(json.dumps(fields))
+    sys.exit(0 if "error" not in fields else 1)
+
+verb = sys.argv[-1]
+account = json.loads(sys.stdin.readline())
+user = User.objects.filter(username=str(account.get("username", ""))).first()
+if verb == "issue":
+    if not user:
+        answer(error="failed", detail="no such user")
+    answer(token=Token.objects.get_or_create(user=user)[0].key)
+if verb == "revoke":
+    Token.objects.filter(key=str(account.get("token", ""))).delete()
+    answer(result="revoked")
+answer(error="failed", detail="usage: mos-ai-token issue|revoke")
+'
+case "${1:-}" in issue|revoke) ;; *) echo '{"error":"failed","detail":"usage: mos-ai-token issue|revoke"}'; exit 1 ;; esac
+cd /usr/src/paperless/src || exit 1
+exec /command/with-contenv s6-setuidgid paperless python3 manage.py shell -c "import sys; sys.argv.append('$1')
+$code"

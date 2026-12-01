@@ -11,6 +11,8 @@ const fs = require('node:fs');
 const path = require('node:path');
 
 const { CodedError } = require('../../../../shared/coded-error.cjs');
+const { accountOf } = require('../../../../shared/app-account-contract.cjs');
+const { readAiToolsFile } = require('./ai-tools-file.cjs');
 const { validateManifestStructure } = require('./manifest-schema.cjs');
 const { declaredHostRequirements } = require('./host-requirements.cjs');
 const { APP_ID_PATTERN, validateManifestSemantics } = require('./manifest-semantics.cjs');
@@ -59,6 +61,7 @@ function readAppPackageManifest(packageDir) {
     throw new CodedError('INVALID_APP_PACKAGE_MANIFEST', `Invalid app package manifest at ${manifestPath}.`, { details: errors });
   }
   return {
+    aiTools: readAiToolsFile(packageDir).document,
     manifest,
     manifestPath,
     packageDir,
@@ -129,6 +132,7 @@ function publicCatalog(manifest) {
   const links = isRecord(catalog.links) ? catalog.links : {};
 
   return {
+    aiFeatures: hasText(catalog.aiFeatures) ? catalog.aiFeatures : '',
     description: hasText(catalog.description) ? catalog.description : '',
     demoDeployTargets: Array.isArray(catalog.demoDeployTargets) ? catalog.demoDeployTargets
       .filter((target) => isRecord(target) && APP_ID_PATTERN.test(String(target.provider || '')) && hasText(target.label) && safeUrl(target.url))
@@ -205,6 +209,7 @@ function publicPackageSummary(manifest, validationErrors = []) {
     })) : [],
     services,
     storage: publicStorage(manifest.storage),
+    account: publicAccount(manifest),
     setup: {
       fieldCount: Array.isArray(manifest.setup?.fields) ? manifest.setup.fields.length : 0,
       fields: Array.isArray(manifest.setup?.fields)
@@ -227,6 +232,19 @@ function publicPackageSummary(manifest, validationErrors = []) {
     },
     version: manifest.version || '',
     minimumMosVersion: manifest.minimumMosVersion || '',
+  };
+}
+
+// What the install form needs to ask for the sign-in; the command itself stays on the server.
+function publicAccount(manifest) {
+  const account = accountOf(manifest);
+  if (!account) return null;
+  return {
+    maxBytes: account.maxBytes,
+    minLength: account.minLength,
+    reset: account.reset,
+    usernameField: account.usernameField,
+    usernamePattern: account.usernamePattern,
   };
 }
 

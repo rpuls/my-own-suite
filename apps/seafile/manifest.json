@@ -2,14 +2,18 @@
   "manifestVersion": 1,
   "id": "seafile",
   "name": "Seafile",
-  "version": "0.3.3",
+  "version": "0.4.1",
   "appVersion": "13.0.28",
-  "minimumMosVersion": "0.20.0",
+  "minimumMosVersion": "0.24.0",
   "packageFiles": [
     "entrypoint.sh",
+    "mcp-server.py",
     "screenshots/library.png",
     "screenshots/sharing.png",
-    "screenshots/version-history.png"
+    "screenshots/version-history.png",
+    "mos-account",
+    "mos-seahub",
+    "mos-ai-token"
   ],
   "summary": "Your files on every device, and a link to share when you want one.",
   "category": "storage",
@@ -80,6 +84,7 @@
       "summary": "Seafile Community Edition runs on your own server with no telemetry enabled by default, storing your files and metadata in local MOS volumes.",
       "notes": [
         "Only the Seafile web service is exposed through Caddy; MySQL and Valkey stay internal to the package network.",
+        "The AI tools run in a separate mcp service that only Suite Manager can call, with a key MOS generates. It holds no password: when you switch AI tools on for Seafile, MOS has Seafile issue a token for your account, and switching them off revokes it in Seafile. It only reads, and reaches nothing but Seafile.",
         "External integrations such as email (SMTP), ONLYOFFICE editing, object storage, LDAP, and SSO are off by default and only reach outside your server if you enable them.",
         "ONLYOFFICE document editing is enabled only after an explicit MOS integration connection.",
         "Back up the Seafile and MySQL volumes before relying on this package for important files."
@@ -101,14 +106,6 @@
         "type": "email",
         "label": "Seafile admin email",
         "required": true
-      },
-      {
-        "id": "adminPassword",
-        "type": "password",
-        "label": "Seafile admin password",
-        "required": true,
-        "secret": true,
-        "redactedLabel": "Seafile admin password"
       },
       {
         "id": "mysqlRootPassword",
@@ -148,8 +145,30 @@
           "bytes": 40,
           "encoding": "base64url"
         }
+      },
+      {
+        "id": "aiKey",
+        "type": "password",
+        "label": "Key MOS uses for AI access",
+        "required": true,
+        "secret": true,
+        "redactedLabel": "Generated key for AI access",
+        "generated": {
+          "kind": "random",
+          "bytes": 32,
+          "encoding": "base64url"
+        }
       }
     ]
+  },
+  "account": {
+    "service": "seafile",
+    "command": [
+      "/usr/local/bin/mos-account"
+    ],
+    "username": {
+      "field": "adminEmail"
+    }
   },
   "resources": {
     "services": {
@@ -181,7 +200,6 @@
           "SEAFILE_MYSQL_DB_SEAHUB_DB_NAME": "seahub_db",
           "INIT_SEAFILE_MYSQL_ROOT_PASSWORD": "${secret.mysqlRootPassword}",
           "INIT_SEAFILE_ADMIN_EMAIL": "${config.adminEmail}",
-          "INIT_SEAFILE_ADMIN_PASSWORD": "${secret.adminPassword}",
           "JWT_PRIVATE_KEY": "${secret.jwtPrivateKey}",
           "CACHE_PROVIDER": "redis",
           "REDIS_HOST": "seafile-valkey",
@@ -201,6 +219,13 @@
         "volumes": [
           "data:/shared"
         ]
+      },
+      "mcp": {
+        "dockerfile": "Dockerfile.mcp",
+        "internalPort": 8100,
+        "env": {
+          "MOS_AI_KEY": "${secret.aiKey}"
+        }
       }
     }
   },
@@ -227,6 +252,28 @@
       "protocol": "seafile-web",
       "title": "Seafile document platform",
       "internalBaseUrl": "http://seafile"
+    },
+    "mcp": {
+      "type": "mcp-server",
+      "interfaceVersion": 1,
+      "protocol": "mcp-streamable-http",
+      "service": "mcp",
+      "path": "/mcp",
+      "auth": {
+        "kind": "package-secret",
+        "secret": "aiKey",
+        "token": {
+          "service": "seafile",
+          "issue": [
+            "/usr/local/bin/mos-ai-token",
+            "issue"
+          ],
+          "revoke": [
+            "/usr/local/bin/mos-ai-token",
+            "revoke"
+          ]
+        }
+      }
     }
   },
   "configTargets": {
@@ -264,5 +311,13 @@
         }
       }
     }
+  },
+  "update": {
+    "retired": [
+      {
+        "setup": "adminPassword",
+        "note": "Your sign-in in Seafile stays as it is."
+      }
+    ]
   }
 }

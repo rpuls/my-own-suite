@@ -1,0 +1,105 @@
+#!/usr/bin/env node
+// MOS account command: one JSON line {username, email, password} on stdin.
+const fs = require('fs');
+
+const api = 'http://127.0.0.1:2283/api';
+const keyFile = '/usr/src/app/upload/.mos-api-key';
+const photos = '/media/photos';
+
+class Refusal extends Error {
+  constructor(code, detail) { super(detail); this.code = code; }
+}
+
+async function call(method, path, body, headers = {}) {
+  let response;
+  try {
+    response = await fetch(`${api}${path}`, {
+      body: body === undefined ? undefined : JSON.stringify(body),
+      headers: { 'Content-Type': 'application/json', ...headers },
+      method,
+      signal: AbortSignal.timeout(30_000),
+    });
+  } catch {
+    throw new Refusal('not-ready', `${method} ${path} did not answer`);
+  }
+  if (!response.ok) {
+    const error = new Refusal('failed', `${method} ${path} answered ${response.status}`);
+    error.status = response.status;
+    throw error;
+  }
+  return response.status === 204 ? null : response.json();
+}
+
+function readAccount() {
+  const { email: ownerEmail, password, username } = JSON.parse(fs.readFileSync(0, 'utf8'));
+  const email = username || ownerEmail;
+  if (!email || !String(email).includes('@')) throw new Refusal('username-rejected', 'Immich signs in with an email address');
+  if (!password) throw new Refusal('password-rejected', 'password is empty');
+  return { email: String(email).trim().toLowerCase(), password: String(password) };
+}
+
+async function mintKey(account) {
+  const session = await call('POST', '/auth/login', account).catch((error) => {
+    throw error.status === 401 ? new Refusal('failed', 'no API key and the password does not sign in') : error;
+  });
+  const auth = { Authorization: `Bearer ${session.accessToken}` };
+  const { secret } = await call('POST', '/api-keys', { name: 'MOS', permissions: ['all'] }, auth);
+  fs.writeFileSync(keyFile, secret, { mode: 0o600 });
+  return secret;
+}
+
+async function keptKey() {
+  try {
+    const kept = fs.readFileSync(keyFile, 'utf8').trim();
+    await call('GET', '/users/me', undefined, { 'x-api-key': kept });
+    return kept;
+  } catch {
+    return null;
+  }
+}
+
+async function setAdministrator(account, key) {
+  const headers = { 'x-api-key': key };
+  const users = await call('GET', '/admin/users', undefined, headers);
+  const user = users.find((item) => item.email.toLowerCase() === account.email);
+  const changes = { password: account.password, isAdmin: true, shouldChangePassword: false };
+  if (user) {
+    await call('PUT', `/admin/users/${user.id}`, changes, headers);
+  } else {
+    await call('POST', '/admin/users', { email: account.email, name: account.email.split('@')[0], ...changes }, headers);
+  }
+}
+
+async function addPhotosLibrary(key) {
+  if (!fs.existsSync(photos)) return;
+  const headers = { 'x-api-key': key };
+  const libraries = await call('GET', '/libraries', undefined, headers);
+  if (libraries.some((item) => item.importPaths.includes(photos))) return;
+  const owner = await call('GET', '/users/me', undefined, headers);
+  const library = await call('POST', '/libraries', { importPaths: [photos], name: 'Photos', ownerId: owner.id }, headers);
+  await call('POST', `/libraries/${library.id}/scan`, undefined, headers);
+}
+
+async function main() {
+  const account = readAccount();
+  const { isInitialized } = await call('GET', '/server/config');
+  let result = 'updated';
+  if (!isInitialized) {
+    await call('POST', '/auth/admin-sign-up', { ...account, name: account.email.split('@')[0] }).catch((error) => {
+      throw error.status === 400 ? new Refusal('username-rejected', 'Immich refused the sign-up') : error;
+    });
+    result = 'created';
+  }
+  const key = (await keptKey()) || (await mintKey(account));
+  await setAdministrator(account, key);
+  await addPhotosLibrary(key);
+  return result;
+}
+
+main().then(
+  (result) => { console.log(JSON.stringify({ result })); },
+  (error) => {
+    console.log(JSON.stringify({ error: error.code || 'failed', detail: error.code ? error.message : 'unexpected failure' }));
+    process.exitCode = 1;
+  },
+);

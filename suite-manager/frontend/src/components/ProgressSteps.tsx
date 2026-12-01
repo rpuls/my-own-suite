@@ -1,11 +1,8 @@
-// The step list Suite Manager shows while an app operation is running.
-//
-// Extracted from the install flow so the app settings dialog can show the same
-// thing rather than grow a second visual language for the same idea: an
-// operation that takes tens of seconds, has named stages, and can fail at one of
-// them. A spinning button says none of that.
+// The step list Suite Manager shows while a long operation runs: an app install or
+// update, or the apps a suite address move rebuilds one at a time. Named stages
+// that can fail one by one say what a spinning button cannot.
 
-import { Notice } from '../../components/ui';
+import { Notice } from './ui';
 
 export type ProgressStep = {
   detail: string;

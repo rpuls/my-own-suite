@@ -1,7 +1,17 @@
 const fs = require('node:fs');
 const path = require('node:path');
 
-const { PUBLIC_CLOUD_FRONT_DOORS } = require('../../../../infrastructure/control-plane-runtime.cjs');
+const { PUBLIC_CLOUD_FRONT_DOORS, hostingTrack } = require('../../../../infrastructure/control-plane-runtime.cjs');
+const { AiConnectionsService } = require('../ai/ai-connections-service.cjs');
+const { ChatGptTunnel } = require('../ai/chatgpt-tunnel.cjs');
+const { AiGateway } = require('../ai/ai-gateway.cjs');
+const { AiServiceStore } = require('../ai/ai-service-store.cjs');
+const { AiServices } = require('../ai/ai-services.cjs');
+const { AiStore } = require('../ai/ai-store.cjs');
+const { AiToolCatalog } = require('../ai/ai-tool-catalog.cjs');
+const { createMosTools } = require('../ai/mos-tools.cjs');
+const { AttentionService } = require('../attention/attention-service.cjs');
+const { createDiagnostics } = require('../diagnostics/support-bundle.cjs');
 const { SuiteAddressFile, suiteAddressDir } = require('../../../../shared/suite-address.cjs');
 const { createAppPublicUrls } = require('../address/app-public-urls.cjs');
 const { SuiteAddressService } = require('../address/suite-address-service.cjs');
@@ -25,7 +35,7 @@ const { BackupAgentClient } = require('../backups/backup-agent-client.cjs');
 const { BackupInventoryService } = require('../backups/backup-inventory-service.cjs');
 const { DiagnosticsAgentClient } = require('../diagnostics/diagnostics-agent-client.cjs');
 const { HomepageAgentClient } = require('../homepage/homepage-agent-client.cjs');
-const { HomepageService } = require('../homepage/homepage-service.cjs');
+const { HomepageService, appIdsWithTiles } = require('../homepage/homepage-service.cjs');
 const { LabResetAgentClient } = require('../lab/lab-reset-agent-client.cjs');
 const { ConsoleLoginService } = require('../settings/console-login-service.cjs');
 const { HttpsAgentClient } = require('../settings/https-agent-client.cjs');
@@ -87,6 +97,7 @@ function createOfficialCatalog({ limiter, logger, recordSecurityEvent, stateDir,
 function createAppJobs({ appAgent, appPackages, appUrls, homepageConfig, logger, storage }) {
   const installJobs = new AppInstallJobs({
     addToHomepage: (packageId) => appPackages.addPackageToHomepage(packageId, homepageConfig, appUrls.publicUrlOf(packageId)),
+    claimAccount: (packageId, account) => appPackages.claimPackageAccount(packageId, account),
     logger,
     prepare: (packageId, input) => appPackages.installPackage(packageId, input),
     progressOf: (packageId) => appPackages.installProgressOf(packageId),
@@ -147,6 +158,7 @@ function createServices({
   const homepageConfig = new HomepageService({
     agent: homepageAgent,
     appHosts: () => appPackages.appRouteHosts(),
+    installedAppIds: () => appIdsWithTiles(setup.store.getAppInstances()),
     store: setup.store,
     suiteAddress,
   });
@@ -178,6 +190,44 @@ function createServices({
   const smtpSettings = new SmtpSettingsService({
     secretDir: appPackages.secretDir,
     store: setup.store,
+  });
+  // appUrls is built further down; it is read only once a request arrives.
+  const aiServices = new AiServices({
+    appPackages,
+    hostingTrack: hostingTrack(frontDoor),
+    restartApp: (packageId) => appPackages.restartPackageRuntime(packageId, { ...appUrls.publicUrlOf(packageId), publicUrlFor: appUrls.publicUrls() }),
+    secretDir: appPackages.secretDir,
+    serviceStore: new AiServiceStore(setup.store),
+    store: setup.store,
+  });
+  const aiConnections = new AiConnectionsService({
+    appTokens: { issue: (packageId) => appPackages.issueAiToken(packageId), revoke: (packageId, token) => appPackages.revokeAiToken(packageId, token) },
+    aiStore: new AiStore(setup.store),
+    appUrlOf: (packageId) => appUrls.publicUrlOf(packageId).publicUrl,
+    catalog: new AiToolCatalog({
+      appPackages,
+      // Read through closures: both are built further down, and called only once a request arrives.
+      builtin: createMosTools({
+        ai: { activity: (query) => aiConnections.activity(query), clients: () => aiConnections.aiStore.listClients(), levelFor: (client, source) => aiConnections.aiStore.levelFor(client, source) },
+        appPackages,
+        attention: { overview: () => services.attention.overview() },
+        diagnostics: { read: (topic, options) => createDiagnostics(services).read(topic, options) },
+        homepage: homepageConfig,
+        runtimeUrls: (packageId) => ({ ...appUrls.publicUrlOf(packageId), publicUrlFor: appUrls.publicUrls() }),
+        store: setup.store,
+      }),
+      secretDir: appPackages.secretDir,
+      store: setup.store,
+    }),
+    secretDir: appPackages.secretDir,
+    suiteAddress,
+  });
+  const aiGateway = new AiGateway({ connections: aiConnections });
+  const chatGptTunnel = new ChatGptTunnel({
+    aiConnections,
+    appAgent,
+    secretDir: appPackages.secretDir,
+    suiteManagerPort: Number(process.env.PORT || process.env.MOS_SUITE_MANAGER_PORT || '3100'),
   });
   const alerts = signInAlerts || new SignInAlerts({ homeHost, logger, smtpSettings, store: setup.store });
   const signIn = new SignInService({ alerts, recordSecurityEvent, securityLogger, setup, throttle, vault });
@@ -215,10 +265,16 @@ function createServices({
     store: setup.store,
   });
   const updates = new UpdateService({ agent: updateAgent, backupAgent, diagnosticsAgent });
+  const attention = new AttentionService({ aiConnections, appPackages, backupAgent, chatGptTunnel, installJobs, storage, store: setup.store, updateJobs, updates });
 
   const services = {
     addressService,
+    attention,
+    aiConnections,
+    aiGateway,
+    aiServices,
     appAgent,
+    chatGptTunnel,
     appPackages,
     appUrls,
     backupAgent,
@@ -259,17 +315,19 @@ async function startCatalogRefresh(catalogService) {
 }
 
 // Candidates left by a Suite Manager killed mid-download belong to nobody once it restarts.
-async function startServices({ addressService, appPackages, appUrls, catalogService, files, setup }) {
+async function startServices({ addressService, appPackages, appUrls, attention, catalogService, files, setup }) {
   const recoveries = await appPackages.recoverInterruptedUpdates({ publicUrlFor: appUrls.publicUrls() });
   const sweptCandidates = sweepCandidateRoot(setup.store.stateDir);
   await files.sweep().catch(() => {});
   void startCatalogRefresh(catalogService);
   addressService.watchEasyDoor();
+  attention.watch();
   return { recoveries, sweptCandidates };
 }
 
-function stopServices({ addressService, catalogService, setup }) {
+function stopServices({ addressService, attention, catalogService, setup }) {
   catalogService.stop();
+  attention.stop();
   addressService.stopWatchingEasyDoor();
   setup.close();
 }

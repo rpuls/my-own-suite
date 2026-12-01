@@ -16,6 +16,8 @@ const { createServices } = require('../src/server/services.cjs');
 const { TERMS_VERSION } = require('../src/setup/setup-service.cjs');
 const { SuiteManagerStore } = require('../src/state/suite-manager-store.cjs');
 const appsDir = path.resolve(__dirname, '..', '..', '..', 'apps');
+// The install form's own value for Stirling PDF's one setup field.
+const STIRLING_BODY = JSON.stringify({ config: { adminUsername: 'owner@example.com' } });
 const EASY_DOOR_ID = 'kqmzrt';
 
 async function tempStateDir() {
@@ -252,17 +254,25 @@ test('App package catalog API requires authentication and exposes safe manifest 
         type: 'text',
       },
       {
-        generated: false,
-        id: 'adminPassword',
-        label: 'Radicale password',
+        generated: true,
+        id: 'icalToken',
+        label: 'Calendar widget token',
         required: true,
         secret: true,
         type: 'password',
       },
       {
         generated: true,
-        id: 'icalToken',
-        label: 'Calendar widget token',
+        id: 'aiKey',
+        label: 'Key MOS uses for AI access',
+        required: true,
+        secret: true,
+        type: 'password',
+      },
+      {
+        generated: true,
+        id: 'servicePassword',
+        label: 'Password MOS signs in to Radicale with',
         required: true,
         secret: true,
         type: 'password',
@@ -274,7 +284,8 @@ test('App package catalog API requires authentication and exposes safe manifest 
     assert.equal(stirling.name, 'Stirling PDF');
     assert.equal(stirling.installStatus, 'not-installed');
     assert.equal(stirling.validation.valid, true);
-    assert.equal(stirling.setup.fieldCount, 0);
+    assert.equal(stirling.setup.fieldCount, 1);
+    assert.deepEqual({ reset: stirling.account.reset, usernameField: stirling.account.usernameField }, { reset: false, usernameField: 'adminUsername' });
     assert.equal(stirling.icon, 'icon.png');
     assert.equal(stirling.iconUrl, '/suite-manager/api/apps/packages/stirling-pdf/icon');
     assert.deepEqual(stirling.routes, [{ host: 'stirling-pdf', kind: 'web', service: 'stirling-pdf' }]);
@@ -300,6 +311,7 @@ test('App package install API creates a logical instance with dry-run projection
   const stirlingPort = loopbackPortFor('stirling-pdf');
   await withServer(async (baseUrl) => {
     const denied = await hostRequest(baseUrl, '/suite-manager/api/apps/packages/stirling-pdf/install', {
+      body: STIRLING_BODY,
       headers: { Host: 'home.test' },
       method: 'POST',
     });
@@ -307,6 +319,7 @@ test('App package install API creates a logical instance with dry-run projection
 
     const cookie = await createOwner(baseUrl);
     const installed = await hostRequest(baseUrl, '/suite-manager/api/apps/packages/stirling-pdf/install', {
+      body: STIRLING_BODY,
       headers: { Cookie: cookie, Host: 'home.test' },
       method: 'POST',
     });
@@ -597,8 +610,8 @@ test('app integration connect materializes provider exports into consumer runtim
     // two meet on.
     assert.deepEqual(calls.at(-1), ['connectNetwork', {
       holderPackageId: 'seafile',
-      holderServiceCount: 3,
-      holderServices: ['seafile-mysql', 'seafile-valkey', 'seafile'],
+      holderServiceCount: 4,
+      holderServices: ['seafile-mysql', 'seafile-valkey', 'seafile', 'mcp'],
       joinerPackageId: 'onlyoffice',
       joinerServiceCount: 1,
       joinerServices: ['onlyoffice'],
@@ -652,7 +665,6 @@ test('Radicale install stores user-supplied credentials with secret redaction an
     });
     const instance = installed.json().instance;
     const username = instance.config.find((item) => item.key === 'adminUsername');
-    const passwordConfig = instance.config.find((item) => item.key === 'adminPassword');
     const tokenConfig = instance.config.find((item) => item.key === 'icalToken');
     const compose = instance.projections.find((projection) => projection.kind === 'compose').content;
     const caddy = instance.projections.find((projection) => projection.kind === 'caddy').content;
@@ -661,18 +673,17 @@ test('Radicale install stores user-supplied credentials with secret redaction an
     assert.equal(installed.status, 200);
     assert.equal(instance.packageId, 'radicale');
     assert.equal(username.value, 'calendar-admin');
-    assert.equal(passwordConfig.secret, true);
-    assert.equal(passwordConfig.generated, false);
-    assert.equal(passwordConfig.value, undefined);
-    assert.equal(passwordConfig.redactedLabel, 'Radicale admin password');
-    assert.match(passwordConfig.fingerprint, /^sha256:[a-f0-9]{64}$/u);
+    // A password sent as a setup value is not a setup field any more, so nothing keeps it.
+    assert.equal(instance.config.some((item) => item.key === 'adminPassword'), false);
+    assert.equal(JSON.stringify(instance.projections).includes(password), false);
     assert.equal(tokenConfig.secret, true);
     assert.equal(tokenConfig.generated, true);
     assert.equal(tokenConfig.value, undefined);
     assert.equal(compose.services[0].environment.RADICALE_ADMIN_USERNAME, 'calendar-admin');
-    assert.equal(compose.services[0].environment.RADICALE_ADMIN_PASSWORD, '${secret.adminPassword}');
+    assert.equal(compose.services[0].environment.RADICALE_ADMIN_PASSWORD, undefined);
     assert.equal(caddy.routes[0].internalIcalBridge.path, '/__mos/ical/${secret.icalToken}');
-    assert.equal(caddy.routes[0].internalIcalBridge.basicAuth.password, '${secret.adminPassword}');
+    assert.equal(caddy.routes[0].internalIcalBridge.basicAuth.username, 'mos-service');
+    assert.equal(caddy.routes[0].internalIcalBridge.basicAuth.password, '${secret.servicePassword}');
     assert.equal(homepage.widget.integrations[0].url, '${app.publicUrl}__mos/ical/${secret.icalToken}');
     assert.equal(compose.services[0].internalPort, 5232);
     assert.equal(compose.services[0].loopbackPort, radicalePort);
@@ -685,13 +696,16 @@ test('Radicale install stores user-supplied credentials with secret redaction an
     });
 
     assert.equal(applied.status, 200);
-    assert.equal(calls.length, 1);
+    assert.equal(calls.length, 1, 'one start, with its address held until the owner is set');
+    assert.equal(calls[0].awaitingAccount, true);
+    assert.equal('RADICALE_ADMIN_PASSWORD' in calls[0].compose.services[0].environment, false);
     assert.equal(calls[0].appHost, 'radicale.test');
     assert.equal(calls[0].publicUrl, 'https://radicale.test/');
     assert.equal(calls[0].compose.services[0].environment.RADICALE_ADMIN_USERNAME, 'calendar-admin');
-    assert.equal(calls[0].compose.services[0].environment.RADICALE_ADMIN_PASSWORD, password);
+    assert.equal(JSON.stringify(calls[0]).includes(password), false);
     assert.match(calls[0].caddy.routes[0].internalIcalBridge.path, /^\/__mos\/ical\/[A-Za-z0-9_-]{40,}$/u);
-    assert.equal(calls[0].caddy.routes[0].internalIcalBridge.basicAuth.password, password);
+    assert.match(calls[0].caddy.routes[0].internalIcalBridge.basicAuth.password, /^[A-Za-z0-9_-]{40,}$/u);
+    assert.notEqual(calls[0].caddy.routes[0].internalIcalBridge.basicAuth.password, password);
     assert.equal(calls[0].health.target, `http://127.0.0.1:${radicalePort}/`);
     assert.doesNotMatch(applied.body, new RegExp(password, 'u'));
     assert.doesNotMatch(applied.body, new RegExp(calls[0].caddy.routes[0].internalIcalBridge.path.split('/').at(-1), 'u'));
@@ -721,7 +735,7 @@ test('Seafile install renders multi-service projections with internal services u
 
     assert.equal(installed.status, 200);
     assert.equal(instance.packageId, 'seafile');
-    assert.deepEqual(compose.services.map((service) => service.id).sort(), ['seafile', 'seafile-mysql', 'seafile-valkey']);
+    assert.deepEqual(compose.services.map((service) => service.id).sort(), ['mcp', 'seafile', 'seafile-mysql', 'seafile-valkey']);
     assert.deepEqual(caddy.routes, [{
       host: 'seafile',
       reverseProxy: `127.0.0.1:${loopbackPortFor('seafile', 'seafile')}`,
@@ -732,7 +746,7 @@ test('Seafile install renders multi-service projections with internal services u
     assert.equal(health.target, `http://127.0.0.1:${loopbackPortFor('seafile', 'seafile')}/api2/ping/`);
     assert.equal(compose.services.find((service) => service.id === 'seafile').environment.SEAFILE_MYSQL_DB_PASSWORD, '${secret.mysqlUserPassword}');
     assert.equal(compose.services.find((service) => service.id === 'seafile').environment.SEAFILE_SERVER_HOSTNAME, '${app.host}');
-    assert.equal(instance.config.find((item) => item.key === 'adminPassword').value, undefined);
+    assert.equal(instance.config.some((item) => item.key === 'adminPassword'), false);
     assert.equal(instance.config.filter((item) => item.secret).length, 4);
     assert.doesNotMatch(installed.body, /seafile-admin-pass/u);
 
@@ -742,10 +756,12 @@ test('Seafile install renders multi-service projections with internal services u
     });
 
     assert.equal(applied.status, 200);
-    assert.equal(calls.length, 1);
+    assert.equal(calls.length, 1, 'one start, with its address held until the owner is set');
+    assert.equal(calls[0].awaitingAccount, true);
+    assert.equal('INIT_SEAFILE_ADMIN_PASSWORD' in calls[0].compose.services.find((service) => service.id === 'seafile').environment, false);
     assert.equal(calls[0].appHost, 'seafile.test');
     assert.equal(calls[0].compose.services.find((service) => service.id === 'seafile').environment.SEAFILE_SERVER_HOSTNAME, '${app.host}');
-    assert.equal(calls[0].compose.services.find((service) => service.id === 'seafile').environment.INIT_SEAFILE_ADMIN_PASSWORD, 'seafile-admin-pass');
+    assert.equal(JSON.stringify(calls[0]).includes('seafile-admin-pass'), false);
     assert.equal(calls[0].compose.services.find((service) => service.id === 'seafile-mysql').environment.MYSQL_ROOT_PASSWORD.includes('${secret.'), false);
     assert.doesNotMatch(applied.body, /seafile-admin-pass/u);
   }, { appAgent, homeHost: 'home.test' });
@@ -771,6 +787,7 @@ test('Installed app packages can apply their runtime through the app agent bound
 
     const cookie = await createOwner(baseUrl, 'home.test', { secure: true });
     await hostRequest(baseUrl, '/suite-manager/api/apps/packages/stirling-pdf/install', {
+      body: STIRLING_BODY,
       headers: { Cookie: cookie, Host: 'home.test' },
       method: 'POST',
     });
@@ -820,6 +837,7 @@ test('app runtime status refresh marks stale applied health as failed', async ()
 
     const cookie = await createOwner(baseUrl);
     await hostRequest(baseUrl, '/suite-manager/api/apps/packages/stirling-pdf/install', {
+      body: STIRLING_BODY,
       headers: { Cookie: cookie, Host: 'home.test' },
       method: 'POST',
     });
@@ -874,6 +892,7 @@ test('Installed app packages can be added to Homepage through the existing agent
 
     const cookie = await createOwner(baseUrl);
     await hostRequest(baseUrl, '/suite-manager/api/apps/packages/stirling-pdf/install', {
+      body: STIRLING_BODY,
       headers: { Cookie: cookie, Host: 'home.test' },
       method: 'POST',
     });
@@ -896,13 +915,16 @@ test('Installed app packages can be added to Homepage through the existing agent
     });
 
     assert.equal(applied.status, 200);
-    assert.deepEqual(calls.map((call) => call[0]), ['read', 'addLink']);
-    assert.equal(calls[1][1].expectedRevision, 'sha256:current');
-    assert.equal(calls[1][1].entry.name, 'Stirling PDF');
-    assert.equal(calls[1][1].entry.group, 'Tools');
-    assert.equal(calls[1][1].entry.url, 'http://stirling-pdf.test/');
-    assert.equal(Object.hasOwn(calls[1][1].entry, 'host'), false);
-    assert.equal(Object.hasOwn(calls[1][1].entry, 'port'), false);
+    // Reads around the add keep the dashboard history; the one write is the add.
+    const writes = calls.filter((call) => call[0] !== 'read');
+    assert.deepEqual(writes.map((call) => call[0]), ['addLink']);
+    const [, added] = writes[0];
+    assert.equal(added.expectedRevision, 'sha256:current');
+    assert.equal(added.entry.name, 'Stirling PDF');
+    assert.equal(added.entry.group, 'Tools');
+    assert.equal(added.entry.url, 'http://stirling-pdf.test/');
+    assert.equal(Object.hasOwn(added.entry, 'host'), false);
+    assert.equal(Object.hasOwn(added.entry, 'port'), false);
 
     const instance = applied.json().instance;
     const homepageProjection = instance.projections.find((projection) => projection.kind === 'homepage');
@@ -1121,6 +1143,7 @@ test('invalid app lifecycle transitions fail clearly', async () => {
     assert.equal(missingDisable.json().code, 'APP_NOT_INSTALLED');
 
     await hostRequest(baseUrl, '/suite-manager/api/apps/packages/stirling-pdf/install', {
+      body: STIRLING_BODY,
       headers: { Cookie: cookie, Host: 'home.test' },
       method: 'POST',
     });
@@ -1604,6 +1627,7 @@ test('a dashboard tile redirect resolves the app against the recorded address fr
     const cookie = await createOwner(baseUrl);
     for (const action of ['install', 'apply-runtime']) {
       await hostRequest(baseUrl, `/suite-manager/api/apps/packages/stirling-pdf/${action}`, {
+        ...(action === 'install' ? { body: STIRLING_BODY } : {}),
         headers: { Cookie: cookie, Host: 'home.test' },
         method: 'POST',
       });
@@ -1681,6 +1705,7 @@ test('an address change reports the apps it could not rebuild without hiding tha
     const cookie = await createOwner(baseUrl);
     for (const action of ['install', 'apply-runtime', 'add-to-homepage']) {
       await hostRequest(baseUrl, `/suite-manager/api/apps/packages/stirling-pdf/${action}`, {
+        ...(action === 'install' ? { body: STIRLING_BODY } : {}),
         headers: { Cookie: cookie, Host: 'home.test' },
         method: 'POST',
       });

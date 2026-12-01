@@ -7,9 +7,11 @@ const path = require('node:path');
 const test = require('node:test');
 
 const {
+  TOPICS,
   buildSupportBundle,
   collectRedactionSecrets,
   fullFilesystems,
+  readTopic,
   summarizeTrouble,
 } = require('../src/diagnostics/support-bundle.cjs');
 
@@ -223,8 +225,10 @@ test('the host section names the Node.js every MOS service runs on', () => {
 test('a catalog that cannot be read is named in what looks wrong, and says what still works', () => {
   const catalog = {
     advisories: { count: null, error: null, fetchedAt: null, freshness: 'unavailable', revision: null },
-    error: { code: 'CATALOG_VERSION_SKEW', message: 'The published app catalog is not what MOS 0.20.0 reads, so it was not used: catalog.packages.immich.appVersion must be a non-empty string.' },
+    checkedAt: '2026-09-01T11:00:00.000Z',
+    error: { at: '2026-09-01T11:00:00.000Z', code: 'CATALOG_VERSION_SKEW', failures: 3, message: 'The published app catalog is not what MOS 0.20.0 reads, so it was not used: catalog.packages.immich.appVersion must be a non-empty string.', retryAt: null, step: 'reading the catalog' },
     fetchedAt: null,
+    nextCheckAt: '2026-09-01T11:20:00.000Z',
     freshness: 'unavailable',
     repository: 'https://github.com/rpuls/my-own-suite',
     revision: null,
@@ -237,7 +241,8 @@ test('a catalog that cannot be read is named in what looks wrong, and says what 
   assert.match(text, /Apps still update from the packages this MOS version shipped with/u);
   // And the evidence behind the finding, beside the update check it is parallel to.
   assert.match(text, /App catalog {8}unavailable/u);
-  assert.match(text, /Catalog error {6}CATALOG_VERSION_SKEW/u);
+  assert.match(text, /Catalog check {6}failed, 3 in a row at 2026-09-01T11:00:00\.000Z, next 2026-09-01T11:20:00\.000Z/u);
+  assert.match(text, /Catalog error {6}CATALOG_VERSION_SKEW while reading the catalog/u);
   assert.match(text, /Catalog source {5}https:\/\/github\.com\/rpuls\/my-own-suite/u);
 });
 
@@ -318,10 +323,127 @@ test('a drive its apps cannot use leads the summary, with the attach runs and ke
   ];
   const { text } = buildSupportBundle({ collection, drives, now, secrets: [] });
 
-  assert.match(text, /• Drive Ext HDD \(used by immich, jellyfin\) was opened read-only/u);
+  assert.match(text, /• Drive Ext HDD \(used by immich, jellyfin\) needs a check\./u);
   assert.match(text, /^STORAGE DRIVES$/mu);
   assert.match(text, /^Ext HDD {2}· {2}read-only {2}· {2}ntfs {2}· {2}20C2CDDCC2CDB676$/mu);
   assert.doesNotMatch(text, /^Spare/mu);
   assert.match(text, /Drive events \(plug-ins, Eject, Check drive\):\n {2}\[mos-storage\] drive 20C2CDDCC2CDB676 mounted/u);
   assert.match(text, /Kernel lines about drives:\n {2}ntfs3: sdc1: volume is dirty/u);
+});
+
+function topicReader(collection, asked) {
+  const secretDir = fs.mkdtempSync(path.join(os.tmpdir(), 'mos-topic-'));
+  fs.mkdirSync(path.join(secretDir, 'inst-vw'));
+  fs.writeFileSync(path.join(secretDir, 'inst-vw', 'ADMIN_TOKEN.secret'), 'vaultwarden-admin-token');
+  const instances = [
+    { displayNameSnapshot: 'Vaultwarden', id: 'inst-vw', installedAt: '2026-08-01', packageId: 'vaultwarden', packageVersion: '1.2.0', status: 'installed' },
+    { displayNameSnapshot: 'Memos', id: 'inst-memos', installedAt: '2026-08-02', packageId: 'memos', packageVersion: '0.2.2', status: 'installed' },
+  ];
+  return (topic, app = null) => readTopic(topic, {
+    agent: { collect: async (question) => { asked.push(question); return collection; } },
+    app,
+    secretDir,
+    store: { getAddressChange: () => ({}), getAppInstances: () => instances, latestFailedAppOperation: () => null },
+  });
+}
+
+test('one topic reads only the collectors it needs, and is masked like the file', async () => {
+  const asked = [];
+  const collection = { ...healthyCollection(), containers: [{ ...healthyCollection().containers[0], log: 'admin token vaultwarden-admin-token accepted' }] };
+  const read = topicReader(collection, asked);
+
+  const containers = await read('containers', 'vaultwarden');
+  assert.deepEqual(asked, [{ app: 'vaultwarden', only: ['containers'] }]);
+  assert.ok(containers.startsWith(`${'─'.repeat(74)}\nCONTAINERS\n`));
+  assert.ok(!containers.includes('vaultwarden-admin-token'));
+  assert.ok(containers.includes('[redacted]'));
+});
+
+test('the apps topic narrows to one app, and a topic needing no agent asks it nothing', async () => {
+  const asked = [];
+  const apps = await topicReader(healthyCollection(), asked)('apps', 'memos');
+  assert.deepEqual(asked, []);
+  assert.ok(apps.includes('Memos (memos)'));
+  assert.ok(!apps.includes('Vaultwarden'));
+});
+
+test('the summary sweeps everything, and an unknown topic is refused with the real ones', async () => {
+  const asked = [];
+  const read = topicReader(healthyCollection(), asked);
+  assert.ok((await read('summary')).includes('WHAT LOOKS WRONG'));
+  assert.deepEqual(asked, [{ app: null, only: null }]);
+  await assert.rejects(read('everything'), { code: 'DIAGNOSTICS_UNKNOWN_TOPIC', message: /Topics: summary, platform, host/u });
+});
+
+test('the file prints one section per topic, in the order of the topic list', () => {
+  const { text } = buildSupportBundle({ collection: healthyCollection(), now });
+  const titles = Object.values(TOPICS).map((topic) => topic.title);
+  const positions = titles.map((title) => text.indexOf(`\n${title}\n`));
+  assert.ok(positions.every((position) => position > 0));
+  assert.deepEqual([...positions].sort((left, right) => left - right), positions);
+});
+
+function aiFacts({ testError = null } = {}) {
+  return {
+    connections: {
+      clients: [{ defaultLevel: 'off', enabled: true, id: 'c1', lastUsedAt: null, levels: { 'paperless-ngx': 'see' }, name: 'Claude Code', route: 'direct' }],
+      mcpUrl: 'https://home.mos.example.com/ai/mcp',
+      sources: [{ error: 'MOS could not read the tools Paperless-ngx offers: refused', id: 'paperless-ngx', name: 'Paperless-ngx', running: true, token: null, tools: [] }],
+    },
+    services: {
+      apps: [{ name: 'ONLYOFFICE', running: true, serviceId: 's1' }, { name: 'Paperless-ngx', running: true, serviceId: null }],
+      services: [{ baseUrl: 'http://192.168.1.20:1234/v1', embeddingModel: null, id: 's1', keyConfigured: false, model: 'qwen3', name: 'LM Studio', place: 'home', test: { at: '2026-09-01T11:00:00.000Z', error: testError } }],
+    },
+    tunnel: null,
+    unread: [],
+  };
+}
+
+test('the AI section names each service with its last test and the apps that ask it', () => {
+  const { text } = buildSupportBundle({ ai: aiFacts(), collection: healthyCollection(), now, secrets: ['x'] });
+  assert.match(text, /\nAI\n/u);
+  assert.match(text, /LM Studio {2}http:\/\/192\.168\.1\.20:1234\/v1 {2}\(home\)/u);
+  assert.match(text, /last test 2026-09-01T11:00:00\.000Z answered/u);
+  assert.match(text, /asked by ONLYOFFICE/u);
+  assert.match(text, /Apps with AI features left off: Paperless-ngx/u);
+  assert.match(text, /Claude Code {2}direct · on/u);
+});
+
+test('a service that failed its test is trouble only while an app asks it', () => {
+  const failing = aiFacts({ testError: 'did not answer within 120 seconds' });
+  assert.ok(summarizeTrouble({ ai: failing }).some((line) => line.startsWith('AI service LM Studio, which ONLYOFFICE asks, did not answer')));
+  failing.services.apps[0].serviceId = null;
+  assert.ok(!summarizeTrouble({ ai: failing }).some((line) => line.startsWith('AI service')));
+});
+
+test('an app whose tools cannot be read is trouble once an assistant may use it', () => {
+  const facts = aiFacts();
+  assert.ok(summarizeTrouble({ ai: facts }).some((line) => line.startsWith('Assistants may use Paperless-ngx, but MOS could not read')));
+  facts.connections.clients[0].levels = {};
+  assert.ok(!summarizeTrouble({ ai: facts }).some((line) => line.startsWith('Assistants may use')));
+});
+
+test('the ai topic asks for AI facts, and the host topic does not', async () => {
+  let asked = 0;
+  const context = {
+    agent: { collect: async () => healthyCollection() },
+    aiFacts: async () => { asked += 1; return aiFacts(); },
+    secretDir: fs.mkdtempSync(path.join(os.tmpdir(), 'mos-ai-topic-')),
+    store: { getAddressChange: () => ({}), getAppInstances: () => [], latestFailedAppOperation: () => null },
+  };
+  assert.match(await readTopic('ai', context), /asked by ONLYOFFICE/u);
+  await readTopic('host', context);
+  assert.equal(asked, 1);
+});
+
+test('each key in a JSON secret file is masked where a log line carries it alone', () => {
+  const { redactValuesWithReport } = require('../src/redaction.cjs');
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'mos-secrets-'));
+  fs.mkdirSync(path.join(root, 'ai-tunnel'), { recursive: true });
+  fs.writeFileSync(path.join(root, 'ai-tunnel', 'keys.secret'), JSON.stringify({ clientId: 'c1', gatewayKey: 'gateway-key-value-123', runtimeKey: 'sk-proj-runtime-value-456', tunnelId: 'tunnel_abc' }));
+  const secrets = collectRedactionSecrets({ httpsSecretPath: path.join(root, 'nonexistent.env'), secretDir: root });
+  const { text } = redactValuesWithReport('tunnel started with gateway-key-value-123 and sk-proj-runtime-value-456', secrets);
+  assert.ok(!text.includes('gateway-key-value-123'));
+  assert.ok(!text.includes('sk-proj-runtime-value-456'));
+  fs.rmSync(root, { force: true, recursive: true });
 });

@@ -14,6 +14,8 @@ const catalog = [
   { hasModule: true, id: 'plain-b', needsHttps: false },
   { hasModule: true, id: 'secure-c', needsHttps: true },
   { hasModule: false, id: 'unfinished', needsHttps: false },
+  { hasAccount: true, hasModule: true, id: 'notes-e', needsHttps: false, offersAiTools: true },
+  { hasModule: true, id: 'office-f', needsHttps: false, readsAiService: true },
 ];
 
 const tokens = (plan) => plan.steps.map((step) => step.token);
@@ -57,6 +59,31 @@ test('a lab with no backup disk sends plain backups and restores to the bucket',
   const steps = tokens(resolvePath(['@full'], catalog, { backupTo: 'bucket' }));
   assert.ok(steps.includes('backup:bucket') && steps.includes('restore:bucket'));
   assert.ok(!steps.includes('backup') && !steps.includes('restore'));
+});
+
+test('the ai step needs HTTPS for any app, since assistants connect only over it', () => {
+  assert.deepEqual(tokens(resolvePath(['reset', 'owner', 'install:notes-e', 'app:notes-e', 'ai:notes-e'], catalog)),
+    ['reset', 'owner', 'install:notes-e', 'app:notes-e', 'dns01', 'ai:notes-e']);
+});
+
+test('apps that offer tools to an AI get their AI checks after their update and in @full', () => {
+  const update = tokens(resolvePath(['@update', 'notes-e'], catalog));
+  assert.ok(update.indexOf('ai:notes-e') > update.indexOf('verify:notes-e'));
+  assert.ok(!tokens(resolvePath(['@update', 'plain-a'], catalog)).some((token) => token.startsWith('ai:')));
+  const full = tokens(resolvePath(['@full'], catalog));
+  assert.deepEqual(full.filter((token) => token.startsWith('ai:')), ['ai:notes-e']);
+  assert.ok(full.indexOf('ai:notes-e') > full.indexOf('app:notes-e'));
+  assert.ok(full.indexOf('ai:notes-e') > full.indexOf('dns01'));
+});
+
+test('apps that read an AI service get the ai-service step after their journey in @app-cycle and @full', () => {
+  const cycle = tokens(resolvePath(['@app-cycle', 'office-f'], catalog));
+  assert.ok(cycle.indexOf('ai-service:office-f') > cycle.indexOf('app:office-f'));
+  assert.ok(cycle.indexOf('ai-service:office-f') < cycle.indexOf('restore'), 'the restore that follows removes the app it was turned on for');
+  assert.ok(!tokens(resolvePath(['@app-cycle', 'plain-a'], catalog)).some((token) => token.startsWith('ai-service:')));
+  const full = tokens(resolvePath(['@full'], catalog));
+  assert.deepEqual(full.filter((token) => token.startsWith('ai-service:')), ['ai-service:office-f']);
+  assert.ok(full.indexOf('ai-service:office-f') > full.indexOf('app:office-f'));
 });
 
 test('an app that works over http gets no dns01', () => {
@@ -141,4 +168,17 @@ test('compare pairs the first and last time a screen was taken, across steps and
     shot('app-b', 'list', 'run-1', 2),
   ]);
   assert.deepEqual(pairs.map((pair) => `${pair.app}/${pair.name}: ${pair.before.file} -> ${pair.after.file}`), ['app-a/home: run-1/3/home.png -> run-2/5/home.png']);
+});
+
+test('@upgrade updates every app that is offered an update, between using it and checking it', () => {
+  assert.deepEqual(tokens(resolvePath(['@upgrade', 'plain-a,plain-b'], catalog)), [
+    'reset', 'owner', 'install:plain-a', 'install:plain-b', 'connect', 'app:plain-a', 'app:plain-b',
+    'platform-update:wait', 'update-offered:plain-a', 'update-offered:plain-b', 'verify:plain-a', 'verify:plain-b', 'diagnostics', 'install-leaks', 'routes', 'network',
+  ]);
+});
+
+test('@upgrade checks a new password and the AI tools of each updated app before it searches for the install passwords', () => {
+  const steps = tokens(resolvePath(['@upgrade', 'plain-a,notes-e'], catalog));
+  assert.deepEqual(steps.slice(steps.indexOf('verify:notes-e') + 1), ['password:notes-e', 'dns01', 'ai:notes-e', 'diagnostics', 'install-leaks', 'routes', 'network']);
+  assert.ok(!steps.includes('password:plain-a'), 'an app without an account MOS creates has no password to set');
 });

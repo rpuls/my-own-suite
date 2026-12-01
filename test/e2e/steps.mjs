@@ -22,12 +22,16 @@ export const STEPS = {
   'rename-storage': { arg: 'none', budgetMinutes: 6, describe: 'Rename the backup drive and a spare drive in Settings → Storage: Backups and the picker use the new names, and an empty name gives a drive its own label back.' },
   'use-again': { arg: 'none', budgetMinutes: 10, describe: "Eject the apps' drive and bring it back with Use it again on its row, no cable touched: it is ready read-write and its apps run." },
   reboot: { arg: 'none', budgetMinutes: 15, describe: "Restart the lab; every drive open before is open again, with the same app folders, uninstalled apps' included." },
-  dns01: { arg: 'none', budgetMinutes: 10, describe: 'Move the suite to the DNS-01 domain in test/e2e/.env; later steps use its https address.' },
+  dns01: { arg: 'none', budgetMinutes: 30, describe: 'Move the suite to the DNS-01 domain in test/e2e/.env, which rebuilds every installed app one at a time; later steps use its https address.' },
   install: { arg: 'app', budgetMinutes: 25, describe: 'Install the app from the Apps screen with its Homepage tile, and wait until it runs.' },
   app: { arg: 'app', budgetMinutes: 20, describe: "Open the app from its Homepage tile and run the app's own journey." },
   verify: { arg: 'app', budgetMinutes: 12, describe: "Run the app's own check that what its journey made is still there." },
+  ai: { arg: 'app', budgetMinutes: 8, https: true, describe: "Connect a scripted assistant through the AI gateway with See and do for the app: it must be offered exactly the tools the app's ai-tools.json offers, and the app's own AI checks must call every one." },
+  'ai-service': { arg: 'app', budgetMinutes: 20, describe: "Add a fake AI service on this machine in Settings and turn it on for the app, which restarts it; the app's own module makes the app ask it something as a user would, the request must reach it with the model and key, and the app is turned off and the service removed again." },
   update: { arg: 'app', budgetMinutes: 30, describe: 'Review and apply the update the app is offered, and wait until the new version runs.' },
+  'update-offered': { arg: 'app', budgetMinutes: 30, describe: 'As `update`, for an app that may be offered none: one already on the newest package is left as it is.' },
   lifecycle: { arg: 'app', budgetMinutes: 15, describe: 'Stop the app, start it again, and wait until it runs.' },
+  password: { arg: 'app', budgetMinutes: 10, describe: "Set a new app password from the app's settings with the Suite Manager password: the app must take the new one and refuse the old, and is set back. An app that cannot reset must not offer it." },
   tiles: { arg: 'none', budgetMinutes: 6, describe: 'Every installed app tile on Homepage leads to that app on the current address.' },
   routes: { arg: 'none', budgetMinutes: 8, describe: 'Every installed app answers on its address without a server error.' },
   connect: { arg: 'none', budgetMinutes: 5, describe: 'Connect every installed app to the installed providers it can use.' },
@@ -39,6 +43,8 @@ export const STEPS = {
   takeover: { arg: 'none', budgetMinutes: 35, describe: "Find this run's latest disk backup beside a copy only another server's key opens: listed apart and locked, opened with that key but not changeable, and restoring from it makes this server that one, with its key and the drive." },
   'platform-update': { arg: 'wait', budgetMinutes: 50, describe: 'Apply the platform update the lab track offers. `platform-update:wait` waits up to 40 minutes for the track to move first.' },
   diagnostics: { arg: 'none', budgetMinutes: 8, describe: 'Export the diagnostics file and check it for leaked secrets, crashes and missing sections.' },
+  'account-leaks': { arg: 'none', budgetMinutes: 40, describe: 'Give every installed app whose account MOS created a random canary password, then search the whole server for the canaries and for every install password this run typed: files, docker inspect, process environments and command lines, the journal, and the diagnostics export. Any hit fails. Passwords are set back afterwards.' },
+  'install-leaks': { arg: 'none', budgetMinutes: 30, describe: 'After an upgrade: search the whole server for every install password this run typed, which the release before kept as a setup value, the same way `account-leaks` does. Any hit fails. Backup folders are left out, since a backup made before the update still holds what the server held then.' },
   marketing: { arg: 'none', budgetMinutes: 10, describe: 'Refresh the public site screenshots from the installed suite.' },
   compare: { arg: 'none', budgetMinutes: 5, describe: 'Pair every app screenshot taken earlier with the same one taken later; writes compare.html and compare.png.' },
   network: { arg: 'none', budgetMinutes: 2, describe: 'Check every host each app contacted, from the lab or in the browser, against the outbound list in its privacy review. The capture runs from the first step.' },
@@ -61,6 +67,9 @@ export function appGroup(app, catalog = []) {
 }
 
 const each = (step, apps) => apps.map((id) => `${step}:${id}`);
+const offeringAi = (apps, catalog) => apps.filter((id) => catalog.find((item) => item.id === id)?.offersAiTools);
+const readingAiService = (apps, catalog) => apps.filter((id) => catalog.find((item) => item.id === id)?.readsAiService);
+const withAccount = (apps, catalog) => apps.filter((id) => catalog.find((item) => item.id === id)?.hasAccount);
 
 function installTogether(group) {
   return [...each('install', group), ...(group.length > 1 ? ['connect'] : []), ...each('app', group)];
@@ -73,8 +82,8 @@ export const NAMED_PATHS = {
   },
   'app-cycle': {
     app: true,
-    describe: 'One app on a clean lab: back up, install, use it, restore, and prove the restore removed it.',
-    build: (app) => ['reset', 'owner', 'homepage', 'backup', `install:${app}`, `app:${app}`, 'tiles', 'routes', 'restore', 'homepage-check', `absent:${app}`, 'network', 'cleanup'],
+    describe: 'One app on a clean lab: back up, install, use it and its AI features, restore, and prove the restore removed it.',
+    build: (app, catalog = []) => ['reset', 'owner', 'homepage', 'backup', `install:${app}`, `app:${app}`, ...each('password', withAccount([app], catalog)), ...each('ai-service', readingAiService([app], catalog)), 'tiles', 'routes', 'restore', 'homepage-check', `absent:${app}`, 'network', 'cleanup'],
   },
   'app-dr': {
     app: true,
@@ -114,8 +123,18 @@ export const NAMED_PATHS = {
     describe: 'Update insurance: the journeys, the platform update, the app update, the checks, and before/after screenshot and network reports, with the apps it works with installed and connected.',
     build: (app, catalog) => {
       const group = appGroup(app, catalog);
-      return ['reset', 'owner', ...installTogether(group), 'platform-update:wait', `update:${app}`, ...each('verify', group), 'routes', 'compare', 'network'];
+      return ['reset', 'owner', ...installTogether(group), 'platform-update:wait', `update:${app}`, ...each('verify', group), ...each('ai', offeringAi(group, catalog)), 'routes', 'compare', 'network'];
     },
+  },
+  upgrade: {
+    apps: true,
+    describe: "Upgrade insurance on a lab installed from the last release: every catalog app (or the listed ones) is installed and used there, the platform is updated, each app is updated if it is offered one, and each app's own check must find its data and its sign-in; then each new password, each app's AI tools and the diagnostics file are checked, and the install passwords must be gone from the server.",
+    build: (apps, catalog = []) => [
+      'reset', 'owner', ...each('install', apps), 'connect', ...each('app', apps), 'platform-update:wait',
+      ...each('update-offered', apps), ...each('verify', apps),
+      ...each('password', withAccount(apps, catalog)), ...each('ai', offeringAi(apps, catalog)), 'diagnostics', 'install-leaks',
+      'routes', 'network',
+    ],
   },
   full: {
     apps: true,
@@ -137,15 +156,19 @@ export const NAMED_PATHS = {
         ...secure.map((id) => `install:${id}`),
         'connect', 'marketing',
         ...plain.map((id) => `verify:${id}`),
+        ...each('password', withAccount(plain, catalog)),
         ...secure.map((id) => `app:${id}`),
-        'tiles', 'routes', 'diagnostics',
+        ...each('password', withAccount(secure, catalog)),
+        ...each('ai', offeringAi(apps, catalog)),
+        ...each('ai-service', readingAiService(apps, catalog)),
+        'tiles', 'routes', 'diagnostics', 'account-leaks',
         'restore', 'homepage-check', `installed:${first}`, 'cleanup',
       ];
     },
   },
 };
 
-const STEPS_NEEDING_HTTPS = new Set(['install', 'app', 'verify', 'update', 'lifecycle']);
+const STEPS_NEEDING_HTTPS = new Set(['install', 'app', 'verify', 'ai-service', 'update', 'update-offered', 'lifecycle', 'password']);
 const STEPS_WITH_DESTINATION = new Set(['backup', 'restore']);
 
 // A plain backup or restore goes where the lab keeps its backups: the bucket, on a lab with no backup disk.
@@ -255,8 +278,9 @@ export function resolvePath(items, catalog, { backupTo = null, eachApp = null, s
       steps.push({ arg: null, auto: 'the app keeps its files on a drive', name: 'drive', token: 'drive' });
       drive = true;
     }
-    if (!secure && STEPS_NEEDING_HTTPS.has(step.name) && byId.get(step.arg)?.needsHttps) {
-      steps.push({ arg: null, auto: 'the app needs HTTPS', name: 'dns01', token: 'dns01' });
+    const stepNeedsHttps = STEPS[step.name].https === true;
+    if (!secure && (stepNeedsHttps || (STEPS_NEEDING_HTTPS.has(step.name) && byId.get(step.arg)?.needsHttps))) {
+      steps.push({ arg: null, auto: stepNeedsHttps ? `${step.name} needs HTTPS` : 'the app needs HTTPS', name: 'dns01', token: 'dns01' });
       secure = true;
     }
     steps.push(step);

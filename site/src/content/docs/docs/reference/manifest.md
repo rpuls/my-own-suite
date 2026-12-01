@@ -29,6 +29,10 @@ The **baseline** is generation 1 as locked in MOS 0.17.0: every package must set
 | [`routes[].kind`](#routes) | 0.21.0 | `api` marks an address only programs call: no Open button, no Homepage tile. |
 | [`requirements`](#server-requirements-requirements) | 0.21.0 | What the app needs from the server, starting with `https`; Suite Manager disables Install and says why on a server that lacks it. |
 | [`storage`](#folders-on-the-owners-drive-storage) | 0.23.0 | Folders the app reads from a drive the owner picks, created and mounted by MOS. |
+| [`${ai.*}`](#the-ai-service-namespace) | 0.24.0 | The AI service the owner chose for the app, projected into an app that has AI features. |
+| [`catalog.aiFeatures`](#the-ai-service-namespace) | 0.24.0 | One sentence on what the app does with that AI service, shown beside its switch and on the site. |
+| [`account`](#the-first-administrator-account) | 0.24.0 | A command the package ships that makes the owner the app's administrator, with the address held until it has run. |
+| [`update.retired`](#what-a-version-stops-holding-updateretired) | 0.24.0 | The setup fields and volumes a version stops declaring, each with a sentence for the owner. Replaces `update.breakingChanges`, which is ignored. |
 
 ## A complete minimal manifest
 
@@ -147,6 +151,31 @@ The install form, as data. Each field:
 | `default` | Prefill for non-secret fields. The **only** place `${owner.name}` / `${owner.email}` may appear. |
 | `generated` | `{ "kind": "random", "bytes": 16–128, "encoding": "base64url" \| "hex" }` — MOS generates the value at install; the owner is never prompted. |
 
+## The first administrator (`account`)
+
+Present when MOS creates the app's first administrator. The installer then asks for the sign-in with the same form for every app, the app's address answers with a "being set up" page until the account exists, and the password is never stored: it lives in the install's memory and reaches the app once, on the command's stdin.
+
+```json
+"account": {
+  "service": "paperless",
+  "command": ["/usr/local/bin/mos-account"],
+  "username": { "field": "adminUsername" },
+  "password": { "minLength": 8, "maxBytes": 72 },
+  "reset": true
+}
+```
+
+| Field | Meaning |
+| --- | --- |
+| `service` | Required. The declared service whose running container the command runs in. |
+| `command` | Required. A fixed list of strings, the first an absolute path to a file the package ships. No `${...}` templates. |
+| `username.field` | Optional. Id of a non-secret setup field holding the name the app signs in with; it keeps its default and its `${config.<id>}` references. Omit it for an app with a password and no sign-in name. |
+| `username.pattern` | Optional. A regular expression the whole sign-in name must match, checked as the owner types and again before anything is built. |
+| `password.minLength`, `password.maxBytes` | Optional. Limits the app puts on a password. MOS asks for at least 8 characters whatever the package says. |
+| `reset` | Optional, default `true`. `false` when running the command again cannot change a password, so MOS offers no "Set a new password" for the app. |
+
+The command reads one JSON line, `{"username": "...", "email": "...", "password": "..."}`, then end of input. On success it exits 0 with a last line of `{"result": "created"}` or `{"result": "updated"}`; on failure it exits non-zero with `{"error": "password-rejected" | "username-rejected" | "not-ready" | "failed", "detail": "..."}`, and the detail never contains the password. Afterwards an administrator with that sign-in name exists and has that password, and running it again with the same input changes nothing else. The password must never reach a command line, a child's environment or a file. It runs for at most two minutes, and may also do whatever needs that first administrator session, such as minting the package's own key into its volume.
+
 ## Catalog metadata (`catalog`)
 
 All display-only. `description` (the fuller paragraph for the app detail view — the one-line `summary` is what catalog rows show, and neither substitutes for the other), `tags`, `related` (app ids), `features` (`{title, body?}`), `resourceHint` (`level`: `low`/`medium`/`high` + `label`/`description` — the plain-language band, shown alongside the exact figures in `resources.services.<id>.requires`), `privacy` (`summary`, `notes[]` — the plain-language summary; the bound `privacy-review.json` is the authoritative assessment), `links` (`website`/`docs`/`repository`; other keys ignored), `demoDeployTargets` (public-site deploy links), and:
@@ -166,7 +195,29 @@ Guides are data, never behavior: no scripts, no app-specific components, no host
 
 ## Update expectations (`update`)
 
-What updating **to** this package version means for an installed machine: `backupRequired`, `breakingChanges` (declared structural areas — an undeclared structural change makes the update unofferable), `downtime` (`none`/`brief`/`extended`/`unknown`), `migrations[]`, `ownerActions[]`, `minimumAppAgentVersion`, `rollback` (`safe`/`not-guaranteed`/`unsupported`).
+What updating **to** this package version means for an installed machine: `backupRequired`, `downtime` (`none`/`brief`/`extended`/`unknown`), `migrations[]`, `ownerActions[]`, `minimumAppAgentVersion`, `rollback` (`safe`/`not-guaranteed`/`unsupported`), and `retired[]`.
+
+### What a version stops holding (`update.retired`)
+
+MOS holds two things for an installed app that a new version can stop declaring: the stored value of a setup field, and a named volume. MOS can see that one is gone, but only you know whether the new version still works without it. A version that drops one says so:
+
+```json
+"update": {
+  "retired": [
+    { "setup": "adminPassword", "note": "Your sign-in in Example stays as it is." },
+    { "volume": "cache", "note": "Example rebuilds its cache the first time it starts." }
+  ]
+}
+```
+
+Each entry names one setup field id or one volume name, with an optional sentence the owner reads in the update dialog. MOS deletes the stored value of a retired setup field once the update has applied, and leaves a retired volume and what is in it on the server.
+
+- **An entry lives for one version**: the one that drops the item. Remove it from the next version you publish.
+- **A dropped item with no entry asks the owner to agree** before the update applies, with what MOS will do stated. Packages in the official catalog are checked before the catalog is signed, so theirs is never missing.
+- **A volume is its name.** Mounting the same volume at another path is not a drop.
+- **A field cannot keep its id and change `secret` or `type`.** MOS stores a value by both and cannot carry it across, so the update is refused. Give the new shape a new id and retire the old one.
+
+`update.breakingChanges`, part of the baseline, is ignored since MOS 0.24.0: it named areas rather than items, and declaring it changed nothing about what MOS did.
 
 ## Server requirements (`requirements`)
 
@@ -212,7 +263,7 @@ Folders only grow across package versions. A version may add folders, but never 
 ## Other top-level fields
 
 - `architectures` — `["amd64"]` and/or `["arm64"]`. Omitted means unconstrained; incompatible hosts show Install disabled with the reason and refuse the install before building.
-- `packageFiles` — every extra file the package ships beyond the fixed root set (`manifest.json`, `Dockerfile*`, `README.md`, `entrypoint.sh`, `icon.*`, `privacy-review.json`). Undeclared files do not survive packaging. A top-level `e2e/` folder holds the package's own end-to-end tests: it never ships, never counts toward the package digest, and nothing inside it may be listed here.
+- `packageFiles` — every extra file the package ships beyond the fixed root set (`manifest.json`, `Dockerfile*`, `README.md`, `entrypoint.sh`, `icon.*`, `privacy-review.json`, `ai-tools.json`). Undeclared files do not survive packaging. A top-level `e2e/` folder holds the package's own end-to-end tests: it never ships, never counts toward the package digest, and nothing inside it may be listed here.
 - `icon` — package-relative icon path, conventionally `icon.png`.
 
 ## The template grammar
@@ -232,6 +283,7 @@ A reference is recognized only when the namespace is a lowercase word followed b
 | `${app.host}` / `${app.scheme}` / `${app.publicUrl}` | The app's public hostname, scheme, and base URL — `publicUrl` always ends in `/` | Service env, onboarding `values[].value`, provisional areas |
 | `${owner.name}` / `${owner.email}` | The suite owner's profile | `setup.fields[].default` only |
 | `${smtp.*}` | The owner's shared outbound email relay | Service env and provisional areas |
+| `${ai.*}` | The AI service the owner chose for this app | Service env only |
 | `${import.*}` / `${export.*}` | Capability wiring | The provisional capability system only |
 
 Because `${app.publicUrl}` ends in `/`, it concatenates cleanly with a path (`${app.publicUrl}welcome/`) but is the wrong value for a variable that wants a bare origin — some servers reject an origin carrying a path and refuse to start. Compose those as `${app.scheme}://${app.host}`.
@@ -254,6 +306,26 @@ Because `${app.publicUrl}` ends in `/`, it concatenates cleanly with a path (`${
 
 `${smtp.password}` is secret-grade: like `${secret.*}` it resolves only when a runtime is materialized, never enters a stored projection or a package digest, and is redacted from logs and diagnostics. Because the relay resolves at materialize time, changing it does not alter any app's digest — installed apps pick up a changed relay the next time they are updated or restarted. The namespace was added in **MOS 0.19.0**; a package that references it must set `minimumMosVersion` to `0.19.0`, so an older MOS refuses it rather than shipping a literal `${smtp.host}` into a container.
 
+### The AI service namespace
+
+`${ai.*}` projects an AI service the owner added under **Settings → AI in your apps** into an app that has AI features. Every service speaks the OpenAI-compatible format, and the owner turns it on per app, so an app receives these values only after its own switch is flipped. The keys are `enabled` (`true`), `baseUrl` (the address, such as `https://host/v1`, with no trailing slash), `chatCompletionsUrl` (the same address with `/chat/completions` appended, for an app that wants the full path), `apiKey`, `model`, and for apps that search content by meaning `embeddingModel` and `embeddingProtocol` (the word `openai`).
+
+```json
+"env": {
+  "APP_AI_ENABLED": "${ai.enabled}",
+  "APP_AI_URL": "${ai.baseUrl}",
+  "APP_AI_KEY": "${ai.apiKey}",
+  "APP_AI_MODEL": "${ai.model}",
+  "APP_AI_EMBEDDING_MODEL": "${ai.embeddingModel}"
+}
+```
+
+A variable that reads a value MOS does not have is left out of the container, never set to an empty string. So with no service chosen for the app, every variable above is unset and the app runs as it did before; a service with no key leaves only the key variable out; and a service with no search model leaves out the variables that read `embeddingModel` or `embeddingProtocol`. To switch on something that depends on one of these, reference it in the same value: `"${ai.embeddingProtocol}-like"` is `openai-like` when a search model is set and absent otherwise. A fixed value beside them, such as `"APP_AI_BACKEND": "openai"`, is always set, so only use one where the app ignores it while its AI is off.
+
+`${ai.apiKey}` is secret-grade, like `${smtp.password}`: it resolves only when a runtime is materialized, never enters a stored projection or a package digest, and is redacted from logs and diagnostics. An app that references the namespace is listed under **Settings → AI in your apps** with a switch, and flipping it restarts the app so it picks the values up. The namespace was added in MOS 0.24.0; a package that references it must set `minimumMosVersion` to `0.24.0`. A package whose app can now reach an owner-chosen AI service must say so in its privacy review.
+
+Say what the app does with the service in `catalog.aiFeatures`: one plain sentence, such as "Suggests a title, tags and who sent it for each document, from what the document says." Settings shows it beside the app's switch, and the public site lists it among the apps with AI features, so neither carries app-specific copy of its own. An app without it is still listed, with its name alone. The field was added in MOS 0.24.0, the same release as the namespace.
+
 **Every reference is validated.** A typo like `${config.adminUserName}` fails validation instead of shipping verbatim into a container env var and failing silently on someone else's machine. An unknown namespace is an error too — a still-future namespace is reserved and arrives gated by `minimumMosVersion`.
 
 ## Provisional areas — outside the lock
@@ -263,6 +335,78 @@ These work today for official packages but their shape is **not** frozen; avoid 
 - `role` (`capability-provider`), `exports`, `integrations`, `configTargets`, `usefulness` — the capability system. Proven by exactly one relationship (Seafile ⇄ ONLYOFFICE); it will be locked when more relationships have shaped it.
 - `homepage.widget` — only the monthly calendar widget exists; a general widget contract is future work.
 - `routes[].internalIcalBridge` — a token-gated read-only proxy path, expected to be replaced by a general bridge contract.
+- `exports` entries of type `mcp-server`, and the `ai-tools.json` beside the manifest — the tools an app offers to the owner's AI, described below. Proven by four apps: Memos, with its own MCP server, and Paperless-ngx, Radicale and Seafile, which ship one.
+
+### AI tools (`mcp-server` export)
+
+An app that serves an [MCP](https://modelcontextprotocol.io/) server can offer its tools to the AI an owner connects in **Settings → AI assistants**. The AI never reaches the app directly: it talks to Suite Manager's MCP server, which shows it only the tools the owner allowed and forwards each call to the app. The manifest says how MOS reaches the app's server, as an export:
+
+```json
+"exports": {
+  "mcp": {
+    "type": "mcp-server",
+    "interfaceVersion": 1,
+    "protocol": "mcp-streamable-http",
+    "service": "memos",
+    "path": "/mcp",
+    "auth": {
+      "kind": "owner-token",
+      "hint": "In Memos, open Settings → Access Tokens, choose Create, and pick No expiration.",
+      "tokenPage": "/setting#access-token",
+      "verifyTool": "auth_get_current_user"
+    }
+  }
+}
+```
+
+| Field | Meaning |
+| --- | --- |
+| `type` | `mcp-server`. A package declares at most one. |
+| `interfaceVersion`, `protocol` | `1` and `mcp-streamable-http` today. |
+| `service`, `path` | The service and the absolute path its MCP endpoint answers on. MOS calls it on the service's own port inside the server, and publishes that port for itself when no route reaches the service; a `url` is refused, so an export can never point MOS somewhere else. |
+| `auth.kind` | `owner-token`: the app only answers a signed-in user, so the owner creates a token in the app once and MOS keeps it. `package-secret`: the package ships its own MCP service, and MOS presents a key it generated, so the owner does nothing. Neither is ever given to an AI. |
+| `auth.secret` | With `package-secret`. The id of a generated secret setup field; MOS sends it as `Authorization: Bearer <value>`, and the package passes the same `${secret.<id>}` to its MCP service. |
+| `auth.token` | Optional, for an app that needs the owner's own app token: `{ "service": "...", "issue": ["/abs/path", ...], "revoke": ["/abs/path", ...] }`, two fixed commands the package ships, run in that declared service's container. When the owner switches AI tools on for the app, MOS runs `issue` with `{"username": "..."}` on stdin and reads a last line of `{"token": "..."}`; switching off runs `revoke` with `{"username": "...", "token": "..."}` and expects `{"result": "revoked"}`, also when the token is already gone. The owner types nothing. With `owner-token`, MOS sends the token as the bearer key; with `package-secret`, as `X-MOS-App-Token` beside the key. A tool result whose `_meta` holds `"myownsuite.org/sign-in": "refused"` makes MOS drop the token, so switching AI tools on again issues a new one. |
+| `auth.hint` | Optional, with `owner-token`. One sentence, at most 200 characters, telling the owner where the app makes that token. |
+| `auth.tokenPage` | Optional. The path inside the app where tokens are made, starting with `/`. MOS's **Open** button lands there. |
+| `auth.verifyTool` | Optional. A tool MOS calls with a pasted token before saving it, so a wrong token is refused on the spot. |
+
+The tools it may offer are listed in `ai-tools.json`, at the package root beside the manifest. The package digest covers it, so the catalog signature does too, and changing it needs a package version bump like any other package file. An `mcp-server` export without the file, or the file without the export, fails validation.
+
+```json
+{
+  "schemaVersion": 1,
+  "tools": {
+    "memo_list_memos": { "kind": "read", "title": "Search notes" },
+    "memo_create_memo": {
+      "kind": "add",
+      "title": "Save a new note",
+      "note": "New notes are always private.",
+      "fixed": { "body.visibility": "PRIVATE" }
+    },
+    "memo_delete_memo": "destructive"
+  }
+}
+```
+
+| Field | Meaning |
+| --- | --- |
+| `schemaVersion` | `1`. |
+| `tools` | Every tool MOS may offer, by the name the app's server uses. A tool the app serves but the file does not list is never offered. List the jobs an owner would ask an AI to do, not the app's whole API: every offered tool's description takes room in the AI's context. |
+| `tools.<name>` | A kind as a string, or an object with `kind` plus optional `title` (at most 60 characters, the words owners see), `note` (at most 160, shown under the tool), and `fixed`. |
+| `tools.<name>.fixed` | Arguments MOS sets on every call, whatever the AI sent, by dotted path (`body.visibility`), each a string, number or boolean. This is how a new note is kept private. |
+
+The **kind** is the reviewed promise about what a tool does, and it decides when the tool runs:
+
+| Kind | Meaning | Runs when the owner sets the app to |
+| --- | --- | --- |
+| `read` | Looks things up, changes nothing | See, or See and do |
+| `add` | Creates something new | See and do |
+| `change` | Edits something that exists | See and do |
+| `serious` | Cannot be undone, or reaches other people | Never offered yet |
+| `destructive` | Deletes or destroys | Never offered |
+
+How Suite Manager offers, limits and records these tools: [How MOS works with AI](/docs/reference/ai/#the-mcp-server-ai-assistants). A package update that starts offering tools asks the owner's consent like any other new permission. Because `exports` is provisional, offering tools needs no `minimumMosVersion` bump. An export that declares `auth.token` is different: its commands run through the app agent's `POST /v1/apps/ai-token`, which app agent contract 15 brings, so such a package needs a MOS that ships it.
 
 ## What stays out — permanently
 

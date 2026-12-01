@@ -115,6 +115,10 @@
           },
           "description": "Short capability highlights for the detail view."
         },
+        "aiFeatures": {
+          "$ref": "#/$defs/text",
+          "description": "Since 0.24.0. One plain-language sentence on what the app does with the AI service the owner turns on for it, shown beside the app's switch in Settings and on the public site. Only meaningful in a package that reads ${ai.*}."
+        },
         "resourceHint": {
           "type": "object",
           "required": ["level"],
@@ -224,6 +228,47 @@
       },
       "description": "Install-time inputs. Omit, or use an empty fields array, when the app needs none."
     },
+    "account": {
+      "type": "object",
+      "required": ["service", "command"],
+      "properties": {
+        "service": {
+          "type": "string",
+          "description": "The declared service whose running container the command runs in."
+        },
+        "command": {
+          "type": "array",
+          "minItems": 1,
+          "items": { "type": "string", "minLength": 1 },
+          "description": "Fixed argv of a command the package ships, absolute path first, no templates. It reads one JSON line {username, email, password} on stdin and makes that person the app's administrator."
+        },
+        "username": {
+          "type": "object",
+          "properties": {
+            "field": {
+              "$ref": "#/$defs/fieldId",
+              "description": "Id of a non-secret setup field that holds the name the app signs in with. Omit for an app with a password and no sign-in name."
+            },
+            "pattern": {
+              "type": "string",
+              "description": "Regular expression the sign-in name must match, checked in the form and again before anything is built."
+            }
+          }
+        },
+        "password": {
+          "type": "object",
+          "properties": {
+            "minLength": { "type": "integer", "minimum": 1, "maximum": 128 },
+            "maxBytes": { "type": "integer", "minimum": 8, "maximum": 1024 }
+          }
+        },
+        "reset": {
+          "type": "boolean",
+          "description": "Whether running the command again with a new password changes it. Defaults to true."
+        }
+      },
+      "description": "Present when MOS creates the app's first administrator. The installer asks for the sign-in, the app's address stays on a holding page until the command succeeds, and the password is never stored."
+    },
     "resources": {
       "type": "object",
       "required": ["services"],
@@ -250,7 +295,7 @@
                     "^[A-Z_][A-Z0-9_]*$": { "type": "string" }
                   },
                   "additionalProperties": false,
-                  "description": "Environment for the service. Values are template strings; see the template grammar. May reference the owner's shared outbound email relay as ${smtp.host|port|security|username|password|fromAddress|fromName} (added in MOS 0.19.0; a package using it must set minimumMosVersion to 0.19.0). Startup order is not guaranteed - services must tolerate their dependencies starting later and retry."
+                  "description": "Environment for the service. Values are template strings; see the template grammar. May reference the owner's shared outbound email relay as ${smtp.host|port|security|username|password|fromAddress|fromName} (added in MOS 0.19.0; a package using it must set minimumMosVersion to 0.19.0), and the AI service the owner chose for the app as ${ai.enabled|baseUrl|chatCompletionsUrl|apiKey|model|embeddingModel|embeddingProtocol} (added in MOS 0.24.0; a package using it must set minimumMosVersion to 0.24.0). Startup order is not guaranteed - services must tolerate their dependencies starting later and retry."
                 },
                 "volumes": {
                   "type": "array",
@@ -482,12 +527,17 @@
       "type": "object",
       "properties": {
         "backupRequired": { "type": "boolean" },
-        "breakingChanges": {
+        "retired": {
           "type": "array",
           "items": {
-            "enum": ["capabilities", "health", "integrations", "resources", "routes", "setup", "volumes"]
+            "type": "object",
+            "properties": {
+              "setup": { "$ref": "#/$defs/fieldId" },
+              "volume": { "type": "string", "minLength": 1 },
+              "note": { "$ref": "#/$defs/text" }
+            }
           },
-          "description": "Structural areas this package version changes relative to its predecessor. An undeclared structural change makes the update unofferable."
+          "description": "What the published version of this package holds for an install and this version no longer does: a setup field (`setup`, its id) or a volume (`volume`, its name), one per entry, with an optional sentence for the owner. MOS deletes the stored value of a retired setup field and leaves a retired volume in place. An entry lives for the one version that drops the item."
         },
         "downtime": { "enum": ["none", "brief", "extended", "unknown"] },
         "migrations": {

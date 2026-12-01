@@ -1,0 +1,28 @@
+#!/bin/sh
+# MOS AI token command. issue: {username} -> {token}. revoke: {username, token} -> {result: revoked}.
+set -u
+. /usr/local/lib/mos/mos-api.sh
+DESCRIPTION='MOS AI tools'
+
+read_input
+kept_key || fail failed 'MOS has no access key for Memos; set the sign-in again'
+
+ai_tokens() {
+  call UserService/ListPersonalAccessTokens "{\"parent\":\"users/$USER_NAME\"}" "$KEY" && [ "$STATUS" = 200 ] || return 1
+  printf '%s' "$BODY" | tr '{' '\n' | grep -F "\"description\":\"$DESCRIPTION\"" | sed -nE 's/.*"name": *"([^"]*)".*/\1/p'
+}
+
+case "${1:-}" in
+  issue)
+    call UserService/CreatePersonalAccessToken "{\"parent\":\"users/$USER_NAME\",\"description\":\"$DESCRIPTION\"}" "$KEY" \
+      && [ "$STATUS" = 200 ] || fail failed "Memos did not make a token ($STATUS)"
+    printf '{"token":"%s"}\n' "$(value token)" ;;
+  revoke)
+    names=$(ai_tokens) || fail failed "could not list the tokens ($STATUS)"
+    for name in $names; do
+      call UserService/DeletePersonalAccessToken "{\"name\":\"$name\"}" "$KEY" || fail not-ready 'Memos did not answer'
+      [ "$STATUS" = 200 ] || [ "$STATUS" = 404 ] || fail failed "could not revoke the token ($STATUS)"
+    done
+    echo '{"result":"revoked"}' ;;
+  *) fail failed 'usage: mos-ai-token issue|revoke' ;;
+esac

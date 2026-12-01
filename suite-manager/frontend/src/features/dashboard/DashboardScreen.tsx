@@ -1,10 +1,14 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useState, type ReactNode } from 'react';
 
 import { BetaNotice } from '../../components/disclaimers';
-import { Icon } from '../../components/ui';
+import { Avatar, Icon, PendingLine, type IconName } from '../../components/ui';
+import { formatBytes } from '../../lib/bytes';
+import { lowerFirst, whenWords } from '../../lib/dates';
 import { CONTRIBUTING_URL, DISCORD_INVITE_URL, GITHUB_REPO_URL } from '../../lib/links';
-import { STORAGE_SETTINGS_PATH } from '../../lib/navigation';
-import { StorageWidget } from '../storage/StorageWidget';
+import { BACKUPS_PATH, navigateOnClick, STORAGE_SETTINGS_PATH } from '../../lib/navigation';
+import { issuesOf, useOverview, type AttentionIssue, type Overview, type OverviewTile as TileKey } from '../../lib/overview';
+import { avatarOf, sourceIconUrl } from '../ai-activity/timeline';
+import { formatInZone } from '../backups/model';
 import type { Owner } from '../setup/types';
 
 type DashboardScreenProps = {
@@ -12,17 +16,10 @@ type DashboardScreenProps = {
   owner: Owner;
 };
 
-// Only the shape the welcome screen needs: whether anything is installed. The
-// Apps screen owns the full package model.
-type InstalledProbe = { instance: object | null };
-
-// Whether this suite has at least one app the owner actually installed.
-async function readInstalledCount(): Promise<number> {
-  const response = await fetch('/suite-manager/api/apps/packages');
-  if (!response.ok) throw new Error('Unable to read installed apps.');
-  const body = await response.json() as { packages?: InstalledProbe[] };
-  return (body.packages || []).filter((item) => item.instance).length;
-}
+const APPS_PATH = '/suite-manager/apps';
+const UPDATES_PATH = '/suite-manager/updates';
+const AI_SETTINGS_PATH = '/suite-manager/settings#set-ai';
+const AI_ACTIVITY_PATH = '/suite-manager/ai-activity';
 
 function CommunityCard() {
   return <section className="mos-panel suite-card suite-community-card">
@@ -55,65 +52,177 @@ function CommunityCard() {
   </section>;
 }
 
+function FirstSteps({ onNavigate }: Pick<DashboardScreenProps, 'onNavigate'>) {
+  return <section className="mos-panel suite-card suite-firstrun-card">
+    <h2 className="mos-card-title">First steps</h2>
+    <p className="suite-meta mos-meta">Three things to get your suite going.</p>
+    <div className="suite-firstrun-steps">
+      <button className="mos-btn mos-btn-secondary suite-firstrun-step" onClick={() => onNavigate('apps', APPS_PATH)} type="button">
+        <Icon name="apps" /><span>1. Install an app</span>
+      </button>
+      <button className="mos-btn mos-btn-secondary suite-firstrun-step" onClick={() => onNavigate('customize', '/suite-manager/customize')} type="button">
+        <Icon name="customize" /><span>2. Add it to your Homepage</span>
+      </button>
+      <button className="mos-btn mos-btn-secondary suite-firstrun-step" onClick={() => onNavigate('backups', BACKUPS_PATH)} type="button">
+        <Icon name="backup" /><span>3. Make your first backup</span>
+      </button>
+    </div>
+  </section>;
+}
+
+// The picture beside a problem: the app's own icon with a status dot, the
+// assistant's avatar, or a warning sign for anything that is neither.
+function IssueLead({ issue }: { issue: AttentionIssue }) {
+  if (issue.assistant) return <Avatar {...avatarOf(issue.assistant)} small />;
+  if (issue.app) {
+    return <span className="suite-overview-issue-app">
+      <img alt="" height="24" src={sourceIconUrl(issue.app)} width="24" />
+      <span aria-hidden="true" className="suite-overview-dot" />
+    </span>;
+  }
+  return <span className="suite-overview-issue-alert"><Icon name="alert" /></span>;
+}
+
+type TileLink = { label: string; path: string };
+
+const TILES: Record<TileKey, { icon: IconName; link: TileLink; title: string }> = {
+  apps: { icon: 'apps', link: { label: 'Open Apps', path: APPS_PATH }, title: 'Apps' },
+  ai: { icon: 'chat-spark', link: { label: 'AI activity', path: AI_ACTIVITY_PATH }, title: 'AI assistants' },
+  updates: { icon: 'update', link: { label: 'Open Updates', path: UPDATES_PATH }, title: 'Updates' },
+  backups: { icon: 'backup', link: { label: 'Open Backups', path: BACKUPS_PATH }, title: 'Backups' },
+  storage: { icon: 'usb-drive', link: { label: 'Storage in Settings', path: STORAGE_SETTINGS_PATH }, title: 'Storage' },
+};
+
+// Which tiles a suite shows is remembered, so the outlines drawn while the next answer
+// is on its way are the tiles that answer will fill. A first visit draws none: it may be first steps.
+const SHOWN_TILES_KEY = 'mos-overview-tiles';
+
+// Added is not connected, so the count never says "connected".
+function assistantCount(turnedOn: number) {
+  if (!turnedOn) return 'No assistant turned on';
+  return turnedOn === 1 ? '1 assistant' : `${turnedOn} assistants`;
+}
+
+function shownTiles(overview: Overview): TileKey[] {
+  if (overview.apps?.total === 0) return [];
+  const shown: TileKey[] = ['apps'];
+  if (overview.ai.connected || overview.ai.issues.length) shown.push('ai');
+  if (overview.updates) shown.push('updates');
+  if (overview.backups) shown.push('backups');
+  if (overview.storage) shown.push('storage');
+  return shown;
+}
+
+function rememberedTiles(): TileKey[] {
+  try {
+    const saved: unknown = JSON.parse(localStorage.getItem(SHOWN_TILES_KEY) ?? 'null');
+    return Array.isArray(saved) ? saved.filter((key): key is TileKey => key in TILES) : [];
+  } catch {
+    return [];
+  }
+}
+
+function rememberTiles(tiles: TileKey[]) {
+  try { localStorage.setItem(SHOWN_TILES_KEY, JSON.stringify(tiles)); } catch { /* the outlines fall back to the usual set */ }
+}
+
+function PendingTile({ tile }: { tile: TileKey }) {
+  const { icon, link, title } = TILES[tile];
+  return <section aria-hidden="true" className="mos-panel mos-pending suite-overview-tile">
+    <div className="suite-overview-title">
+      <span className="mos-panel-head-icon"><Icon name={icon} /></span>
+      <h2 className="mos-card-title">{title}</h2>
+      <span className="suite-overview-check mos-pending-mark" />
+    </div>
+    <div className="suite-overview-facts"><PendingLine width="45%" /><PendingLine width="80%" /></div>
+    <span className="mos-link">{link.label}</span>
+  </section>;
+}
+
+// One part of the suite at a glance. Information only: it names what is wrong and
+// links to where it is fixed, and never acts itself. Null issues: the part could not be read.
+function OverviewTile({ children, issues, link, tile }: {
+  children: ReactNode;
+  issues: AttentionIssue[] | null;
+  link?: TileLink;
+  tile: TileKey;
+}) {
+  const ok = issues?.length === 0;
+  const { icon, title } = TILES[tile];
+  const { label, path } = link ?? TILES[tile].link;
+  return <section className={`mos-panel mos-arrive suite-overview-tile${issues?.length ? ' is-attention' : ''}`}>
+    <div className="suite-overview-title">
+      <span aria-hidden="true" className="mos-panel-head-icon"><Icon name={icon} /></span>
+      <h2 className="mos-card-title">{title}</h2>
+      {ok ? <span aria-label="All is well" className="suite-overview-check" role="img"><Icon name="check" /></span> : null}
+    </div>
+    <div className="suite-overview-facts">{children}</div>
+    {issues?.length ? <ul className="suite-overview-issues">
+      {issues.map((issue) => <li key={issue.id}><IssueLead issue={issue} /><p>{issue.text} <span>{issue.detail}</span></p></li>)}
+    </ul> : null}
+    <a className="mos-link" href={path} onClick={navigateOnClick(path)}>{label}</a>
+  </section>;
+}
+
+function statusLine(count: number) {
+  if (count === 0) return 'Everything is running.';
+  return `${count === 1 ? '1 thing needs' : `${count} things need`} you. Everything else is running.`;
+}
+
 export function DashboardScreen({ onNavigate, owner }: DashboardScreenProps) {
-  // `null` while the answer is unknown: the welcome hero says something
-  // different in each case, and guessing "no apps" would tell an owner with a
-  // full suite to go install their first one.
-  const [installedCount, setInstalledCount] = useState<number | null>(null);
-
-  useEffect(() => {
-    let cancelled = false;
-    void readInstalledCount()
-      .then((count) => { if (!cancelled) setInstalledCount(count); })
-      .catch(() => { if (!cancelled) setInstalledCount(null); });
-    return () => { cancelled = true; };
-  }, []);
-
-  const hasApps = installedCount !== null && installedCount > 0;
+  const overview = useOverview();
   const firstName = owner.name.trim().split(/\s+/)[0] || owner.name;
+  // A first visit and a full suite read differently, so nothing is guessed while the answer is on its way.
+  const hasApps = overview?.apps ? overview.apps.total > 0 : null;
+  const [pendingTiles] = useState(rememberedTiles);
+  const shown = overview ? shownTiles(overview) : [];
+  useEffect(() => { if (overview) rememberTiles(shownTiles(overview)); }, [overview]);
 
   return (
     <section className="mos-shell suite-dashboard">
       <div className="suite-hero">
-        <h1>{hasApps ? `Welcome back, ${firstName}` : "You're all set — install your first app"}</h1>
+        <h1>{hasApps === false ? "You're all set — install your first app" : hasApps ? `Welcome back, ${firstName}` : `Hello, ${firstName}`}</h1>
         <p className="suite-lead mos-body-lg">
-          {hasApps
-            ? 'Suite Manager is your control room: add apps, keep them updated, and back everything up. Your dashboard is one tap away on the menu.'
-            : 'Suite Manager is your control room: add apps, keep them updated, and back everything up. The best first move is installing an app — everything else grows from there.'}
+          {hasApps === false
+            ? 'Suite Manager is your control room: add apps, keep them updated, and back everything up. The best first move is installing an app — everything else grows from there.'
+            : overview ? statusLine(issuesOf(overview).length) : 'Checking how your suite is doing.'}
         </p>
-        {/* No call to action here: installing an app is already step 1 of the
-            First steps card, which is where the ordering is stated. */}
       </div>
 
-      <div className="suite-dashboard-grid">
-        <section className="mos-panel suite-card suite-status-card">
-          <h2 className="mos-card-title">Signed in</h2>
-          <p className="suite-meta mos-meta">Owner</p>
-          <strong>{owner.name}</strong>
-          <span>{owner.email}</span>
-        </section>
+      {hasApps === false ? <FirstSteps onNavigate={onNavigate} /> : null}
 
-        <section className="mos-panel suite-card suite-firstrun-card">
-          <h2 className="mos-card-title">{hasApps ? 'Keep it healthy' : 'First steps'}</h2>
-          <p className="suite-meta mos-meta">{hasApps ? 'The three things worth doing regularly.' : 'Three things to get your suite going.'}</p>
-          <div className="suite-firstrun-steps">
-            <button className="mos-btn mos-btn-secondary suite-firstrun-step" onClick={() => onNavigate('apps', '/suite-manager/apps')} type="button">
-              <Icon name="apps" /><span>{hasApps ? 'Add another app' : '1. Install an app'}</span>
-            </button>
-            <button className="mos-btn mos-btn-secondary suite-firstrun-step" onClick={() => onNavigate('customize', '/suite-manager/customize')} type="button">
-              <Icon name="customize" /><span>{hasApps ? 'Tidy up your dashboard' : '2. Add it to your Homepage'}</span>
-            </button>
-            <button className="mos-btn mos-btn-secondary suite-firstrun-step" onClick={() => onNavigate('backups', '/suite-manager/backups')} type="button">
-              <Icon name="backup" /><span>{hasApps ? 'See your backups' : '3. Make your first backup'}</span>
-            </button>
-          </div>
-        </section>
-      </div>
+      {!overview && pendingTiles.length ? <div aria-busy="true" className="suite-overview-grid">
+        {pendingTiles.map((tile) => <PendingTile key={tile} tile={tile} />)}
+      </div> : null}
 
-      <StorageWidget onManage={() => onNavigate('settings', STORAGE_SETTINGS_PATH)} />
+      {overview && hasApps !== false ? <div className="suite-overview-grid">
+        {overview.apps ? <OverviewTile issues={overview.apps.issues} tile="apps">
+          <p><strong>{overview.apps.running} running</strong>{overview.apps.issues.length ? ` · ${overview.apps.issues.length} need${overview.apps.issues.length === 1 ? 's' : ''} you` : ''}</p>
+        </OverviewTile> : <OverviewTile issues={null} tile="apps"><p><strong>Could not be read right now</strong></p></OverviewTile>}
 
-      {/* Below what the owner came here to do. It is a caveat about the software,
-          not a task, so it should not sit between them and their next step. */}
+        {shown.includes('ai') ? <OverviewTile issues={overview.ai.issues} link={overview.ai.issues.length ? { label: 'AI assistants in Settings', path: AI_SETTINGS_PATH } : undefined} tile="ai">
+          <p><strong>{assistantCount(overview.ai.connected)}</strong></p>
+          {overview.ai.lastUsed ? <p>{overview.ai.lastUsed.by} last connected {lowerFirst(whenWords(overview.ai.lastUsed.at))}.</p> : null}
+        </OverviewTile> : null}
+
+        {overview.updates ? <OverviewTile issues={overview.updates.issues} tile="updates">
+          <p><strong>{overview.updates.available ? `${overview.updates.available} is available` : overview.updates.available === false ? 'Up to date' : 'Could not check for updates'}</strong></p>
+          {overview.updates.checkedAt && overview.updates.available !== null ? <p>Checked {lowerFirst(whenWords(overview.updates.checkedAt))}.</p> : null}
+        </OverviewTile> : null}
+
+        {overview.backups ? <OverviewTile issues={overview.backups.issues} tile="backups">
+          <p><strong>{overview.backups.lastAt ? `Last backup ${lowerFirst(whenWords(overview.backups.lastAt))}` : 'No backups yet'}</strong></p>
+          {overview.backups.nextAt && overview.backups.timeZone ? <p>Next {formatInZone(overview.backups.nextAt, overview.backups.timeZone)}.</p> : null}
+        </OverviewTile> : null}
+
+        {overview.storage ? <OverviewTile issues={overview.storage.issues} tile="storage">
+          {overview.storage.systemFreeBytes !== null ? <p><strong>{formatBytes(overview.storage.systemFreeBytes)} free</strong> on the system drive</p> : null}
+          {overview.storage.places ? <p>{overview.storage.places} more {overview.storage.places === 1 ? 'place' : 'places'} connected.</p> : null}
+        </OverviewTile> : null}
+      </div> : null}
+
+      {/* Below what the owner came here to see. It is a caveat about the software,
+          not a status, so it should not sit between them and their suite. */}
       <BetaNotice />
 
       <CommunityCard />

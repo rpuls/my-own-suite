@@ -2,9 +2,9 @@
   "manifestVersion": 1,
   "id": "navidrome",
   "name": "Navidrome",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "appVersion": "0.64.2",
-  "minimumMosVersion": "0.23.0",
+  "minimumMosVersion": "0.24.0",
   "architectures": [
     "amd64",
     "arm64"
@@ -17,7 +17,8 @@
     "screenshots/albums.png",
     "screenshots/album.png",
     "screenshots/playlist.png",
-    "screenshots/artists.png"
+    "screenshots/artists.png",
+    "mos-account"
   ],
   "catalog": {
     "description": "Give the music you have collected over the years the streaming-service experience. Navidrome turns your albums, downloads and ripped CDs into a personal music service, with an artwork-rich library, instant search, playlists and favourites. Listen from your browser, phone or compatible speakers, with your files on your own server and no music subscription needed for your collection.",
@@ -115,14 +116,6 @@
         "default": "${owner.email}"
       },
       {
-        "id": "adminPassword",
-        "type": "password",
-        "label": "Navidrome administrator password",
-        "required": true,
-        "secret": true,
-        "redactedLabel": "Navidrome administrator password"
-      },
-      {
         "id": "onlineMetadata",
         "type": "boolean",
         "label": "Fetch online metadata and artwork. Allow music services to receive artist and album lookups; music playback and ListenBrainz sharing work without these lookups.",
@@ -130,14 +123,23 @@
       }
     ]
   },
+  "account": {
+    "service": "navidrome",
+    "command": [
+      "/usr/local/bin/mos-account"
+    ],
+    "username": {
+      "field": "adminName",
+      "pattern": "[A-Za-z0-9@._+-]+"
+    },
+    "reset": false
+  },
   "resources": {
     "services": {
       "navidrome": {
         "dockerfile": "Dockerfile",
         "internalPort": 4533,
         "env": {
-          "MOS_ADMIN_NAME": "${config.adminName}",
-          "MOS_ADMIN_PASSWORD": "${secret.adminPassword}",
           "ND_DATAFOLDER": "/data",
           "ND_MUSICFOLDER": "/music",
           "ND_SCANNER_SCHEDULE": "@every 1m",
@@ -236,6 +238,12 @@
   "update": {
     "backupRequired": true,
     "downtime": "brief",
-    "rollback": "not-guaranteed"
+    "rollback": "not-guaranteed",
+    "retired": [
+      {
+        "setup": "adminPassword",
+        "note": "Your sign-in in Navidrome stays as it is."
+      }
+    ]
   }
 }

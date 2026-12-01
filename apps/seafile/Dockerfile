@@ -3,6 +3,12 @@ FROM seafileltd/seafile-mc@sha256:b0c90832126bf432db908449f1bb450211e6bbf75a2193
 # MOS wrapper: keep Seafile core behind the generated app route and patch
 # proxy-facing Seahub settings plus declared document-editor integration config.
 COPY entrypoint.sh /opt/seafile/entrypoint.sh
-RUN sed -i 's/\r$//' /opt/seafile/entrypoint.sh && chmod +x /opt/seafile/entrypoint.sh
+# Set the owner's password on the administrator Seafile made at init, and issue or revoke
+# the AI tools' token; Suite Manager runs them in the running container.
+COPY mos-account mos-ai-token /usr/local/bin/
+COPY mos-seahub /usr/local/lib/mos/mos-seahub
+RUN sed -i 's/\r$//' /opt/seafile/entrypoint.sh /usr/local/bin/mos-account /usr/local/bin/mos-ai-token /usr/local/lib/mos/mos-seahub \
+  && chmod +x /opt/seafile/entrypoint.sh \
+  && chmod 0755 /usr/local/bin/mos-account /usr/local/bin/mos-ai-token /usr/local/lib/mos/mos-seahub
 
 ENTRYPOINT ["/opt/seafile/entrypoint.sh"]

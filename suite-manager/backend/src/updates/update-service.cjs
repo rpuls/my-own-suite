@@ -194,9 +194,24 @@ function requiredJobId(input, verb) {
   throw error;
 }
 
+function unavailableStatus(error, hostPatches) {
+  const reason = error instanceof Error ? error.message : 'Update system agent is unavailable.';
+  return normalizeStatus({
+    updaterStatus: {
+      checkFailure: { details: [], reason },
+      checkedAt: new Date().toISOString(),
+      error: reason,
+      updateAvailable: null,
+    },
+  }, false, null, hostPatches);
+}
+
+const CHECK_MAX_AGE_MS = 6 * 3_600_000;
+
 class UpdateService {
-  constructor({ agent, backupAgent = null, diagnosticsAgent = null }) {
+  constructor({ agent, backupAgent = null, diagnosticsAgent = null, now = () => Date.now() }) {
     this.agent = agent;
+    this.now = now;
     this.backupAgent = backupAgent;
     // The read-only agent, for the host's own patch state. The Updates screen
     // reports MOS, the apps and Ubuntu in one place because that is where an
@@ -234,16 +249,22 @@ class UpdateService {
       const [agentPayload, summary] = await Promise.all([this.agent.status(), this.backupSummary()]);
       return normalizeStatus(agentPayload, true, summary, hostPatches);
     } catch (error) {
-      const reason = error instanceof Error ? error.message : 'Update system agent is unavailable.';
-      return normalizeStatus({
-        updaterStatus: {
-          checkFailure: { details: [], reason },
-          checkedAt: new Date().toISOString(),
-          error: reason,
-          updateAvailable: null,
-        },
-      }, false, null, hostPatches);
+      return unavailableStatus(error, hostPatches);
     }
+  }
+
+  // The start page's and diagnostics' read: the last check the agent wrote, so the
+  // origin is asked once per CHECK_MAX_AGE_MS rather than once per poll.
+  async lastKnown() {
+    let summary;
+    try {
+      summary = await this.agent.summary();
+    } catch (error) {
+      return unavailableStatus(error, await this.hostPatches());
+    }
+    const checkedAt = Date.parse(summary?.lastStatus?.checkedAt || '');
+    if (!(this.now() - checkedAt < CHECK_MAX_AGE_MS)) return this.status();
+    return normalizeStatus({ currentJob: summary.currentJob, updaterStatus: summary.lastStatus }, true, null, await this.hostPatches());
   }
 
   // What every Suite Manager page polls so an update holds the whole app. The agent's
@@ -336,4 +357,4 @@ class UpdateService {
   }
 }
 
-module.exports = { UpdateService, normalizeHostPatches, normalizeStatus };
+module.exports = { CHECK_MAX_AGE_MS, UpdateService, normalizeHostPatches, normalizeStatus };

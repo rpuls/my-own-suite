@@ -3,12 +3,13 @@
 import { expect } from '@playwright/test';
 
 const adminUsername = (env) => env.read('MOS_E2E_PAPERLESS_USERNAME', 'admin');
-const adminPassword = (env) => env.read('MOS_E2E_PAPERLESS_PASSWORD', 'paperless-test-password');
+// The password is the random one the install typed, kept in run state.
+const adminPassword = (state) => state.accountPassword;
 
-async function signIn(page, env) {
+async function signIn(page, env, state) {
   if (/\/accounts\/login/iu.test(page.url())) {
     await page.getByRole('textbox', { name: 'Username' }).fill(adminUsername(env));
-    await page.getByRole('textbox', { name: 'Password' }).fill(adminPassword(env));
+    await page.getByRole('textbox', { name: 'Password' }).fill(adminPassword(state));
     await page.getByRole('button', { name: 'Sign in' }).click();
   }
   await expect(page.getByRole('link', { exact: true, name: 'Documents' }), 'Paperless should open its dashboard once signed in').toBeVisible({ timeout: 60000 });
@@ -38,6 +39,12 @@ async function expectFiles(page, url, id) {
   expect(thumbnail.status(), 'the generated thumbnail is served').toBe(200);
 }
 
+// Since 3.4.0 the upload notification naming the file stays in the DOM, hidden.
+async function expectListed(page, title) {
+  await page.getByRole('link', { exact: true, name: 'Documents' }).click();
+  await expect(page.getByText(title).filter({ visible: true }).first(), 'the document is listed').toBeVisible({ timeout: 30000 });
+}
+
 async function waitForDocument(page, query, minutes = 4) {
   await expect.poll(() => apiCount(page, query), { intervals: [3000], message: `Paperless should consume the upload (${query})`, timeout: minutes * 60 * 1000 }).toBe(1);
 }
@@ -45,12 +52,16 @@ async function waitForDocument(page, query, minutes = 4) {
 export default {
   setupValue({ env, field }) {
     if (field.id === 'adminUsername') return adminUsername(env);
-    if (field.id === 'adminPassword') return adminPassword(env);
     return undefined;
   },
 
-  secrets({ env }) {
-    return [{ label: 'admin password', value: adminPassword(env) }];
+  // Whether the app accepts this password, asked the way its own clients sign in.
+  async signsIn({ env, password, request, url }) {
+    return (await request.post(new URL('/api/token/', url).toString(), { data: { password, username: adminUsername(env) } })).ok();
+  },
+
+  secrets({ state }) {
+    return [{ label: 'admin password', value: adminPassword(state) }];
   },
 
   async landed({ page }) {
@@ -60,7 +71,7 @@ export default {
   // A generated invoice goes in through the dashboard upload, is consumed, and
   // comes back out of the full-text index by a word only its contents carry.
   async journey({ env, make, page, shot, state, step, url }) {
-    await step('sign in', () => signIn(page, env));
+    await step('sign in', () => signIn(page, env, state));
     await shot('dashboard');
     const reference = `MOSE2E${Date.now().toString(36).toUpperCase()}`;
     const title = `invoice-${reference.toLowerCase()}`;
@@ -74,22 +85,62 @@ export default {
     });
     await step('its original and thumbnail are stored', async () => expectFiles(page, url, await documentId(page, title)));
     Object.assign(state, { reference, title });
-    await page.getByRole('link', { exact: true, name: 'Documents' }).click();
-    await expect(page.getByText(title).first()).toBeVisible({ timeout: 30000 });
+    await expectListed(page, title);
     await shot('documents');
+  },
+
+  // The document the journey uploaded, found, read, noted and filed by a scripted assistant.
+  async ai({ call, expect, state, step }) {
+    if (!state.reference) throw new Error('Paperless ai needs the document its journey uploaded (run app:paperless-ngx first, or carry it in with --continue).');
+    const tag = `mos-e2e-ai-${state.reference.toLowerCase()}`;
+    let documentId;
+    await step('find the document by a word on its page', async () => {
+      const found = await call('search_documents', { query: state.reference });
+      expect(found.text).toContain(state.title);
+      documentId = Number(/#(\d+) "/u.exec(found.text)?.[1]);
+      expect(documentId, 'the search names the document number').toBeGreaterThan(0);
+    });
+    await step('read its text and see the labels', async () => {
+      expect((await call('get_document', { document_id: documentId })).text).toContain(state.reference);
+      expect((await call('list_labels')).text).toContain('Tags:');
+    });
+    await step('add a note and file it under a new tag', async () => {
+      expect((await call('add_note', { document_id: documentId, note: `Checked by the MOS E2E assistant ${state.reference}` })).isError).toBe(false);
+      expect((await call('update_document', { add_tags: [tag], document_id: documentId })).text).toContain(tag);
+      expect((await call('search_documents', { tag })).text).toContain(state.title);
+      expect((await call('get_document', { document_id: documentId })).text).toContain('Checked by the MOS E2E assistant');
+      expect((await call('update_document', { document_id: documentId, remove_tags: [tag] })).text).not.toContain(tag);
+    });
+  },
+
+  // The filing suggestions the document page's AI button asks for, on the document the journey
+  // uploaded: Paperless sends its text to the AI service and offers the model's answer as its title.
+  async aiService({ ai, env, page, state, step }) {
+    if (!state.reference) throw new Error('Paperless aiService needs the document its journey uploaded (run app:paperless-ngx first, or carry it in with --continue).');
+    await step('sign in', () => signIn(page, env, state));
+    const id = await documentId(page, state.title);
+    await step('ask the AI service for filing suggestions', async () => {
+      const answer = await page.evaluate(async (document) => {
+        const response = await fetch(`/api/documents/${document}/ai_suggestions/`, { headers: { Accept: 'application/json' } });
+        return { status: response.status, text: await response.text() };
+      }, id);
+      expect(answer.status, `Paperless answered: ${answer.text.slice(0, 300)}`).toBe(200);
+      expect(JSON.parse(answer.text).title, "the suggested title is the model's answer").toBe(ai.reply);
+    });
+    const sentText = ai.received().some((request) => request.kind === 'chat' && JSON.stringify(request.body).includes(state.reference));
+    expect(sentText, "the document's text reached the AI service").toBe(true);
   },
 
   async verify({ env, page, shot, state, step, url }) {
     if (!state.title) throw new Error('Paperless verify needs the document its journey uploaded (run app:paperless-ngx first, or carry it in with --continue).');
-    await step('sign in', () => signIn(page, env));
+    await step('sign in', () => signIn(page, env, state));
     await shot('dashboard');
     await step('the document and its search index are still there', async () => {
       expect(await apiCount(page, `title__iexact=${encodeURIComponent(state.title)}`), 'the uploaded document').toBe(1);
       expect(await apiCount(page, `query=${encodeURIComponent(state.reference)}`), 'a full-text match on its contents').toBe(1);
       await expectFiles(page, url, await documentId(page, state.title));
     });
-    await page.getByRole('link', { exact: true, name: 'Documents' }).click();
-    await expect(page.getByText(state.title).first()).toBeVisible({ timeout: 30000 });
+    await expectListed(page, state.title);
     await shot('documents');
   },
 };

@@ -1,0 +1,34 @@
+#!/bin/sh
+# MOS account command: one JSON line {username, email, password} on stdin. Seafile signs in with an email.
+exec /usr/local/lib/mos/mos-seahub '
+import json, sys
+from seaserv import ccnet_api
+from seahub.base.accounts import User
+from seahub.profile.models import Profile
+
+def answer(**fields):
+    print(json.dumps(fields))
+    sys.exit(0 if "result" in fields else 1)
+
+try:
+    account = json.loads(sys.stdin.readline())
+    email = str(account.get("username") or account.get("email") or "").strip().lower()
+    password = str(account.get("password", ""))
+except ValueError:
+    answer(error="failed", detail="input is not JSON")
+if "@" not in email:
+    answer(error="username-rejected", detail="Seafile signs in with an email address")
+if not password:
+    answer(error="password-rejected", detail="password is empty")
+
+# Seafile 13 files a user under a generated id and keeps the typed email as its contact email.
+username = Profile.objects.get_username_by_contact_email(email) or email
+user = ccnet_api.get_emailuser(username)
+if user is None:
+    created = User.objects.create_user(email, password, is_staff=True, is_active=True)
+    answer(result="created")
+# ccnet changes the password without signing out the sync clients, which Seahub would.
+if ccnet_api.validate_emailuser(username, password) != 0 or not user.is_staff or not user.is_active:
+    ccnet_api.update_emailuser("DB", user.id, password, 1, 1)
+answer(result="updated")
+'

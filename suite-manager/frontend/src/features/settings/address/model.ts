@@ -24,10 +24,12 @@ export type AppReconciliationResult = {
   status?: string;
 };
 
+export type RebuildQueueEntry = { name: string; seconds: number | null; state: 'done' | 'failed' | 'rebuilding' | 'waiting' };
+
 // What the change in flight is doing right now: where the owner's DNS record
-// stands, and which app is being rebuilt.
+// stands, and every app in the rebuild queue.
 export type LiveProgress = {
-  apps: { current: string | null; done: number; remainingSeconds: number | null; total: number } | null;
+  apps: { queue: RebuildQueueEntry[]; remainingSeconds: number | null } | null;
   dns: { checkedAt: string; pointsHere: boolean; sentence: string } | null;
 };
 

@@ -1,0 +1,40 @@
+#!/bin/sh
+# MOS account command: one JSON line {username, email, password} on stdin.
+set -u
+. /usr/local/lib/mos/mos-api.sh
+
+read_input
+PASSWORD=$(literal password)
+[ -n "$PASSWORD" ] && [ "$PASSWORD" != '""' ] || fail password-rejected 'password is empty'
+
+create_admin() { # [bearer key]
+  call UserService/CreateUser "{\"user\":{\"username\":$NAME,\"password\":$PASSWORD,\"role\":\"ADMIN\"}}" "${1:-}" \
+    || fail not-ready 'CreateUser did not answer'
+  [ "$STATUS" = 200 ] || fail username-rejected "Memos refused the account ($STATUS)"
+}
+
+mint_key() {
+  call AuthService/SignIn "{\"passwordCredentials\":{\"username\":$NAME,\"password\":$PASSWORD}}" && [ "$STATUS" = 200 ] || return 1
+  call UserService/CreatePersonalAccessToken "{\"parent\":\"users/$USER_NAME\",\"description\":\"MOS\"}" "$(value accessToken)" \
+    && [ "$STATUS" = 200 ] || return 1
+  KEY=$(value token)
+  [ -n "$KEY" ] && (umask 077 && printf '%s' "$KEY" > "$KEY_FILE")
+}
+
+profile=$(wget -q -O - http://127.0.0.1:5230/api/instance/profile 2>/dev/null)
+[ -n "$profile" ] || fail not-ready 'Memos is not answering'
+
+case "$profile" in
+  *'"needsSetup":true'*)
+    create_admin
+    mint_key || fail failed 'could not make the MOS access key'
+    echo '{"result":"created"}'
+    exit 0 ;;
+esac
+
+kept_key || mint_key || fail failed 'no access key and the password does not sign in'
+call UserService/UpdateUser "{\"user\":{\"name\":\"users/$USER_NAME\",\"password\":$PASSWORD,\"role\":\"ADMIN\"},\"updateMask\":\"password,role\"}" "$KEY" \
+  || fail not-ready 'UpdateUser did not answer'
+[ "$STATUS" = 404 ] && create_admin "$KEY"
+[ "$STATUS" = 200 ] || fail failed "could not set the password ($STATUS)"
+echo '{"result":"updated"}'

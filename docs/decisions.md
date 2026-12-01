@@ -4,6 +4,71 @@ This file records architectural decisions that should survive beyond a single is
 
 For documentation ownership rules, see [docs/README.md](./README.md).
 
+## 2026-11-30: An App Reaches The Owner's AI Service Itself, Through Values MOS Hands It
+
+Decision: "AI in your apps" gives an app the address, key and model of an OpenAI-compatible service the owner added once in Settings. A package reads them through the `${ai.*}` manifest namespace, which resolves only in a service's environment and only for an app the owner switched on; for any other app, and for a value MOS does not have, the variable is left out. MOS hands the address to the app and never proxies its traffic. Turning an app on or off re-renders its environment and restarts it.
+
+Reason: Apps with AI features already speak the OpenAI API and only need to be told where it is. A proxy would put MOS in the path of every prompt and answer, which is traffic it has no reason to see, and would make Suite Manager a dependency of the app at runtime.
+
+Consequences:
+
+- **The key is a secret file** in Suite Manager's state, like any other machine secret, and rides in backups with it.
+- **`${ai.*}` is env-only and gated by `minimumMosVersion` 0.24.0**, like any new namespace; the validator refuses it anywhere but a service's environment.
+- **What the app sends goes straight from the app to the service.** MOS itself calls the service only from Settings, to list models and test it, and records how the last test went.
+- **A switch is a restart**, so turning AI on for an app interrupts it briefly; nothing changes for an app that is off.
+
+## 2026-11-29: A Package Says What It Stops Holding, And The Check Runs Before Signing
+
+Decision: An app update must carry forward, or name as retired, everything MOS holds for the installed version: the stored value of each setup field and each named volume. A version that drops one lists it under the optional `update.retired` (added to the manifest contract in 0.24.0), one item per entry with a sentence for the owner. `npm run apps:version:check` compares every changed official package with the published catalog and refuses a drop with no entry, so the author hears it before the catalog is signed. On a server, a drop from a MOS-reviewed package is applied and described; a drop with no entry from any other source asks the owner to agree first. `update.breakingChanges` is ignored.
+
+Whether an update breaks something is three questions with three different knowers:
+
+| Question | Who knows | Where it is checked |
+| --- | --- | --- |
+| Is this server ready? | MOS (`minimumMosVersion`, app agent contract, host requirements) | On the server, which refuses; the owner can fix it |
+| What happens to what MOS holds for the app? | MOS sees the drop; only the author knows whether it is still needed | Before signing, from `update.retired` |
+| Does the app still open its own data? | Only the author, and only a test proves it | The `@upgrade` E2E path; on the server, backup, health check and automatic rollback |
+
+Reason: The earlier rule guessed "breaking" from the manifest's shape and ran only on the owner's server, where nobody can fix a package. It refused six packages that dropped a password used once at first start, and the declaration that opened the gate named an area rather than an item, was lost on a jump across versions, and changed nothing about what MOS did.
+
+Consequences:
+
+- **An entry lives for one version.** Once the release that dropped the item is published, the check refuses the entry in the next version of that package, so a manifest never carries history.
+- **A jump across versions rests on the signature.** Every step in the official catalog passed the check before it was signed, so a server does not need the entry to still be there; an owner who skips the version that carried it reads MOS's own sentence without the author's.
+- **MOS deletes the stored value of a dropped setup field** once the update has applied, and leaves a dropped volume on the server, where uninstalling the app does not remove it.
+- **A field cannot keep its id and change `secret` or `type`.** MOS stores a value by both, so the check and the server both refuse it; the new shape takes a new id and the old one is retired.
+- **Nothing on a server can see an app that starts healthy with empty data.** A moved mount path or a changed data format is caught only by `@upgrade`, which installs the last release, uses each app, updates the platform and every app, and runs each app's own check that its data survived.
+- **This amends a locked field's meaning without a new generation.** No published package declared `update.breakingChanges`, and ignoring it can only make a package that relied on it ask the owner where it used to pass.
+
+## 2026-11-28: An Owner's App Password Travels Once, On A Command's Stdin, And An App Opens Only Once It Has Its Owner
+
+Decision: MOS never stores an owner's app password. A package that lets MOS create its first administrator declares an `account` block: a service and a fixed command it ships. When the app is healthy, the app agent reads that block from the verified snapshot, runs the command in the running container, and writes `{username, email, password}` to its stdin; the password lives in the install job's memory and nowhere else. Until the command has succeeded, the app's address serves a "being set up" page in place of the app, so nobody else can claim an unclaimed app. The same command, run again, is the retry after a failed install and **Set a new password**. A second pair of commands under the AI tools export, `auth.token`, issues and revokes the token MOS's AI gateway uses, so switching AI tools on asks for nothing.
+
+Every secret is one of four kinds, each with one home:
+
+| Kind | Made by | MOS keeps it? | Home |
+| --- | --- | --- | --- |
+| Owner password | A person | Never | The app's own user table, hashed |
+| Machine secret | MOS, at install | Yes | MOS's secret store and the container environment |
+| Issued key | The app | Where its user lives | The app's volume (the package's own key) or MOS's secret store (the AI token) |
+| Entrusted credential | The owner, for an outside service | Yes | MOS's secret store, passed to the apps that use it |
+
+MOS may change an app in four ways only: a setting declared at start; a command the package ships, run by the agent in the container; an API call with a key the app issued; and an API call with a password the owner typed, used once. MOS's own code uses the first two; the last two appear only inside a package's command. Driving an app's web pages like a person is never allowed. The verbs are a closed list: set the account, issue an AI token, revoke an AI token. A package implements a verb or declares it cannot (`"reset": false`); a new verb is a platform decision.
+
+Widening access asks for the Suite Manager password and narrowing it never does: setting a new app password and adding an AI assistant ask for it; switching AI tools off, stopping and uninstalling stay one click.
+
+Reason: The password used to travel on a permanent channel, a secret file, then the container environment and Docker's stored config, and getting it back out cost a second start of every app plus a "start privately" routine in each seeded package. The holding page replaces those routines with one rule, and the command is the one moment an administrator session exists, so it also mints whatever key the package needs for every later start.
+
+Consequences:
+
+- **An app with no marker is claimed.** `app_instances.awaiting_account_since` is set at install for a package with an `account` block and cleared by a successful claim, so every app installed before this has no marker and is never held. Every apply, update activation and rollback of a waiting app renders the held page, and the agent keeps the open routes beside the snapshot (`open-routes.caddy`, root-only) for the claim to put in place without a restart.
+- **A refused or interrupted claim leaves the app installed, healthy and held.** Nothing is rolled back or rebuilt; the app's page asks for the sign-in again. The sign-in name is the stored setup value and does not change on a retry.
+- **The command is the package's own.** The request never carries a command or a service; the agent takes both from the snapshot it verified against the digest, masks the password by value in everything it returns, and allows two minutes.
+- **Some apps cannot reset.** Navidrome and Stirling PDF change a password only inside a signed-in session, so their packages declare `"reset": false` and offer no **Set a new password**; run again, their commands only check that the same password still works.
+- **`forgetAfterStart` is gone.** It was documented for 0.24.0 and removed before a stable release; an old manifest that declares it has the field ignored.
+- **Core dumps are off** for Suite Manager and the app agent, which hold the password in memory during a claim, once the managed update has applied. Fresh installs get it at their first managed update, because the installer's rendered output is locked to a recorded cloud walkthrough.
+- **Machine secrets do not change.** Generated database passwords and signing keys stay in the container environment.
+
 ## 2026-10-25: A Server Off The Stable Track Counts Its Own Branch's Packages As Compatible
 
 Decision: A server whose catalog ref is not `main`, such as staging or a lab branch, counts an official package from that ref, or from its own checkout, as meeting `minimumMosVersion`. A stable server and every third-party source stay strict.
@@ -23,6 +88,21 @@ Reason: The July 2026 audit found claims outliving their facts. Gating on links 
 Consequences:
 
 - **A broken link fails nothing.** It shows only in the CI job summary, so someone has to read it there.
+
+## 2026-11-11: A Shared Folder On The Network Is A Drive, Reached Over SMB 3
+
+Decision: A shared folder on a NAS or another computer is a third kind of storage beside drives and buckets, and above `system-agents/apps/shares.cjs` it is a drive. The app agent owns it: it writes the share's record (`shares` in `storage.json`, password included, root-only like bucket keys), mounts it with `mount.cifs` at `/media/mos-storage/<share-id>` with the same readable-by-any-container permissions an exFAT drive gets, and lists it in the drive inventory with `kind: 'share'`. App folders, backup archives, Browse files, Eject (shown as Disconnect), Use it again, paused app pages and the storage picker all take it through the drive paths, and every capability a drive has, a share has. SMB 3 is the only protocol: NFS was declined, because it authenticates hosts rather than users and so cannot keep one platform's folder from another.
+
+Reason: The owner's storage should be wherever they keep things, and a NAS with one isolated folder and one user per platform is the common home setup. Treating it as a new consumer-facing type would have meant teaching backups, app folders and the file browser a fourth thing; giving it a drive's shape below the inventory meant none of them changed.
+
+Consequences:
+
+- **A share has no plug-in event, so the app agent reconnects.** Once a minute it opens every share that should be open and is answering, then restarts the containers reading it, so a NAS that was off at boot comes back by itself. A refusal retrying cannot fix (wrong password, no such folder, SMB older than 3) is not retried until the owner acts, because a NAS can lock an account that keeps failing.
+- **A NAS that went away must never stall MOS.** Every look into a share is preceded by a two-second probe of port 445; one that does not answer is `unreachable`, its mount path is withheld, and nothing reads its free space, folders or archives. The mount is `soft` with a ten-second echo, so an app reading it gets errors rather than hanging.
+- **The password never appears in argv.** It reaches `mount.cifs` through a root-only `credentials=` file that exists only for the mount; the inventory and Suite Manager carry the address and username, never the password.
+- **How an open share is reached is not changed in place.** Edit connection is offered once it is disconnected or not answering, so editing never has to stop and restart apps inside one request.
+- **What protects the copy is the NAS.** MOS can delete what it wrote to a share, as with a bucket; snapshots on the NAS are what an attacker on the server cannot undo, and the form and the Keeping copies guide say so.
+- `cifs-utils` is a host tool the reconciler installs, beside `ntfs-3g` and `exfatprogs`.
 
 ## 2026-10-24: Backups Look In Every Place, And Only The Default Backup Destination Is Chosen
 
@@ -157,7 +237,7 @@ Reason: H8's address half put every own-hardware install on a name a browser can
 
 Consequences:
 
-- **Caddy 2.11 or later is required.** In 2.10 a global `acme_dns`, which an owned domain's Caddyfile writes, overwrote every issuer's DNS provider, including the wildcard's own, so applying a domain would have pointed the Easy Door at Cloudflare. 2.11 lets a site's own provider win. The pin is 2.11.6 with `cloudflare` and `acmedns` both pinned by tag. Install and every managed update refuse a binary without either module (`CADDY_REQUIRED_MODULES`), so an update cannot land without the module. 2.11.4 and 2.11.6 also tightened request handling for every proxied app: 16 KiB request headers, one-minute stall timeouts, and header names with `_` or `.` dropped.
+- **Caddy 2.11 or later is required.** In 2.10 a global `acme_dns`, which an owned domain's Caddyfile writes, overwrote every issuer's DNS provider, including the wildcard's own, so applying a domain would have pointed the Easy Door at Cloudflare. 2.11 lets a site's own provider win. The pin is 2.11.9 with `cloudflare` and `acmedns` both pinned by tag. Install and every managed update refuse a binary without either module (`CADDY_REQUIRED_MODULES`), so an update cannot land without the module. 2.11.4 and 2.11.6 also tightened request handling for every proxied app: 16 KiB request headers, one-minute stall timeouts, and header names with `_` or `.` dropped.
 - **No ACME email for the Easy Door before a domain.** The box has none at first boot, and sending the owner's address to a CA is not this feature's question, so Let's Encrypt is the only issuer and ZeroSSL's fallback is out. Caddy fills an empty issuer email from the global one, so once an owned domain is applied the wildcard orders under the owner's existing Let's Encrypt account. That sends nothing new.
 - **Caddy's automatic HTTP→HTTPS redirect for the home name is suppressed by naming it.** The renderer emits `http://home.<lan-ip>.local.myownsuite.org` beside the pattern-matched door, because Caddy would otherwise redirect that host to HTTPS before the certificate exists, and forever when it never arrives. App aliases and owned-domain sites keep Caddy's automatic redirects. Suite Manager redirects page loads on the home name once the certificate is held, never API calls, so a tab opened over HTTP keeps working.
 - **The certificate follows the live address; the suite follows the owner.** The Caddyfile carries a wildcard for the live LAN address and one for the recorded Easy Door address while they differ, so apps still published on the old name stay covered until the owner presses Move. Only a suite recorded on the Easy Door switches by itself, and only to the certificate for its own host.
@@ -498,7 +578,7 @@ Consequences:
 
 ## 2026-09-01: One File An Owner Can Hand Over, Collected By A Root Agent That Takes No Instructions
 
-Decision: A new root agent, `system-agents/diagnostics/`, runs on `/run/mos-diagnostics-agent/agent.sock` under `root:mos-agent` with mode `2770`. It exposes status and one `collect` operation, and that operation takes **no request body**. The collector list — MOS unit journals, `mos-*` container logs, and fixed host facts — is compiled into `agent-core.cjs`. Suite Manager merges the result with what only it knows, redacts by exact value, and serves it from `GET /suite-manager/api/support/bundle` as one `text/plain` attachment. Settings leads with a **When something is not working** panel that is deliberately not behind Technical controls. Its copy names three readers — the owner, someone they ask, an AI assistant — because an owner who can debug their own server is as likely to press it as one who cannot.
+Decision: A new root agent, `system-agents/diagnostics/`, runs on `/run/mos-diagnostics-agent/agent.sock` under `root:mos-agent` with mode `2770`. It exposes status and one `collect` operation, and that operation takes **no request body**. The collector list — MOS unit journals, `mos-*` container logs, and fixed host facts — is compiled into `agent-core.cjs`. Suite Manager merges the result with what only it knows, redacts by exact value, and serves it from `GET /suite-manager/api/support/bundle` as one `text/plain` attachment. Settings leads with a **When something is not working** panel that is deliberately not behind Developer mode. Its copy names three readers — the owner, someone they ask, an AI assistant — because an owner who can debug their own server is as likely to press it as one who cannot.
 
 Reason: The support flow this exists for is an owner who cannot describe what is wrong being told "open Settings, click this, send me the file", and a maintainer feeding that file to an AI agent. Every part of the design falls out of those two sentences. It is one text file rather than an archive because attaching it is the fragile step and because the reader needs no unpacking step. It leads with a derived `WHAT LOOKS WRONG` summary because a raw journal dump cannot be read by a person in a hurry or by a model with a context window. Healthy units and containers contribute a status line and a forty-line tail while troubled ones get four hundred, so a bundle from a working machine is small and a bundle from a broken one spends its budget on the broken part.
 
@@ -1207,7 +1287,7 @@ Consequences:
 
 - Unknown manifest fields are ignored, never fatal, at every level, and projections copy known fields only, so unknown fields can never leak into runtime projections. A unit test fails if a closed allow-list is reintroduced.
 - Contract amendments are optional additive fields gated by `minimumMosVersion`; changing an existing field's meaning requires a new manifest generation. The amendment policy binds agents via `AGENTS.md`.
-- The template grammar is part of the contract: `${config.*}`, `${secret.*}`, `${app.host|scheme|publicUrl}`, `${owner.name|email}` (setup defaults only), `${import.*}`/`${export.*}` (capability areas only). Every reference is validated against declared fields; unknown namespaces are errors and the namespace space is reserved for future providers such as `${smtp.*}`. Strings not shaped like a lowercase `${namespace.path}` reference pass through as literals.
+- The template grammar is part of the contract: `${config.*}`, `${secret.*}`, `${app.host|scheme|publicUrl}`, `${owner.name|email}` (setup defaults only), `${import.*}`/`${export.*}` (capability areas only). Every reference is validated against declared fields; unknown namespaces are errors and the namespace space is reserved for future providers. Two have been added since, both resolved only in service env at materialize time: `${smtp.*}` (the owner's email relay) and `${ai.*}` (the AI service the owner chose for that app, where a variable reading a value MOS does not have is left out). Strings not shaped like a lowercase `${namespace.path}` reference pass through as literals.
 - The capability system (`role`, `exports`, `integrations`, `configTargets`, `usefulness`), `homepage.widget`, and `routes[].internalIcalBridge` are declared provisional and sit outside the locked baseline until more real relationships shape them.
 - Locked-shape corrections shipped with the lock: `catalog.replaces` is an array of product names; `catalog.complexity` is removed entirely — rating apps on a complexity scale contradicts the "everything is simple" story the platform exists to deliver, and `resourceHint` plus install-duration copy carry the factual remainder; `routes[].port`, service `depends_on`, top-level `onboarding.steps`, the unused `select` field type, and other dead metadata are out of the contract; catalog screenshots must ship inside the package (no third-party fetches while browsing); official packages get the same named-volume-only enforcement external packages always had; the health probe hostname must name a declared service.
 - Bind mounts, host networking, device passthrough, privileged containers, raw proxy directives, scripted guides, and SSO wiring stay out of the manifest permanently; a free-form uninterpreted manifest object was considered and rejected because the open-world rule already provides the escape hatch with versioned semantics.
@@ -1309,7 +1389,7 @@ Consequences:
 - Owner env secrets live in the same per-instance secret directory as config secrets, under `env.<service>.<NAME>.secret`, so the uninstall cleanup that removes the instance directory already covers them. Roadmap **I7**'s redacted diagnostics bundle must read them through `AppPackageService.ownerEnvWithSecrets` to redact by value, not only `getAppConfig`.
 - A hidden value submitted without one means "keep the stored one". Opening the dialog and pressing Save must never destroy a secret the owner cannot retype, which is why the model is rows rather than a text blob.
 - The editor lives in the per-app configuration dialog, inside an `AdvancedPanel`, not in the read-only panel on the detail page: that panel is inert diagnostics owners are learning is safe to open, and a `<details>` alone cannot own a save → apply → verify → rollback state machine. The dialog's own **Settings** menu item is unconditional; only the editor within it is gated.
-- A published privacy assessment describes an app as MOS ships it. An instance with owner env carries one scoped line on its posture panel saying so. It is a fact about the owner's own data, so it is not gated behind technical controls.
+- A published privacy assessment describes an app as MOS ships it. An instance with owner env carries one scoped line on its posture panel saying so. It is a fact about the owner's own data, so it is not gated behind developer mode.
 - The editor appears before install too, but empty and with no stored values: an OAuth redirect URI has to match a URL that does not exist until the app is running, so the values people actually reach for here cannot be collected before install even in principle.
 
 ## 2026-08-30: An App Is Configured In One Dialog, And What Was Asked For At Install Becomes A Fact Afterwards
@@ -1330,7 +1410,7 @@ Consequences:
 
 ## 2026-08-30: Technical Surface In Suite Manager Is Opt-In, Owner-Scoped, And Bounded To What MOS Already Generated
 
-Decision: the default Suite Manager view shows nothing an ordinary owner cannot act on. Every technical surface renders through one shared `AdvancedPanel` in `suite-manager/frontend/src/components/ui.tsx`, which decides its own visibility from a required `reveal` prop: `technical-mode` renders nothing at all — no markup, nothing in the accessibility tree — unless the owner has switched on **Settings → Technical controls**, and `on-failure` renders for everyone but is legal only where the surrounding UI is already reporting that something went wrong. The preference is stored server-side per owner in `owner_preferences` and rides on the signed-in `setup/status` payload, so it is known before the first paint and does not depend on which browser the owner happens to be using. What is allowed behind the gate is bounded to facts MOS already generated and overrides the owner owns; it is never where a feature lands because its UI was not finished.
+Decision: the default Suite Manager view shows nothing an ordinary owner cannot act on. Every technical surface renders through one shared `AdvancedPanel` in `suite-manager/frontend/src/components/ui.tsx`, which decides its own visibility from a required `reveal` prop: `technical-mode` renders nothing at all — no markup, nothing in the accessibility tree — unless the owner has switched on **Settings → Developer mode**, and `on-failure` renders for everyone but is legal only where the surrounding UI is already reporting that something went wrong. The preference is stored server-side per owner in `owner_preferences` and rides on the signed-in `setup/status` payload, so it is known before the first paint and does not depend on which browser the owner happens to be using. What is allowed behind the gate is bounded to facts MOS already generated and overrides the owner owns; it is never where a feature lands because its UI was not finished.
 
 Reason: eight hand-rolled `Advanced details` disclosures put package ids, digests, ports, volume names, generated configuration and raw container logs in front of every owner, on healthy screens, with no way to tell which of it they were allowed to ignore — the TrueNAS and Proxmox failure this product exists to avoid. Gating at the component rather than at each call site is the whole design: a screen never writes `enabled ? … : null`, so a new advanced surface gets its gating for free and cannot leak because an author forgot. A device-local toggle was rejected because it would make the visibility of the escape hatch depend on the browser, which makes every support conversation ambiguous.
 
@@ -1398,3 +1478,36 @@ Consequences:
 - A package published outside the official catalog may carry the same folder under the same rule.
 - What an app needs from the suite is added to core as a generic capability (a fresh browser, generated files, a named screenshot), never as a branch on an app id.
 - Which app a public-site screenshot shows is volunteered by the app modules (`showcase`), so core holds no list of favourite apps either.
+
+## 2026-11-18: AI Assistants Reach MOS Through One Gateway, And A Tool's Reviewed Kind Decides What Runs
+
+Decision: MOS exposes MCP tools to AI assistants through a single gateway inside Suite Manager, served at `/ai/mcp` on the suite address and offered only over HTTPS. Tools come from apps that declare them under `exports` with type `mcp-server`, by service and path, never by URL, and from MOS itself as the source "Suite Manager". The reviewed manifest gives every tool a kind: `read`, `add`, `change`, `serious` or `destructive`. Each assistant has its own token and one level per app: Off, See (read tools run) or See and do (add and change tools run too). Single tools can be allowed or blocked as exceptions, and apps without a level follow the assistant's default, which starts as Off. Serious and destructive tools are never offered. Nothing waits for the owner's approval: a tool that would need it is not offered at all. Every call is decided at one point in the gateway, which answers allow or refuse today. Routes into the gateway are interchangeable: the MCP address with a bearer token first, an outbound tunnel such as OpenAI's Secure MCP Tunnel next, both landing on the same decision.
+
+Reason: AI clients do not reliably ask before writing: ChatGPT wrote without any prompt in testing, and Claude and Gemini let users switch prompts off. App tokens such as Memos access tokens carry their owner's full power, and an MCP server's own annotations are self-declared, so the boundary has to be one MOS enforces per call, against a kind the package review fixed. A grant per tool and per assistant was rejected because its switches multiply with every app and every assistant. An approval queue was rejected for now because approvals an owner sees many times a day get clicked without reading. Running the gateway inside Suite Manager reuses its store, secrets, lifecycle and in-process access to MOS operations. A separate service would have needed a second machine-auth channel into Suite Manager and Docker network membership, which does not survive an app stop or a gateway restart.
+
+Consequences:
+
+- `exports` stays a provisional area: an `mcp-server` export needs no manifest generation change and no `minimumMosVersion` bump. The export holds only how MOS reaches the server; the tools and their kinds live in `ai-tools.json` beside the manifest, which the package digest and catalog signature cover. The manifest describes the app, not each of its features. An app update that starts offering tools asks consent through the `ai-tools` permission.
+- The gateway reaches an app on its own loopback port, so a manifest cannot point it at another host, another app or the network.
+- An app with no MCP server of its own ships one as a package service, as Paperless-ngx does. The host publishes that service on loopback for Suite Manager even though no route reaches it. Its `auth.kind` is `package-secret`: MOS presents a key it generated at install, so the owner pastes no token, and the service signs in to its app with credentials the package already holds. An app with its own sign-in and its own MCP server, like Memos, keeps `owner-token`.
+- A manifest can fix arguments by path (`fixed`), so a tool cannot reach further than its kind says: Memos' new notes are always private, and its edits change text only.
+- An assistant makes at most 30 changes an hour; further changes are refused and logged.
+- A tool is pinned by a hash of its name, description, input schema and annotations the first time MOS sees it. A tool whose definition changes is refused for every assistant until the owner accepts the change.
+- Tool results are wrapped as untrusted data. The activity log records the assistant, tool, app, outcome and duration, never arguments or content. It keeps 90 days, outlives a removed assistant and is backed up.
+- Assistant token hashes and app tokens live in Suite Manager's state and are backed up, so a restored suite keeps its assistants.
+- Adding an "ask the owner" verdict later means one new answer at the gateway's decision point and a queue to show it in, with no change to how levels and kinds are stored.
+- ChatGPT connects through OpenAI's tunnel client (`tunnel-client-runtime`, pinned by digest), which the app agent runs as `mos-ai-tunnel.service` only while ChatGPT is connected. It polls OpenAI outbound, so nothing at home is opened. It runs with host networking, read-only, with no capabilities, so it reaches Suite Manager on loopback whatever the suite address. The gateway accepts a request without HTTPS only when Caddy did not forward it and it arrived on loopback. Its Harpoon feature is off: no OAuth discovery, no targets, only the main channel. The tunnel is one assistant whose token it presents as `X-MOS-Gateway-Key`. The tunnel ID and keys are backed up with Suite Manager, but the running copy and the enabled unit belong to the machine, so a server restored from the backup keeps the tunnel off until the owner turns it on, and two servers never answer for one tunnel.
+
+## 2026-11-19: An AI Changes The Dashboard Through A Model, And Every Dashboard Change Is A Checkpoint
+
+Decision: Suite Manager offers the Homepage dashboard to an AI as a model of groups and tiles, never as YAML. The AI reads it with `dashboard_get` and changes it with `dashboard_change`, a list of operations (move, edit, add or remove a link, add, rename, move or remove a group, set a group's layout, set the title) applied all or nothing. Suite Manager applies them to the files with the YAML document API and hands the result to the Homepage agent, which validates and writes the services and settings in one transaction. Every applied dashboard change, from the AI, the Customize editor, a guided add or an app install, is kept as a checkpoint of the four editable files with who made it and what it did. MOS keeps the 20 most recent; the owner restores or deletes them under Customize → History.
+
+Reason: YAML is as fragile for an AI as for an owner, and the `mos:` metadata on a tile drives app tiles and Caddy routes, so a model that cannot express a broken file or a new public address is safer than validating free text. A batch per request makes one request one undoable step. Checkpoints of whole files were chosen over a change log or Git: the files are a few kilobytes, a restore is one validated apply, and nothing has to replay.
+
+Consequences:
+
+- App tiles follow the app lifecycle: an AI can move and rename them but not remove or re-point them, and a restore drops tiles of apps uninstalled since and keeps tiles of apps installed since.
+- An AI cannot create, remove or re-address a home service, and a restore that would bring one back waits for the owner to confirm the addresses it reopens.
+- A restore is itself a checkpoint, so it can be undone. The checkpoint that is the current dashboard cannot be deleted.
+- The first recorded change keeps a checkpoint of the dashboard as it was before, so it can be undone too.
+- The privacy page lists AI assistants among the destinations that exist only if the owner connects one.

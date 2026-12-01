@@ -2,8 +2,10 @@
 // content: a package's e2e/ folder never ships and never changes its digest.
 import { expect } from '@playwright/test';
 
-const adminEmail = (env) => env.read('MOS_E2E_IMMICH_EMAIL', env.owner.email);
-const adminPassword = (env) => env.read('MOS_E2E_IMMICH_PASSWORD', 'immich-test-password');
+// Not the owner's address, so an account command that took the owner's email instead would fail the journey.
+const adminEmail = (env) => env.read('MOS_E2E_IMMICH_EMAIL', `photos-${env.owner.email}`);
+// The password is the random one the install typed, kept in run state.
+const adminPassword = (state) => state.accountPassword;
 const PHOTO_COLOURS = ['#2f7d4a', '#b4233c', '#1f5fbf'];
 
 // The web client's own API, called with its own session.
@@ -16,16 +18,6 @@ function api(page, path, { body, method = 'GET' } = {}) {
     });
     return { body: await response.json().catch(() => null), status: response.status };
   }, { body, method, path });
-}
-
-async function register(page, env) {
-  await page.getByRole('link', { name: 'Getting Started' }).click();
-  await page.getByRole('textbox', { name: 'Admin Email' }).fill(adminEmail(env));
-  await page.getByRole('textbox', { exact: true, name: 'Admin Password' }).fill(adminPassword(env));
-  await page.getByRole('textbox', { name: 'Confirm Admin Password' }).fill(adminPassword(env));
-  await page.getByRole('textbox', { name: 'Name' }).fill(env.owner.name);
-  await page.getByRole('button', { name: 'Sign up' }).click();
-  await expect(page).toHaveURL(/\/auth\/login/u, { timeout: 30000 });
 }
 
 // Theme, language, privacy and the mobile app, each step's button naming the
@@ -43,15 +35,14 @@ async function finishOnboarding(page) {
   await expect(page).toHaveURL(/\/photos/u, { timeout: 30000 });
 }
 
-async function signIn(page, env, { firstVisit }) {
+async function signIn(page, env, state, { firstVisit }) {
   await expect(page.locator('body')).toContainText(/Immich|Welcome|Login|Search your photos/iu, { timeout: 90000 });
   if (await page.getByRole('link', { name: 'Getting Started' }).isVisible().catch(() => false)) {
-    if (!firstVisit) throw new Error('Immich is back at first-run setup, so its database did not survive.');
-    await register(page, env);
+    throw new Error(firstVisit ? 'Immich offered its own sign-up, so MOS did not create the administrator.' : 'Immich is back at first-run setup, so its database did not survive.');
   }
   if (/\/auth\/login/u.test(page.url())) {
     await page.getByRole('textbox', { name: 'Email' }).fill(adminEmail(env));
-    await page.getByRole('textbox', { name: 'Password' }).fill(adminPassword(env));
+    await page.getByRole('textbox', { name: 'Password' }).fill(adminPassword(state));
     await page.getByRole('button', { name: 'Login' }).click();
     await expect(page).not.toHaveURL(/\/auth\/login/u, { timeout: 30000 });
   }
@@ -79,7 +70,6 @@ async function drivePhotoFound(page, name) {
 
 export default {
   setupValue({ env, field }) {
-    if (field.id === 'adminPassword' || /password/iu.test(field.label || '')) return adminPassword(env);
     if (field.id === 'adminEmail' || /email/iu.test(field.label || '')) return adminEmail(env);
     return null;
   },
@@ -89,8 +79,13 @@ export default {
     return [page.getByRole('meter', { name: 'Storage space' }), page.getByText(/GiB of .* GiB used/u)];
   },
 
-  secrets({ env }) {
-    return [{ label: 'admin password', value: adminPassword(env) }];
+  // Whether the app accepts this password, asked the way its own clients sign in.
+  async signsIn({ env, password, request, url }) {
+    return (await request.post(new URL('/api/auth/login', url).toString(), { data: { email: adminEmail(env), password } })).ok();
+  },
+
+  secrets({ state }) {
+    return [{ label: 'admin password', value: adminPassword(state) }];
   },
 
   async landed({ page }) {
@@ -98,7 +93,7 @@ export default {
   },
 
   async journey({ drive, env, make, page, shot, state, step, url }) {
-    await step('register the admin and sign in', () => signIn(page, env, { firstVisit: true }));
+    await step('sign in as the administrator MOS created', () => signIn(page, env, state, { firstVisit: true }));
     const stamp = Date.now().toString(36);
     const files = [];
     for (const [index, colour] of PHOTO_COLOURS.entries()) {
@@ -143,7 +138,7 @@ export default {
 
   async verify({ env, page, shot, state, step, url }) {
     if (!state.stamp) throw new Error('Immich verify needs the photos its journey uploaded (run app:immich first, or carry it in with --continue).');
-    await step('sign in', () => signIn(page, env, { firstVisit: false }));
+    await step('sign in', () => signIn(page, env, state, { firstVisit: false }));
     await step('the photos, their files and the album are still there', async () => {
       const photos = await photosFrom(page, state.stamp);
       expect(photos.length, 'every uploaded photo').toBe(state.photos);

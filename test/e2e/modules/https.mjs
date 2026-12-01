@@ -5,11 +5,19 @@ import { ensureOwnerSession } from '../support/auth.mjs';
 import { redact } from '../support/env.mjs';
 import { openSuiteManager } from '../support/navigation.mjs';
 
+const STALL_LIMIT_MS = 10 * 60 * 1000;
+
+// Changes whenever the move gets further, so a full suite rebuilding app after app is never cut off.
+function progressMark(change) {
+  return JSON.stringify([change?.status, change?.stage, change?.live?.apps?.queue?.map((entry) => entry.state)]);
+}
+
 // A change of address answers 202 and runs on while the web server restarts
 // under the browser's connection, so the outcome is read from the status — first
 // through the door the test is on, then through the new name once it serves.
 async function waitForAddressChange(page, env) {
-  const deadline = Date.now() + 10 * 60 * 1000;
+  let deadline = Date.now() + STALL_LIMIT_MS;
+  let mark = '';
   const homeUrl = `https://home.${env.dns01BaseDomain}/`;
   let lastStatus = null;
   while (Date.now() < deadline) {
@@ -18,6 +26,10 @@ async function waitForAddressChange(page, env) {
       if (lastStatus?.lastChange?.status && lastStatus.lastChange.status !== 'applying') break;
     }
     const change = lastStatus?.lastChange;
+    if (progressMark(change) !== mark) {
+      mark = progressMark(change);
+      deadline = Date.now() + STALL_LIMIT_MS;
+    }
     if (change?.status === 'failed') {
       throw new Error(`The address change failed with token ${redact(env.cloudflareApiToken)}: ${change.errorCode || 'unknown'}${change.diagnostics ? `\n${change.diagnostics}` : ''}`);
     }
@@ -28,7 +40,7 @@ async function waitForAddressChange(page, env) {
   }
   const change = lastStatus?.lastChange;
   const lastState = change ? `${change.status}${change.stage ? ` (${change.stage})` : ''}${change.errorCode ? ` (${change.errorCode})` : ''}` : 'unavailable';
-  throw new Error(`The address change did not finish with token ${redact(env.cloudflareApiToken)}. Last status: ${lastState}`);
+  throw new Error(`The address change made no progress for ${STALL_LIMIT_MS / 60000} minutes with token ${redact(env.cloudflareApiToken)}. Last status: ${lastState}`);
 }
 
 async function gotoAppliedHome(page, homeUrl) {
@@ -62,11 +74,15 @@ export async function dns01(ctx) {
     return;
   }
 
-  await page.locator('#set-address').getByRole('button', { name: /^(Edit|Use your own domain)$/u }).click();
-  await page.getByLabel('Base domain').fill(env.dns01BaseDomain);
-  await page.getByLabel('Certificate contact email').fill(env.dns01AcmeEmail);
-  await page.getByLabel('Cloudflare API token').fill(env.cloudflareApiToken);
-  await page.getByRole('button', { name: 'Move my suite to this domain' }).click();
+  // A move already running, such as one a cut-off run started, is waited for rather than started again.
+  if (status.lastChange?.status !== 'applying') {
+    await page.locator('#set-address').getByRole('button', { name: /^(Edit|Use your own domain)$/u }).click();
+    await page.getByLabel('Base domain').fill(env.dns01BaseDomain);
+    await page.getByLabel('Certificate contact email').fill(env.dns01AcmeEmail);
+    await page.getByLabel('Cloudflare API token').fill(env.cloudflareApiToken);
+    await page.getByRole('button', { name: 'Move my suite to this domain' }).click();
+    await expect(page.locator('#set-address').getByText(/^Moving your suite to |^Waiting for /u), 'the move should show its progress in the address panel').toBeVisible({ timeout: 60000 });
+  }
   const homeUrl = await waitForAddressChange(page, env);
   expect(homeUrl).toContain(`home.${env.dns01BaseDomain}`);
 

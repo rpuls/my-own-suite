@@ -1,12 +1,13 @@
 import { useEffect, useState } from 'react';
 
 import { ActionMenu, AdvancedPanel, AppConnect, Dialog, Icon, Notice, Rows, TextInput, Tooltip } from '../../components/ui';
+import { AiAppAccess } from '../settings/ai/AiAppAccess';
 import { AppConfigDialog, ownerDefault } from './AppConfigDialog';
 import { DriveChoice, driveFoldersLine, folderList, useDriveChoice } from './DriveChoice';
 import { openStorageSettings, STORAGE_SETTINGS_PATH } from '../../lib/navigation';
 import { appDriveNotice, pausedByDrive, useStorage } from '../storage/model';
 import { PrivacyChangeRow, PrivacyFactsTile, PrivacyPostureDialog } from './PrivacyPosture';
-import { ProgressSteps } from './ProgressSteps';
+import { ProgressSteps } from '../../components/ProgressSteps';
 import { isNotAssessed } from './privacy-posture';
 import type { Owner } from '../setup/types';
 import { jsonResponse, postJson } from '../../lib/api';
@@ -160,7 +161,7 @@ export function AppDetail({
   installError: string;
   installSteps: InstallStep[];
   onClose: () => void;
-  onInstall: (app: AppPackageSummary, options?: { config?: Record<string, string>; drive?: string | null; showOnHomepage?: boolean }) => void;
+  onInstall: (app: AppPackageSummary, options?: { account?: { password: string }; config?: Record<string, string>; drive?: string | null; showOnHomepage?: boolean }) => void;
   onLifecycle: (app: AppPackageSummary, action: 'enable' | 'restart' | 'stop' | 'uninstall') => void;
   onConnect: (connection: NonNullable<AppPackageSummary['compatibility']>['connections'][number]) => void;
   onGuideStatus: (app: AppPackageSummary, status: 'viewed' | 'completed' | 'skipped') => void;
@@ -209,6 +210,7 @@ export function AppDetail({
   const homepageAvailable = hasHomepageContribution(app);
   const primaryDestination = hasPrimaryAppDestination(app);
   const disabled = app.instance?.status === 'disabled';
+  const waitingForSignIn = app.instance?.awaitingAccount === true && !disabled;
   const url = app.publicUrl;
   const screenshots = app.catalog.screenshots;
   const cover = screenshots[0];
@@ -306,7 +308,7 @@ export function AppDetail({
 
   // The dialog hands over what the owner filled in and closes; progress belongs
   // on the detail page behind it, where it stays visible for the whole install.
-  function submitInstall(options: { config: Record<string, string>; drive: string | null; showOnHomepage: boolean }) {
+  function submitInstall(options: { account?: { password: string }; config: Record<string, string>; drive: string | null; showOnHomepage: boolean }) {
     setConfigOpen(false);
     onInstall(app, options);
   }
@@ -375,11 +377,11 @@ export function AppDetail({
             hero never scrolls, so these stay reachable however far down the
             owner has read. */}
         <div className="suite-app-action-bar">
-          {updateWaiting ? <>
+          {waitingForSignIn ? <button className="mos-btn mos-btn-primary" disabled={installing} onClick={() => setConfigOpen(true)} type="button">{installing ? "Setting up..." : "Choose your sign-in"}</button> : updateWaiting ? <>
             <button className="mos-btn mos-btn-primary" disabled={comparisonLoading || updateRunning} onClick={() => void prepareUpdate()} type="button">{updateRunning ? 'Updating...' : comparisonLoading ? 'Checking update...' : 'Review update'}</button>
             {primaryDestination ? <a className="mos-btn mos-btn-secondary" href={url}>Open {app.name}</a> : null}
           </> : ready && primaryDestination ? <a className="mos-btn mos-btn-primary" href={url}>Open {app.name}</a> : ready && isCompanionApp(app) && installedCompatiblePeers.length ? <button className="mos-btn mos-btn-primary" onClick={() => onSelect(installedCompatiblePeers[0]!)} type="button">View compatible app</button> : ready && isCompanionApp(app) ? <button className="mos-btn mos-btn-primary" disabled type="button">Install compatible app</button> : disabled ? <button className="mos-btn mos-btn-primary" disabled={installing} onClick={() => onLifecycle(app, 'enable')} type="button">{installing ? 'Starting...' : 'Start'}</button> : incomplete ? <InstallButton disabled={installing} installing={installing} label="Finish install" onClick={() => onInstall(app, { showOnHomepage: resumeHomepage })} unmet={app.unmetRequirements} /> : <InstallButton disabled={!app.validation.valid || installing} installing={installing} onClick={() => setConfigOpen(true)} unmet={app.unmetRequirements} />}
-          {ready && hasGuide(app) && !guideCompleted ? <button className="mos-btn mos-btn-secondary" disabled={guideUpdating} onClick={openGuide} type="button">{guideStatusLabel(app)}</button> : null}
+          {ready && !waitingForSignIn && hasGuide(app) && !guideCompleted ? <button className="mos-btn mos-btn-secondary" disabled={guideUpdating} onClick={openGuide} type="button">{guideStatusLabel(app)}</button> : null}
           <span className="suite-app-action-spacer" />
           {maintenanceActions.length ? <ActionMenu ariaLabel="More app actions" disabled={installing || guideUpdating || updateRunning} items={maintenanceActions} /> : null}
           {confirmUninstall ? <Dialog
@@ -589,6 +591,8 @@ export function AppDetail({
           </div>
         </section> : null}
 
+        {app.instance ? <AiAppAccess packageId={app.id} /> : null}
+
         {(Object.keys(app.catalog.links).length || related.length) ? <section className="suite-app-detail-section">
           <h3>Links and related apps</h3>
           {Object.keys(app.catalog.links).length ? <div className="suite-app-link-row">
@@ -607,7 +611,7 @@ export function AppDetail({
       // A published assessment describes the app as MOS ships it. Owner-set
       // environment can change what leaves the server, so an instance that has
       // any says so — a fact about this owner's own data, which is why it is not
-      // behind technical controls.
+      // behind developer mode.
       overrideNotice={ownerEnv.length ? 'You have changed this app’s configuration. The assessment below describes it as MOS ships it.' : null}
       appVersion={app.appVersion}
       packageId={app.id}
@@ -615,6 +619,8 @@ export function AppDetail({
       sourceLabel={app.source ? app.source.publisher || appSourceLabel(app.source.repository) : null}
     /> : null}
     {configOpen ? <AppConfigDialog
+      account={app.account && (!app.instance || app.instance.awaitingAccount) ? app.account : null}
+      resetRules={app.account?.reset && ready && app.instance && !app.instance.awaitingAccount ? app.account : null}
       appName={app.name}
       config={app.instance?.config || []}
       entries={ownerEnv}
@@ -628,7 +634,7 @@ export function AppDetail({
       onSaved={onUpdated}
       owner={owner}
       packageId={app.id}
-      running={ready}
+      running={ready && !app.instance?.awaitingAccount}
       service={app.routes[0]?.service || app.services[0]?.id || app.id}
       storage={app.storage}
       webAddress={appAddress(app)}

@@ -142,6 +142,15 @@ const { renderBootstrapPlan } = require('../../scripts/installers/bootstrap-cont
 //
 // Moved 2026-10-27, all four: Suite Manager's unit swaps in the new pages as it starts
 // (ExecStartPre), so pages never run ahead of the server during an update. No `echo` line changed.
+//
+// Moved 2026-11-16, all four: Caddy 2.11.9, so the `docker image rm` line names the
+// caddy:2.11.9-builder image and digest. That one line; no `echo` line changed.
+//
+// Moved 2026-11-19, all four: the installer writes the ChatGPT tunnel's unit, left
+// disabled until the owner connects ChatGPT. No `echo` line changed.
+//
+// Moved 2026-11-30, all four: the apt line gained cifs-utils and exfatprogs, which the
+// reconciler already installed, and two units LimitCORE=0. No `echo` line changed.
 
 function digest(value) {
   return crypto.createHash('sha256').update(value, 'utf8').digest('hex');
@@ -149,19 +158,19 @@ function digest(value) {
 
 const lockedRenderings = [
   {
-    digest: '3fa4ba380c9e1aa178a2efd84e0368df97e180a49bbc9729cdf8d17af910b42c',
+    digest: '7ae1b86c31cf2b7c0cfef96ba06dc69addf1835e81b947558ef7bb1188630e95',
     input: { frontDoor: 'public-vps', publicIpv4: '203.0.113.10' },
     name: 'the public VPS one-line installer',
     output: 'sshBootstrap',
   },
   {
-    digest: '71a4516cb39f048f4254c0ad14de9f45d093e55d580fabd3c51b76cf122e8988',
+    digest: 'f103052c74836cc37dda4011879a0145b03229fd8c2e5534a9ade3feb3f8afc5',
     input: { frontDoor: 'public-vps', publicIpv4: '203.0.113.10' },
     name: 'the public VPS cloud-init payload',
     output: 'cloudInit',
   },
   {
-    digest: 'be886aada9f4199fc8e81bd7acc4644d549e81d1d458be958fcb02ad73363aa7',
+    digest: '0ceb1aff704d48fa853e4111f21ea65aea394350cef64bc583fea9297c9c11f4',
     input: { frontDoor: 'cloud-init', publicIpv4: '203.0.113.10' },
     name: 'the cloud-init front door',
     output: 'cloudInit',
@@ -171,8 +180,9 @@ const lockedRenderings = [
     // `renderPublicCloudCaddyfile()`, so a change to the local Caddyfile lands
     // here and nowhere else in this list. Moved for the Easy Door site block
     // and for its install id; nothing the installer prints changed either time.
-    // All four moved for the drive coldplug at the end of the bootstrap, which prints nothing.
-    digest: '916b85b69f491f5f5946aed0277b7500ddcdb43ba8057b29afa654076e6518c7',
+    // All four moved for the drive coldplug at the end of the bootstrap, and for the
+    // unavailable page's light theme; neither prints anything.
+    digest: '853bbc33189213ebca2384c3a0a7254d722c8cdb4b59a5aa7fef21e57d7db1fb',
     input: {},
     name: 'the default SSH bootstrap',
     output: 'sshBootstrap',

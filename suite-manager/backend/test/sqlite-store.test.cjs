@@ -51,6 +51,13 @@ test('fresh state creates the SQLite schema and records every migration', async 
 
   assert.deepEqual(tables, [
     'address_changes',
+    'ai_activity',
+    'ai_app_levels',
+    'ai_clients',
+    'ai_service_apps',
+    'ai_services',
+    'ai_tool_exceptions',
+    'ai_tool_pins',
     'app_instance_config',
     'app_instance_env',
     'app_instance_folders',
@@ -60,6 +67,7 @@ test('fresh state creates the SQLite schema and records every migration', async 
     'app_integrations',
     'app_operations',
     'app_sources',
+    'homepage_checkpoints',
     'homepage_operations',
     'homepage_revisions',
     'known_browsers',
@@ -289,6 +297,12 @@ test('an existing version-one database receives the named HTTPS migration', asyn
     'suite-address-changes',
     'session-expiry',
     'app-instance-folders',
+    'ai-connections',
+    'homepage-checkpoints',
+    'ai-activity-repeats',
+    'ai-services',
+    'ai-client-issued-url',
+    'app-awaiting-account',
   ]);
   upgraded.close();
 });

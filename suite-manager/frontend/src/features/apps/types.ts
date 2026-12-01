@@ -1,5 +1,5 @@
 import type { InstanceConfigEntry, OwnerEnvEntry, SetupField } from './AppConfigDialog';
-import type { ProgressStep } from './ProgressSteps';
+import type { ProgressStep } from '../../components/ProgressSteps';
 import type { PrivacyAdvisory, PrivacyReviewSummary } from './privacy-posture';
 
 // What one service needs. The resting pair is always present when the package
@@ -23,7 +23,21 @@ type CatalogMetadata = {
   tags: string[];
 };
 
-export type CatalogStatus = { advisories?: { error: { code: string; message: string } | null; fetchedAt: string | null; freshness: 'fresh' | 'stale' | 'unavailable'; revision: string | null }; error: { code: string; message: string } | null; fetchedAt: string | null; freshness: 'fresh' | 'stale' | 'unavailable'; ref: string | null; repository: string; revision: string | null };
+// `fetchedAt` is the last check that succeeded, `checkedAt` the last one tried,
+// and `changedAt` when this server first read the revision it holds.
+export type CatalogStatus = {
+  advisories?: { count?: number | null; error: { code: string; message: string } | null; fetchedAt: string | null; freshness: 'fresh' | 'stale' | 'unavailable'; revision: string | null };
+  changedAt: string | null;
+  checkedAt: string | null;
+  error: { at: string | null; code: string; failures: number; message: string; retryAt: string | null; step: string } | null;
+  fetchedAt: string | null;
+  freshness: 'fresh' | 'stale' | 'unavailable';
+  nextCheckAt: string | null;
+  packageCount: number | null;
+  ref: string | null;
+  repository: string;
+  revision: string | null;
+};
 
 type CatalogUpdate = {
   // A checkout candidate has no fetched revision of its own, so `sourceRevision` is
@@ -108,6 +122,8 @@ export type AppPackageSummary = {
   // Where the installed app is really served; empty when nothing answers yet.
   publicUrl: string;
   instance: {
+    // Installed, but its first administrator does not exist yet, so its address shows the holding page.
+    awaitingAccount?: boolean;
     config?: InstanceConfigEntry[];
     enabled: boolean;
     // Environment variables the owner set on this instance, never the package.
@@ -165,6 +181,8 @@ export type AppPackageSummary = {
   routes: Array<{ host: string; kind: 'web' | 'api'; service: string }>;
   role: 'standalone' | 'capability-provider' | string;
   services: Array<{ dockerfile: string | null; id: string; internalPort: number | null; requires: ServiceRequires | null; volumes: string[] }>;
+  // Present when MOS creates the app's first administrator; the install form asks for its password.
+  account?: { maxBytes: number | null; minLength: number; reset: boolean; usernameField: string | null; usernamePattern: string | null } | null;
   setup: { fieldCount: number; fields: SetupField[] };
   storage: AppStorage | null;
   summary: string;
@@ -208,7 +226,7 @@ export type ExternalResolveResponse = {
   source: ExternalSourceCoordinates;
 };
 
-export type InstallStep = ProgressStep & { id: 'prepare' | 'runtime' | 'address' | 'homepage' | 'ready' };
+export type InstallStep = ProgressStep & { id: 'prepare' | 'runtime' | 'account' | 'address' | 'homepage' | 'ready' };
 
 export type UpdateStep = ProgressStep & { id: 'check' | 'build' | 'switch' | 'finish' };
 

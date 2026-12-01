@@ -77,3 +77,13 @@ test('a kit from a machine that asks for a password at startup says so', () => {
   assert.match(kit, /takes the key above instead/u);
   assert.doesNotMatch(kit, /never asks you for anything/u);
 });
+
+test('a shared folder is named by its server, share, folder and user, never its password', () => {
+  const kit = recoveryKitText({
+    destinations: [{ folder: 'home-server', kind: 'share', label: 'NAS backups', password: 'nas-secret', server: '192.168.1.20', share: 'My Backups', username: 'mos-backup' }],
+    hostname: 'mos-home',
+    key: KEY,
+  });
+  for (const fact of ['NAS backups', '192.168.1.20', 'My Backups', 'home-server', 'mos-backup', 'add the same shared folder under Settings > Storage']) assert.ok(kit.includes(fact), fact);
+  assert.equal(kit.includes('nas-secret'), false);
+});

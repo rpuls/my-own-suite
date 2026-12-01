@@ -13,10 +13,10 @@ const {
   validatePrivacyBinding,
 } = require('./package-contracts.cjs');
 const { declaredHostRequirements, unmetHostRequirements } = require('./host-requirements.cjs');
+const { describeDropped, droppedItems, reshapedFields } = require('./retired-items.cjs');
 
 function equal(left, right) { return stableJson(left) === stableJson(right); }
 function fields(manifest) { return new Map((manifest.setup?.fields || []).map((field) => [field.id, field])); }
-function volumes(manifest) { return new Set(Object.values(manifest.resources?.services || {}).flatMap((service) => service.volumes || [])); }
 
 function privacyFor(packageDir, manifest, packageDigest, source) {
   const unreviewed = { dimensions: null, posture: null, reviewedAt: null, status: 'review-required' };
@@ -109,23 +109,26 @@ function folderChanges(installed, candidateManifest) {
 
 function compareAppPackages({ candidate, installed, platformVersion, agentContractVersion = null, host = {}, minimumMosMet = false, peers = null }) {
   const changes = [];
-  const breakingAreas = new Set();
   const installedFields = fields(installed.manifest);
   const candidateFields = fields(candidate.manifest);
-  for (const [id, field] of installedFields) {
-    const next = candidateFields.get(id);
-    if (!next && field.required) { breakingAreas.add('setup'); changes.push({ area: 'setup', classification: 'operator-action-required', summary: `${field.label || id} is no longer asked for. The value you entered stays stored and the new version will not use it.` }); }
-    else if (next && (field.secret !== next.secret || field.type !== next.type)) { breakingAreas.add('setup'); changes.push({ area: 'setup', classification: 'operator-action-required', summary: `Setup field ${id} changed storage or input type.` }); }
+  // A MOS-reviewed package had every drop checked against its published version before
+  // its catalog was signed. Any other package answers for a drop only by retiring it.
+  const dropsReviewed = candidate.source?.trust === 'mos-reviewed';
+  for (const item of droppedItems(installed.manifest, candidate.manifest)) {
+    changes.push({
+      area: item.kind === 'setup' ? 'setup' : 'volumes',
+      classification: item.retired || dropsReviewed ? 'automatically-handled' : 'operator-action-required',
+      summary: describeDropped(item),
+    });
   }
+  const uncarriedValues = reshapedFields(installed.manifest, candidate.manifest)
+    .map((field) => `The new version stores ${field.label} differently, and MOS cannot carry the value it holds across.`);
   const requiredInput = [];
   for (const [id, field] of candidateFields) {
     if (!installedFields.has(id) && field.required && !field.generated) {
       requiredInput.push({ id, label: field.label, secret: field.secret === true, type: field.type, ...(field.secret !== true && field.default !== undefined ? { default: field.default } : {}) });
       changes.push({ area: 'setup', classification: 'operator-action-required', summary: `New required setup value: ${field.label || id}.` });
     }
-  }
-  for (const volume of volumes(installed.manifest)) {
-    if (!volumes(candidate.manifest).has(volume)) { breakingAreas.add('volumes'); changes.push({ area: 'volumes', classification: 'migration-required', summary: `Persistent volume ${volume} is no longer declared.` }); }
   }
   const added = newStorage(installed, candidate.manifest);
   const storage = added?.required ? added : null;
@@ -145,9 +148,6 @@ function compareAppPackages({ candidate, installed, platformVersion, agentContra
       changes.push({ area, classification: 'automatically-handled', summary: `${area[0].toUpperCase()}${area.slice(1)} declarations changed.` });
     }
   }
-  const declaredBreaking = new Set(candidate.manifest.update?.breakingChanges || []);
-  const undeclaredBreaking = [...breakingAreas].filter((area) => !declaredBreaking.has(area));
-  if (undeclaredBreaking.length) changes.push({ area: 'manifest', classification: 'unsupported', summary: `Breaking changes are not declared for: ${undeclaredBreaking.join(', ')}.` });
   // An update may start needing something this server is not, such as another
   // processor or HTTPS. Refusing here keeps that discovery in the preview
   // instead of in a build that cannot pull its images or an app that cannot work.
@@ -196,9 +196,9 @@ function compareAppPackages({ candidate, installed, platformVersion, agentContra
   // with nothing to talk to. Flags rather than blocks, and only if the update caused it.
   const requirements = unmetRequirements(candidate.manifest, peers);
   const introducesUnmetRequirement = requirements.length > 0 && unmetRequirements(installed.manifest, peers).length === 0;
-  const unsupported = platformErrors.length || !agentReady || undeclaredBreaking.length;
+  const unsupported = platformErrors.length || !agentReady || uncarriedValues.length;
   const ownerAction = requiredInput.length || introducesUnmetRequirement
-    || changes.some((change) => ['migration-required', 'operator-action-required'].includes(change.classification));
+    || changes.some((change) => change.classification === 'operator-action-required');
   const compatibility = unsupported ? 'unsupported' : ownerAction ? 'owner-action-required' : 'compatible';
   const identity = `${installed.packageDigest}:${candidate.packageDigest}`;
   return {
@@ -225,7 +225,7 @@ function compareAppPackages({ candidate, installed, platformVersion, agentContra
       errors: [
         ...platformErrors,
         ...(agentBlocker ? [agentBlocker] : []),
-        ...undeclaredBreaking.map((area) => `Undeclared breaking change: ${area}.`),
+        ...uncarriedValues,
       ],
     },
   };

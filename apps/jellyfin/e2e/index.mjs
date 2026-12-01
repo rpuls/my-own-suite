@@ -3,7 +3,8 @@
 import { expect } from '@playwright/test';
 
 const CLIENT = 'MediaBrowser Client="MOS E2E", Device="Playwright", DeviceId="mos-e2e", Version="1"';
-const adminPassword = (env) => env.read('MOS_E2E_JELLYFIN_PASSWORD', 'jellyfin-test-password');
+// The name comes from the install form's setup values; the password was typed into its sign-in section.
+const signInWith = (setup, state) => ({ ...setup, adminPassword: state.accountPassword });
 
 // Jellyfin's own API from inside its page, signed in as the administrator the
 // package created at install.
@@ -19,10 +20,8 @@ async function api(page, setup, path, { method = 'GET' } = {}) {
   }, { client: CLIENT, method, name: setup.adminName, password: setup.adminPassword, path });
 }
 
-// The package finishes Jellyfin's setup a few seconds after it first answers, and a
-// page opened in between keeps showing the first-run wizard until it is reloaded.
-// The same for a page opened while Jellyfin restarts onto a returning drive, which
-// says "Server Unavailable" until reloaded.
+// A page opened while Jellyfin restarts onto a returning drive says "Server
+// Unavailable" until it is reloaded.
 async function reloadUntil(page, pattern, message) {
   await expect.poll(async () => {
     if (pattern.test(await page.locator('body').innerText().catch(() => ''))) return true;
@@ -58,20 +57,27 @@ async function playsInTheBrowser(page, url, film) {
 }
 
 export default {
+  // A sign-in name to try instead of the owner's email, such as one with `+` or `ø`.
   setupValue({ env, field }) {
-    if (field.id === 'adminPassword' || /password/iu.test(field.label || '')) return adminPassword(env);
-    return null;
+    return field.id === 'adminName' ? env.read('MOS_E2E_JELLYFIN_USERNAME', null) : null;
   },
 
-  secrets({ env }) {
-    return [{ label: 'admin password', value: adminPassword(env) }];
+  // Whether the app accepts this password, asked the way its own clients sign in.
+  async signsIn({ password, request, setup, url }) {
+    const answer = await request.post(new URL('/Users/AuthenticateByName', url).toString(), { data: { Pw: password, Username: setup.adminName }, headers: { Authorization: CLIENT } });
+    return answer.ok();
+  },
+
+  secrets({ state }) {
+    return [{ label: 'admin password', value: state.accountPassword }];
   },
 
   async landed({ page }) {
     await reloadUntil(page, /Jellyfin|Sign In|Favorites/iu, 'Jellyfin should answer');
   },
 
-  async journey({ drive, make, page, setup, shot, state, step, url }) {
+  async journey({ drive, make, page, setup: values, shot, state, step, url }) {
+    const setup = signInWith(values, state);
     await step('sign in as the administrator chosen at install', () => signIn(page, setup));
     await step('the Movies and Series libraries are already there', async () => {
       const libraries = (await api(page, setup, '/Library/VirtualFolders')).body || [];
@@ -99,7 +105,8 @@ export default {
     Object.assign(state, { filmId: film.Id, title });
   },
 
-  async verify({ page, setup, shot, state, step, url }) {
+  async verify({ page, setup: values, shot, state, step, url }) {
+    const setup = signInWith(values, state);
     if (!state.title) throw new Error('Jellyfin verify needs the film its journey put on the drive (run app:jellyfin first, or carry it in with --continue).');
     await step('sign in', () => signIn(page, setup));
     let film;

@@ -1,14 +1,18 @@
 #!/usr/bin/env node
 
+const path = require('node:path');
+
 const { routeTable, serveOnSocket } = require('../lib/agent-server.cjs');
 const { AppAgentCore, AppRuntimeError } = require('./agent-core.cjs');
 const { AppApplyError, SystemAppAdapter } = require('./system-adapter.cjs');
 const { CodedError } = require('../../shared/coded-error.cjs');
+const { AiTunnel, aiTunnelRoutes } = require('./ai-tunnel.cjs');
 const { DriveFiles, filesRoutes } = require('./files.cjs');
 const { StorageError } = require('./storage.cjs');
 
 const socketPath = process.env.MOS_APP_AGENT_SOCKET || '/run/mos-app-agent/agent.sock';
-const adapter = new SystemAppAdapter();
+const SHARE_RECONNECT_INTERVAL_MS = 60_000;
+const adapter = new SystemAppAdapter({ runtimeDir: path.dirname(socketPath) });
 const core = new AppAgentCore(adapter);
 const files = new DriveFiles({ execute: adapter.execute, executeCapture: adapter.executeCapture, registry: adapter.storage.registry });
 
@@ -24,10 +28,15 @@ const server = routeTable({
   'POST /v1/storage/forget': (body) => core.forgetDrive(body),
   'POST /v1/storage/rename': (body) => core.renameStorage(body),
   'POST /v1/storage/format-installer': (body) => core.formatInstallerStick(body),
+  'POST /v1/storage/shares/test': (body) => core.testShare(body),
+  'POST /v1/storage/shares': (body) => core.saveShare(body),
   ...filesRoutes(files),
+  ...aiTunnelRoutes(new AiTunnel({ execute: adapter.execute })),
   'POST /v1/apps/apply': (body) => core.apply(body),
   'POST /v1/apps/address': (body) => core.waitForAddress(body),
   'POST /v1/apps/check-health': (body) => core.checkHealth(body),
+  'POST /v1/apps/claim': (body) => core.claim(body),
+  'POST /v1/apps/ai-token': (body) => core.aiToken(body),
   'POST /v1/apps/connect-network': (body) => core.connectNetwork(body),
   'POST /v1/apps/snapshot': (body) => core.snapshotPackage(body),
   'POST /v1/apps/snapshot-external': (body) => core.snapshotExternalPackage(body),
@@ -60,4 +69,8 @@ adapter.sweepInterruptedPromotions()
   .catch(() => {})
   .then(() => adapter.syncPausedPages())
   .then(() => void files.sweepAll())
-  .then(() => serveOnSocket(server, { name: 'mos-app-agent', socketPath }));
+  .then(() => serveOnSocket(server, { name: 'mos-app-agent', socketPath }))
+  .then(() => {
+    void adapter.reconnectShares();
+    setInterval(() => void adapter.reconnectShares(), SHARE_RECONNECT_INTERVAL_MS);
+  });
