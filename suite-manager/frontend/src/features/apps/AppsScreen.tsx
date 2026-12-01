@@ -158,11 +158,11 @@ export function AppsScreen({ owner }: { owner: Owner }) {
   // Register the pasted repository as an added source. Nothing is installed: the
   // source's apps join the catalog list, and the owner installs from there whenever
   // they like. Managing and removing added sources lives in Settings.
-  async function addExternalSource(repository: string) {
+  async function addExternalSource({ ref, repository }: ExternalSourceCoordinates) {
     setExternalAdding(true);
     setExternalAddError('');
     try {
-      await postJson<{ source: unknown }>('/suite-manager/api/apps/sources', { repository }, 'Unable to add that app source.');
+      await postJson<{ source: unknown }>('/suite-manager/api/apps/sources', { ref, repository }, 'Unable to add that app source.');
       // Clearing the query drops the preview and shows the ordinary catalog, which
       // now includes this source's apps.
       setQuery('');
@@ -371,7 +371,7 @@ export function AppsScreen({ owner }: { owner: Owner }) {
           {/* Adding is what makes a catalog browsable later without pasting the URL
               again. It is offered only once the repository has actually resolved,
               and only while it is not already added. */}
-          {externalResolved && !externalResolved.added ? <button className="mos-btn mos-btn-secondary" disabled={externalAdding} onClick={() => void addExternalSource(externalResolved.source.repository)} type="button">
+          {externalResolved && !externalResolved.added ? <button className="mos-btn mos-btn-secondary" disabled={externalAdding} onClick={() => void addExternalSource(externalResolved.source)} type="button">
             {externalAdding ? 'Adding...' : 'Add this source'}
           </button> : null}
         </div>

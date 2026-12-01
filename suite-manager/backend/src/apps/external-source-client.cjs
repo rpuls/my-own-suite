@@ -53,7 +53,7 @@ class ExternalSourceClient {
   // after the revision is resolved.
   async resolveRevision(source, ref = null) {
     const coordinates = parseGitPackageUrl(source.repository);
-    const sha = await resolveCommit(this.fetch, { ...coordinates, ref: ref || coordinates.ref }, this.limits);
+    const sha = await resolveCommit(this.fetch, { ...coordinates, ref: ref || source.ref || coordinates.ref }, this.limits);
     return withRevision(source, sha);
   }
 

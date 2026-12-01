@@ -15,6 +15,10 @@ Suite Manager shows these entries on its update screen, and `npm run release:che
 - **Apps can save their files on a drive or shared folder you pick.** An app such as a recorder or a download manager can now keep what it makes in its own folder there, instead of on the server's own disk. The install form and the app's page say when an app saves files to the drive. Those files are yours: they are not in MOS backups, you can open them from any computer, and they stay on the drive if you uninstall the app. While the drive can only be read, because it needs a check or the NAS lets MOS read but not save, that app stays stopped and says why, and starts again by itself once it can save there. Apps that only read their folder keep running. Apps from added sources can now keep folders on a drive too.
   - **Compatibility:** a package marks a folder `"access": "write"` under `storage.folders` and must set `minimumMosVersion` to `0.25.0`. Drives and shares are now mounted owned by root and group 61000 and writable by that group, which only services with a written folder join; a drive or share open during the update keeps its old options until it is ejected and plugged back in, or the server restarts. This needs app agent contract 16.
 
+### Fixed
+
+- **Apps from added sources show their screenshots, and a source added from a branch link stays on that branch.** MOS keeps the screenshots a package ships from the copy it already downloads, so your browser still never contacts the source itself. Settings shows the branch an added source follows. Every added source is read again once after the update.
+
 ## [0.24.0] - 2026-12-01
 
 ### Added

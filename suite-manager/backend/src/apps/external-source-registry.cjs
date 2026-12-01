@@ -24,6 +24,7 @@ const {
 const COMMIT_PATTERN = /^[a-f0-9]{40}$/u;
 const SOURCE_KINDS = new Set(['external-git', 'local']);
 const SOURCE_TRUST = new Set(['unverified']);
+const SOURCE_REF_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._/-]{0,199}$/u;
 const SOURCE_STATUSES = new Set(['active', 'unavailable', 'compromised', 'removed']);
 // New installs are only allowed from an active source. Every other status keeps
 // existing installs manageable from their snapshots but blocks new installs.
@@ -108,6 +109,9 @@ function buildSourceRecord(input, { allowLocalSources = false, now = () => new D
   // storing, and pinning it is what a later publisher-key check would compare
   // against. It buys no trust in the meantime: nothing has verified it.
   const signature = input?.signature ? String(input.signature) : null;
+  // The branch or tag the source follows; null follows the repository's default branch.
+  const ref = input?.ref ? String(input.ref).trim() : null;
+  if (ref && (!SOURCE_REF_PATTERN.test(ref) || ref.includes('..'))) throw new ExternalSourceError('SOURCE_REF_INVALID', 'That branch or tag name is not valid.');
   const at = now().toISOString();
   return {
     addedAt: at,
@@ -115,6 +119,7 @@ function buildSourceRecord(input, { allowLocalSources = false, now = () => new D
     id: sourceId(repository, catalogPath),
     kind,
     publisher: input?.publisher ? String(input.publisher) : null,
+    ref,
     repository,
     revision: null,
     signature,

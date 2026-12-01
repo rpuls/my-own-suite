@@ -627,6 +627,14 @@ const MIGRATIONS = [
     `,
     version: 27,
   },
+  {
+    // The branch or tag an added source follows; null follows the repository's default branch.
+    name: 'app-source-ref',
+    sql: `
+      ALTER TABLE app_sources ADD COLUMN ref TEXT;
+    `,
+    version: 28,
+  },
 ];
 
 class OwnerAlreadyExistsError extends CodedError {
@@ -1362,6 +1370,7 @@ class SuiteManagerStore {
         id,
         kind,
         publisher,
+        ref,
         repository,
         revision,
         signature,
@@ -1382,6 +1391,7 @@ class SuiteManagerStore {
         id,
         kind,
         publisher,
+        ref,
         repository,
         revision,
         signature,
@@ -1397,13 +1407,14 @@ class SuiteManagerStore {
   insertAppSource(record) {
     this.database.prepare(`
       INSERT INTO app_sources (
-        id, kind, repository, catalog_path, revision, publisher, signature, trust, status, status_reason, added_at, updated_at
+        id, kind, repository, ref, catalog_path, revision, publisher, signature, trust, status, status_reason, added_at, updated_at
       )
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     `).run(
       record.id,
       record.kind,
       record.repository,
+      record.ref ?? null,
       record.catalogPath,
       record.revision ?? null,
       record.publisher ?? null,
