@@ -10,6 +10,8 @@ Suite Manager shows these entries on its update screen, and `npm run release:che
 
 ## [Unreleased]
 
+## [0.24.0] - 2026-12-01
+
 ### Added
 
 - **The start page shows how your suite is doing.** One tile each for apps, AI assistants, updates, backups and storage, with a checkmark when all is well. When something stopped working by itself, such as an app that stopped, the drive an app keeps its files on, ChatGPT's tunnel, a failed update or backup, or a restart Ubuntu asked for, its tile names it and links to where it is fixed; a problem that can heal by itself is shown only once it has lasted two minutes. Settings marks the section concerned with a dot, and the diagnostics file lists the same findings.
