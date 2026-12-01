@@ -48,6 +48,7 @@ export type AppSource = {
   mosReviewed: false;
   official: false;
   publisher: string | null;
+  ref: string | null;
   repository: string;
   revision: string | null;
   signed: boolean;

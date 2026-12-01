@@ -21,7 +21,8 @@ const path = require('node:path');
 // probe returns a commit that differs from the cached one, or when the owner asks
 // for it directly — so a source that nobody has pushed to costs two API calls a
 // day, not an archive.
-const CACHE_VERSION = 1;
+// 2: cards point their screenshots at copies MOS keeps, so every source is read again.
+const CACHE_VERSION = 2;
 const DEFAULT_POLICY = Object.freeze({
   // How long a probed revision is trusted before the source is due again.
   checkIntervalMs: 6 * 60 * 60 * 1_000,

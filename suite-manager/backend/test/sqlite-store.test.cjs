@@ -303,6 +303,7 @@ test('an existing version-one database receives the named HTTPS migration', asyn
     'ai-services',
     'ai-client-issued-url',
     'app-awaiting-account',
+    'app-source-ref',
   ]);
   upgraded.close();
 });

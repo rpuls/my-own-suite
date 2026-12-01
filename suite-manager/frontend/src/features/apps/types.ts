@@ -217,7 +217,7 @@ export type ExternalCard = Pick<AppPackageSummary,
   trust: string;
 };
 
-export type ExternalSourceCoordinates = { catalogPath: string; id: string; kind: string; repository: string; revision: string; trust: string };
+export type ExternalSourceCoordinates = { catalogPath: string; id: string; kind: string; ref: string | null; repository: string; revision: string; trust: string };
 
 export type ExternalResolveResponse = {
   // Whether this repository is already one of the owner's added sources.

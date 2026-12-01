@@ -1,5 +1,5 @@
 const { withUnmetRequirements } = require('../../apps/host-requirements.cjs');
-const { jsonResponse } = require('../responses.cjs');
+const { fileResponse, jsonResponse } = require('../responses.cjs');
 
 const SOURCES = 'Sign in to manage app package sources.';
 
@@ -28,7 +28,8 @@ function sourceRoutes({ appPackages, externalSourceService }) {
             repository: input.repository,
             signature: input.signature,
             trust: input.trust,
-          }, { ref: typeof input.ref === 'string' && input.ref ? input.ref : 'main' }),
+            ref: typeof input.ref === 'string' && input.ref ? input.ref : null,
+          }),
         });
       },
     },
@@ -98,6 +99,17 @@ function sourceRoutes({ appPackages, externalSourceService }) {
       signIn: SOURCES,
       handler: async ({ params: [sourceId], response }) => {
         jsonResponse(response, 200, await externalSourceService.removeSource(sourceId));
+      },
+    },
+    {
+      method: 'GET',
+      pattern: /^\/apps\/sources\/screenshots\/([^/]+)\/(\d{1,3})$/u,
+      signIn: SOURCES,
+      handler: async ({ params: [digest, index], response }) => {
+        const file = externalSourceService.screenshotFile(digest, Number(index));
+        if (!file) return jsonResponse(response, 404, { error: 'Not found.' });
+        // Addressed by the package digest, so the bytes behind one address never change.
+        return fileResponse(response, file, { 'Cache-Control': 'private, max-age=31536000, immutable' });
       },
     },
     // Anything else under /apps/sources asks for a session before it is not found.

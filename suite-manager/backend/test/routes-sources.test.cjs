@@ -12,8 +12,8 @@ const CARD = { external: true, mosReviewed: false, packageId: 'community-notes',
 function fakeSources(calls) {
   const hostile = (repository) => String(repository).endsWith('/hostile');
   return {
-    async addSource(input, options) {
-      calls.push(['add', input, options]);
+    async addSource(input) {
+      calls.push(['add', input]);
       if (String(input.repository).startsWith('http:')) throw new ExternalSourceError('SOURCE_URL_INVALID', 'Package sources must be HTTPS.');
       return SOURCE;
     },
@@ -65,7 +65,7 @@ test('an owner adds, refreshes, previews, lists, and removes an external package
   });
 
   assert.deepEqual(calls, [
-    ['add', { catalogPath: 'apps', kind: undefined, publisher: 'community', repository: 'https://github.com/community/apps', signature: undefined, trust: 'unverified' }, { ref: 'main' }],
+    ['add', { catalogPath: 'apps', kind: undefined, publisher: 'community', ref: null, repository: 'https://github.com/community/apps', signature: undefined, trust: 'unverified' }],
     ['refresh', SOURCE.id, { force: true }],
     ['preview', SOURCE.id, { packageId: null }],
     ['remove', SOURCE.id],
