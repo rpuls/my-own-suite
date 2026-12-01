@@ -81,11 +81,12 @@ class ChatGptTunnel {
     });
   }
 
-  // Called after the AI is removed in Settings: the tunnel goes with it.
+  // Called after the AI is removed in Settings: the tunnel goes with it. The keys
+  // are forgotten only once it stopped, so a failed stop can be asked again.
   async clientRemoved(clientId) {
     if (!this.owns(clientId)) return;
-    this.forgetStored();
     await this.appAgent.request('POST', '/v1/ai-tunnel/stop', {});
+    this.forgetStored();
   }
 
   async health() {

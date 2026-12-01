@@ -63,3 +63,13 @@ test('uninstalling an app forgets what assistants could do in it', async () => {
   await h.connections.status();
   assert.deepEqual(h.settings(), { exception: null, level: null });
 });
+
+test('an app reinstalled after its uninstall starts at the assistant default level, with nobody opening AI settings in between', async () => {
+  const h = await harness();
+  const [paperless] = h.instances.splice(0);
+  h.connections.housekeeping();
+  h.instances.push(paperless);
+  const client = h.connections.aiStore.listClients()[0];
+  assert.deepEqual(h.settings(), { exception: null, level: null });
+  assert.equal(h.connections.aiStore.levelFor(client, 'paperless-ngx'), client.defaultLevel);
+});

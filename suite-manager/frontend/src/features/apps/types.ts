@@ -1,5 +1,5 @@
 import type { InstanceConfigEntry, OwnerEnvEntry, SetupField } from './AppConfigDialog';
-import type { ProgressStep } from './ProgressSteps';
+import type { ProgressStep } from '../../components/ProgressSteps';
 import type { PrivacyAdvisory, PrivacyReviewSummary } from './privacy-posture';
 
 // What one service needs. The resting pair is always present when the package

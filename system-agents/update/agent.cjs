@@ -117,13 +117,21 @@ async function currentStatus(currentJob) {
   }
   return collectStatus(paths).catch((error) => {
     const reason = error instanceof Error ? error.message : String(error);
-    return {
+    const failed = {
       checkFailure: { at: new Date().toISOString(), details: [], reason },
       checkedAt: new Date().toISOString(),
       error: reason,
       updateAvailable: null,
     };
+    writeJson(path.join(paths.updateStateDir, 'state.json'), failed);
+    return failed;
   });
+}
+
+// The cheap read: files only, never the origin. Suite Manager's start page
+// polls it every minute, so the last written check rides along with the track.
+function summary() {
+  return { currentJob: summarizeJob(readCurrentJob()), lastStatus: readLastStatus(paths), service: 'mos-update-agent', track: resolveTrack(paths) };
 }
 
 function startWorker(job) {
@@ -217,13 +225,8 @@ const server = http.createServer(async (request, response) => {
       });
       return;
     }
-    // The cheap read. A full status asks the origin what the latest release is,
-    // which is far too much for the one question the backup agent asks often.
-    // The track rides along because it is free here — `resolveTrack` reads the
-    // checkout and the config file and talks to nothing — and Suite Manager
-    // needs it per catalog refresh to know which ref to fetch.
     if (request.method === 'GET' && url.pathname === '/v1/summary') {
-      respond(response, 200, { currentJob: summarizeJob(readCurrentJob()), service: 'mos-update-agent', track: resolveTrack(paths) });
+      respond(response, 200, summary());
       return;
     }
     if (request.method === 'POST' && url.pathname === '/v1/jobs') {
@@ -348,4 +351,6 @@ const server = http.createServer(async (request, response) => {
   }
 });
 
-serveOnSocket(server, { name: 'mos-update-agent', socketPath });
+if (require.main === module) serveOnSocket(server, { name: 'mos-update-agent', socketPath });
+
+module.exports = { summary };

@@ -3,6 +3,8 @@
 // which runs the command. The password is never stored: this module only checks it.
 
 const PLATFORM_MIN_PASSWORD_LENGTH = 8;
+// In UTF-16 code units, as the app agent measures every account value it accepts.
+const ACCOUNT_VALUE_MAX_LENGTH = 1024;
 const COMMAND_TIMEOUT_MS = 120_000;
 const COMMAND_ERRORS = new Set(['failed', 'not-ready', 'password-rejected', 'username-rejected']);
 
@@ -31,6 +33,9 @@ function accountOf(manifest) {
 function accountInputProblem(account, { password, username }) {
   if (typeof password !== 'string' || [...password].length < account.minLength) {
     return { field: 'password', message: `Choose a password of at least ${account.minLength} characters.` };
+  }
+  if (password.length > ACCOUNT_VALUE_MAX_LENGTH) {
+    return { field: 'password', message: `Choose a password of at most ${ACCOUNT_VALUE_MAX_LENGTH} characters.` };
   }
   if (account.maxBytes && Buffer.byteLength(password) > account.maxBytes) {
     return { field: 'password', message: `This app takes passwords of at most ${account.maxBytes} bytes; choose a shorter one.` };
@@ -81,4 +86,4 @@ function parseAiTokenAnswer(output, verb) {
   return null;
 }
 
-module.exports = { COMMAND_TIMEOUT_MS, PLATFORM_MIN_PASSWORD_LENGTH, accountInputProblem, accountOf, aiTokenCommandsOf, commandShaped, parseAccountAnswer, parseAiTokenAnswer };
+module.exports = { ACCOUNT_VALUE_MAX_LENGTH, COMMAND_TIMEOUT_MS, PLATFORM_MIN_PASSWORD_LENGTH, accountInputProblem, accountOf, aiTokenCommandsOf, commandShaped, parseAccountAnswer, parseAiTokenAnswer };

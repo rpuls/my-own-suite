@@ -2,7 +2,7 @@
   "manifestVersion": 1,
   "id": "stirling-pdf",
   "name": "Stirling PDF",
-  "version": "0.2.8",
+  "version": "0.2.9",
   "appVersion": "2.10.0",
   "minimumMosVersion": "0.24.0",
   "summary": "Merge, split, sign and redact PDFs without uploading them to a stranger's website.",
@@ -104,7 +104,7 @@
         "id": "adminUsername",
         "type": "text",
         "label": "Stirling PDF username",
-        "required": true,
+        "required": false,
         "default": "${owner.email}"
       }
     ]

@@ -40,7 +40,6 @@ class AiGateway {
   }
 
   async handle(request, response) {
-    const started = Date.now();
     if (request.method !== 'POST') {
       send(response, 405, { error: 'Send MCP messages with POST.' }, { Allow: 'POST' });
       return;
@@ -56,7 +55,6 @@ class AiGateway {
     }
     const client = this.connections.authenticate(presentedToken(request), request.headers['x-forwarded-host'] ?? request.headers.host ?? null);
     if (!client) {
-      this.connections.recordRejectedClient(Date.now() - started);
       send(response, 401, { error: 'Unknown AI. Connect it in My Own Suite under Settings → AI assistants.' }, { 'WWW-Authenticate': 'Bearer' });
       return;
     }

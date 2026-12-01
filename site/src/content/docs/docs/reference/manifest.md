@@ -263,7 +263,7 @@ Folders only grow across package versions. A version may add folders, but never 
 ## Other top-level fields
 
 - `architectures` — `["amd64"]` and/or `["arm64"]`. Omitted means unconstrained; incompatible hosts show Install disabled with the reason and refuse the install before building.
-- `packageFiles` — every extra file the package ships beyond the fixed root set (`manifest.json`, `Dockerfile*`, `README.md`, `entrypoint.sh`, `icon.*`, `privacy-review.json`). Undeclared files do not survive packaging. A top-level `e2e/` folder holds the package's own end-to-end tests: it never ships, never counts toward the package digest, and nothing inside it may be listed here.
+- `packageFiles` — every extra file the package ships beyond the fixed root set (`manifest.json`, `Dockerfile*`, `README.md`, `entrypoint.sh`, `icon.*`, `privacy-review.json`, `ai-tools.json`). Undeclared files do not survive packaging. A top-level `e2e/` folder holds the package's own end-to-end tests: it never ships, never counts toward the package digest, and nothing inside it may be listed here.
 - `icon` — package-relative icon path, conventionally `icon.png`.
 
 ## The template grammar
@@ -335,7 +335,7 @@ These work today for official packages but their shape is **not** frozen; avoid 
 - `role` (`capability-provider`), `exports`, `integrations`, `configTargets`, `usefulness` — the capability system. Proven by exactly one relationship (Seafile ⇄ ONLYOFFICE); it will be locked when more relationships have shaped it.
 - `homepage.widget` — only the monthly calendar widget exists; a general widget contract is future work.
 - `routes[].internalIcalBridge` — a token-gated read-only proxy path, expected to be replaced by a general bridge contract.
-- `exports` entries of type `mcp-server`, and the `ai-tools.json` beside the manifest — the tools an app offers to the owner's AI, described below. Proven by two apps: Memos, with its own MCP server, and Paperless-ngx, which ships one.
+- `exports` entries of type `mcp-server`, and the `ai-tools.json` beside the manifest — the tools an app offers to the owner's AI, described below. Proven by four apps: Memos, with its own MCP server, and Paperless-ngx, Radicale and Seafile, which ship one.
 
 ### AI tools (`mcp-server` export)
 
@@ -406,7 +406,7 @@ The **kind** is the reviewed promise about what a tool does, and it decides when
 | `serious` | Cannot be undone, or reaches other people | Never offered yet |
 | `destructive` | Deletes or destroys | Never offered |
 
-How Suite Manager offers, limits and records these tools: [How MOS works with AI](/docs/reference/ai/#the-mcp-server-ai-assistants). A package update that starts offering tools asks the owner's consent like any other new permission. Because `exports` is provisional, using `mcp-server` needs no `minimumMosVersion` bump.
+How Suite Manager offers, limits and records these tools: [How MOS works with AI](/docs/reference/ai/#the-mcp-server-ai-assistants). A package update that starts offering tools asks the owner's consent like any other new permission. Because `exports` is provisional, offering tools needs no `minimumMosVersion` bump. An export that declares `auth.token` is different: its commands run through the app agent's `POST /v1/apps/ai-token`, which app agent contract 15 brings, so such a package needs a MOS that ships it.
 
 ## What stays out — permanently
 

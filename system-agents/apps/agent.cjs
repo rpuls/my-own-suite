@@ -1,5 +1,7 @@
 #!/usr/bin/env node
 
+const path = require('node:path');
+
 const { routeTable, serveOnSocket } = require('../lib/agent-server.cjs');
 const { AppAgentCore, AppRuntimeError } = require('./agent-core.cjs');
 const { AppApplyError, SystemAppAdapter } = require('./system-adapter.cjs');
@@ -10,7 +12,7 @@ const { StorageError } = require('./storage.cjs');
 
 const socketPath = process.env.MOS_APP_AGENT_SOCKET || '/run/mos-app-agent/agent.sock';
 const SHARE_RECONNECT_INTERVAL_MS = 60_000;
-const adapter = new SystemAppAdapter();
+const adapter = new SystemAppAdapter({ runtimeDir: path.dirname(socketPath) });
 const core = new AppAgentCore(adapter);
 const files = new DriveFiles({ execute: adapter.execute, executeCapture: adapter.executeCapture, registry: adapter.storage.registry });
 

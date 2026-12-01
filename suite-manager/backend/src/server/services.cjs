@@ -35,7 +35,7 @@ const { BackupAgentClient } = require('../backups/backup-agent-client.cjs');
 const { BackupInventoryService } = require('../backups/backup-inventory-service.cjs');
 const { DiagnosticsAgentClient } = require('../diagnostics/diagnostics-agent-client.cjs');
 const { HomepageAgentClient } = require('../homepage/homepage-agent-client.cjs');
-const { HomepageService } = require('../homepage/homepage-service.cjs');
+const { HomepageService, appIdsWithTiles } = require('../homepage/homepage-service.cjs');
 const { LabResetAgentClient } = require('../lab/lab-reset-agent-client.cjs');
 const { ConsoleLoginService } = require('../settings/console-login-service.cjs');
 const { HttpsAgentClient } = require('../settings/https-agent-client.cjs');
@@ -158,7 +158,7 @@ function createServices({
   const homepageConfig = new HomepageService({
     agent: homepageAgent,
     appHosts: () => appPackages.appRouteHosts(),
-    installedAppIds: () => new Set(setup.store.getAppInstances().filter((instance) => instance.status === 'installed').map((instance) => instance.id)),
+    installedAppIds: () => appIdsWithTiles(setup.store.getAppInstances()),
     store: setup.store,
     suiteAddress,
   });
@@ -208,7 +208,7 @@ function createServices({
       appPackages,
       // Read through closures: both are built further down, and called only once a request arrives.
       builtin: createMosTools({
-        ai: { activity: (query) => aiConnections.activity(query), clients: () => aiConnections.aiStore.listClients() },
+        ai: { activity: (query) => aiConnections.activity(query), clients: () => aiConnections.aiStore.listClients(), levelFor: (client, source) => aiConnections.aiStore.levelFor(client, source) },
         appPackages,
         attention: { overview: () => services.attention.overview() },
         diagnostics: { read: (topic, options) => createDiagnostics(services).read(topic, options) },

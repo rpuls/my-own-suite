@@ -41,22 +41,19 @@ export type AiClient = {
   route: AiRoute;
 };
 
-export type RouteAvailability = { available: boolean; reason: string | null };
-
 export type TunnelState = 'connected' | 'off' | 'refused' | 'starting';
 export type AiTunnel = { clientId: string; state: TunnelState; tunnelId: string };
 
 export type AiStatus = {
   clients: AiClient[];
   mcpUrl: string | null;
-  routes: Record<AiRoute, RouteAvailability>;
   sources: AiSource[];
   tunnel: AiTunnel | null;
 };
 
 export type IssuedToken = { client?: AiClient; status: AiStatus; token: string };
 
-export type AiOutcome = 'failed' | 'limit-reached' | 'needs-review' | 'never-offered' | 'not-allowed' | 'ok' | 'too-large' | 'tool-error';
+export type AiOutcome = 'failed' | 'limit-reached' | 'needs-review' | 'never-offered' | 'not-allowed' | 'not-running' | 'ok' | 'too-large' | 'tool-error';
 
 export type AiActivityEntry = {
   at: string;
@@ -160,8 +157,6 @@ export const TUNNEL_WORDS: Record<TunnelState, string> = {
   starting: 'Tunnel starting',
 };
 
-export const LEVEL_WORDS: Record<AiLevel, string> = { act: 'see and do', off: 'off', see: 'see' };
-
 export const KIND_GROUPS: Array<{ kinds: OfferedKind[]; label: string }> = [
   { kinds: ['read'], label: 'Look things up' },
   { kinds: ['add', 'change'], label: 'Make changes' },
@@ -220,14 +215,3 @@ export function goToAiCard(anchor: AiCardAnchor) {
   focusCard();
   window.requestAnimationFrame(focusCard);
 }
-
-export const OUTCOME_WORDS: Record<AiOutcome, string> = {
-  failed: 'Failed',
-  'limit-reached': 'Refused · 30 an hour reached',
-  'needs-review': 'Refused · needs review',
-  'never-offered': 'Refused · never offered',
-  'not-allowed': 'Refused · not allowed',
-  ok: 'Done',
-  'too-large': 'Refused · too large',
-  'tool-error': 'The app reported an error',
-};

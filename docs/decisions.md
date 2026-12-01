@@ -4,6 +4,19 @@ This file records architectural decisions that should survive beyond a single is
 
 For documentation ownership rules, see [docs/README.md](./README.md).
 
+## 2026-11-30: An App Reaches The Owner's AI Service Itself, Through Values MOS Hands It
+
+Decision: "AI in your apps" gives an app the address, key and model of an OpenAI-compatible service the owner added once in Settings. A package reads them through the `${ai.*}` manifest namespace, which resolves only in a service's environment and only for an app the owner switched on; for any other app, and for a value MOS does not have, the variable is left out. MOS hands the address to the app and never proxies its traffic. Turning an app on or off re-renders its environment and restarts it.
+
+Reason: Apps with AI features already speak the OpenAI API and only need to be told where it is. A proxy would put MOS in the path of every prompt and answer, which is traffic it has no reason to see, and would make Suite Manager a dependency of the app at runtime.
+
+Consequences:
+
+- **The key is a secret file** in Suite Manager's state, like any other machine secret, and rides in backups with it.
+- **`${ai.*}` is env-only and gated by `minimumMosVersion` 0.24.0**, like any new namespace; the validator refuses it anywhere but a service's environment.
+- **What the app sends goes straight from the app to the service.** MOS itself calls the service only from Settings, to list models and test it, and records how the last test went.
+- **A switch is a restart**, so turning AI on for an app interrupts it briefly; nothing changes for an app that is off.
+
 ## 2026-11-29: A Package Says What It Stops Holding, And The Check Runs Before Signing
 
 Decision: An app update must carry forward, or name as retired, everything MOS holds for the installed version: the stored value of each setup field and each named volume. A version that drops one lists it under the optional `update.retired` (added to the manifest contract in 0.24.0), one item per entry with a sentence for the owner. `npm run apps:version:check` compares every changed official package with the published catalog and refuses a drop with no entry, so the author hears it before the catalog is signed. On a server, a drop from a MOS-reviewed package is applied and described; a drop with no entry from any other source asks the owner to agree first. `update.breakingChanges` is ignored.

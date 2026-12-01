@@ -104,8 +104,9 @@ test('each package action reaches the package service with the app URLs it needs
   const forgotten = [];
   const installJobs = { forget: (id) => forgotten.push(['install', id]) };
   const updateJobs = { forget: (id) => forgotten.push(['update', id]) };
+  const aiConnections = { housekeeping: () => forgotten.push(['ai']) };
 
-  await withRoutes({ appPackages, appUrls, homepageConfig, installJobs, updateJobs }, async (call) => {
+  await withRoutes({ aiConnections, appPackages, appUrls, homepageConfig, installJobs, updateJobs }, async (call) => {
     for (const action of ['prepare-update', 'recover-update', 'add-to-homepage', 'apply-runtime', 'stop', 'enable', 'restart', 'uninstall', 'refresh-runtime-status']) {
       assert.equal((await call('POST', `/apps/packages/notes/${action}`)).status, 200, action);
     }
@@ -127,7 +128,7 @@ test('each package action reaches the package service with the app URLs it needs
     ['installPackage', 'notes', { config: { title: 'Notes' } }],
     ['savePackageEnvironment', 'notes', { variables: [] }, runtime],
   ]);
-  assert.deepEqual(forgotten, [['install', 'notes'], ['update', 'notes']], 'an uninstall drops the jobs that described the app');
+  assert.deepEqual(forgotten, [['install', 'notes'], ['update', 'notes'], ['ai']], 'an uninstall drops the jobs that described the app and what assistants could do in it');
 });
 
 test('install and update jobs answer at once with what they were handed', async () => {

@@ -7,7 +7,7 @@ import { DriveChoice, driveFoldersLine, folderList, useDriveChoice } from './Dri
 import { openStorageSettings, STORAGE_SETTINGS_PATH } from '../../lib/navigation';
 import { appDriveNotice, pausedByDrive, useStorage } from '../storage/model';
 import { PrivacyChangeRow, PrivacyFactsTile, PrivacyPostureDialog } from './PrivacyPosture';
-import { ProgressSteps } from './ProgressSteps';
+import { ProgressSteps } from '../../components/ProgressSteps';
 import { isNotAssessed } from './privacy-posture';
 import type { Owner } from '../setup/types';
 import { jsonResponse, postJson } from '../../lib/api';

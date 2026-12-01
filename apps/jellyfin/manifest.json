@@ -2,7 +2,7 @@
   "manifestVersion": 1,
   "id": "jellyfin",
   "name": "Jellyfin",
-  "version": "0.1.4",
+  "version": "0.1.5",
   "appVersion": "12.4",
   "minimumMosVersion": "0.24.0",
   "architectures": [

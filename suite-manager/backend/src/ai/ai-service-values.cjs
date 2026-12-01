@@ -29,8 +29,18 @@ function privateIpv4(host) {
   return a === 10 || a === 127 || (a === 172 && b >= 16 && b <= 31) || (a === 192 && b === 168) || (a === 169 && b === 254);
 }
 
-function loopbackHost(host) {
-  return host === 'localhost' || host.endsWith('.localhost') || host === '::1' || (net.isIPv4(host) && host.startsWith('127.'));
+// This machine in every spelling a URL allows, the unspecified and IPv4-mapped addresses included.
+function loopbackHost(rawHost) {
+  const host = rawHost.replace(/\.$/u, '');
+  if (host === 'localhost' || host.endsWith('.localhost')) return true;
+  if (net.isIPv4(host)) return host.startsWith('127.') || host === '0.0.0.0';
+  if (!net.isIPv6(host)) return false;
+  if (host === '::1' || host === '::') return true;
+  const mapped = /^::ffff:(.+)$/u.exec(host)?.[1];
+  if (!mapped) return false;
+  if (net.isIPv4(mapped)) return loopbackHost(mapped);
+  const [high, low] = mapped.split(':');
+  return /^7f[0-9a-f]{2}$/u.test(high) || (high === '0' && low === '0');
 }
 
 // Only when the address itself says so. A public-looking name that happens to

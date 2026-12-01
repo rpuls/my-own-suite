@@ -39,6 +39,7 @@ async function request(baseUrl, path, { apiKey, body, fetchImpl }) {
       body: body ? JSON.stringify(body) : undefined,
       headers: { ...(apiKey ? { Authorization: `Bearer ${apiKey}` } : {}), ...(body ? { 'Content-Type': 'application/json' } : {}) },
       method: body ? 'POST' : 'GET',
+      redirect: 'error',
       signal: AbortSignal.timeout(timeoutMs),
     });
   } catch (error) {

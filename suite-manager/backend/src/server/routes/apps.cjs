@@ -109,7 +109,7 @@ function appUpdateRoutes({ appPackages, appUrls, homepageConfig, updateJobs }) {
   ];
 }
 
-function packageRoutes({ appPackages, appUrls, homepageConfig, installJobs, setup, updateJobs }) {
+function packageRoutes({ aiConnections, appPackages, appUrls, homepageConfig, installJobs, setup, updateJobs }) {
   const runtimeUrls = (packageId) => ({ ...appUrls.publicUrlOf(packageId), publicUrlFor: appUrls.publicUrls() });
 
   return [
@@ -239,6 +239,8 @@ function packageRoutes({ appPackages, appUrls, homepageConfig, installJobs, setu
         const uninstalled = await appPackages.uninstallPackage(packageId, homepageConfig);
         installJobs.forget(packageId);
         updateJobs.forget(packageId);
+        // So a reinstall starts at each assistant's default level, not at what the removed app had.
+        aiConnections.housekeeping();
         jsonResponse(response, 200, uninstalled);
       },
     },

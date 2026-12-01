@@ -2,7 +2,7 @@ import { useEffect, useMemo, useState } from 'react';
 
 import { AdvancedPanel, Notice } from '../../components/ui';
 import { requiredSetupMissing } from './AppConfigDialog';
-import { setStep } from './ProgressSteps';
+import { setStep } from '../../components/ProgressSteps';
 import type { Owner } from '../setup/types';
 import { jsonResponse, postJson } from '../../lib/api';
 import { appSourceLabel } from '../../lib/app-sources';

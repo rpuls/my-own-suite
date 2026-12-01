@@ -35,7 +35,7 @@ The remarkable part: **your suite stays completely private.** Nothing is exposed
    - a **Certificate contact email** for the certificate authority (Let's Encrypt),
    - the **Cloudflare API token**.
 
-   Click **Move my suite to this domain**. MOS gets the certificate, reconfigures the web server and rebuilds your apps and Homepage on the new address, and reports success only once the domain is served. If a step fails, your suite stays where it was and Settings says why. The token is never shown again.
+   Click **Move my suite to this domain**. MOS gets the certificate, reconfigures the web server and rebuilds your apps and Homepage on the new address one at a time, listing each in Settings as it goes, and reports success only once the domain is served. If a step fails, your suite stays where it was and Settings says why. The token is never shown again.
 
 3. **Add the local DNS rule.** Until the name points at your server, Settings says so and shows your server's IP and the exact rule to add: point `home.<your-base-domain>` (or better, the wildcard `*.<your-base-domain>`) at the server — in your router, AdGuard Home, Pi-hole, or as hosts-file lines on each computer. This is what makes the name resolve *inside* your network while staying invisible outside it.
 
@@ -60,6 +60,6 @@ A server at a hosting provider can be reached from the internet, so the certific
 
 2. **Add one DNS record** where your domain's DNS is managed, usually at the company you bought it from. Settings shows it filled in: an **A** record named `*.yourdomain.example` pointing at your server's IP address. It covers your dashboard and every app.
 
-3. **Move your suite.** Click **Move my suite to this domain**. A new record can take a few minutes to arrive, so MOS waits for it, checking every few seconds for up to half an hour and saying what it sees each time, and changes nothing until the record points at your server. You can cancel while it waits. Then each app gets its own certificate, and your apps and Homepage move to `https://<app>.yourdomain.example/` one at a time, with Settings showing each one as it goes.
+3. **Move your suite.** Click **Move my suite to this domain**. A new record can take a few minutes to arrive, so MOS waits for it, checking every few seconds for up to half an hour and saying what it sees each time, and changes nothing until the record points at your server. You can cancel while it waits. Then each app gets its own certificate, and your apps and Homepage move to `https://<app>.yourdomain.example/` one at a time. Settings lists them as they go, and only the app being rebuilt is briefly unavailable, so you can keep using the rest.
 
 </Steps>

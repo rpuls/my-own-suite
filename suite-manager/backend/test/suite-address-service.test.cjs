@@ -371,16 +371,18 @@ test('a move still waiting for DNS can be cancelled, and nothing else can', asyn
   assert.equal(suiteAddress.read().host, 'home.203.0.113.5.sslip.io');
 });
 
-test('the status names the apps a move rebuilds, and a move reports each one with the time left', async () => {
+test('the status names the apps a move rebuilds, and a move shows the whole queue with the time left', async () => {
   const seen = [];
   let service;
+  const entry = (name, state, startedAt = null) => ({ name, startedAt, state });
   const rebake = async (address, { onApp }) => {
-    onApp({ current: 'Immich', done: 0, total: 3 });
+    const started = new Date(Date.UTC(2026, 8, 20, 11, 59, 0)).toISOString();
+    onApp([entry('Immich', 'rebuilding', started), entry('Seafile', 'waiting'), entry('Vaultwarden', 'waiting')]);
     seen.push(service.liveProgress().apps);
-    onApp({ current: 'Seafile', done: 1, total: 3 });
+    onApp([entry('Immich', 'done', started), entry('Seafile', 'rebuilding', started), entry('Vaultwarden', 'waiting')]);
     seen.push(service.liveProgress().apps);
-    onApp({ current: null, done: 3, total: 3 });
-    return { status: 'applied' };
+    onApp([entry('Immich', 'done', started), entry('Seafile', 'failed', started), entry('Vaultwarden', 'done', started)]);
+    return { status: 'partial' };
   };
   ({ service } = makeService({ address: addressForHost('home.mos.home'), installedApps: () => ['Immich', 'Seafile', 'Vaultwarden'], rebake }));
   service.start();
@@ -388,8 +390,11 @@ test('the status names the apps a move rebuilds, and a move reports each one wit
 
   await service.change(domainInput);
   await settled(service);
-  assert.deepEqual(seen[0], { current: 'Immich', done: 0, remainingSeconds: null, total: 3 });
-  assert.equal(seen[1].current, 'Seafile');
+  assert.deepEqual(seen[0].queue.map(({ name, state }) => [name, state]), [['Immich', 'rebuilding'], ['Seafile', 'waiting'], ['Vaultwarden', 'waiting']]);
+  assert.ok(seen[0].queue[0].seconds >= 60);
+  assert.equal(seen[0].queue[1].seconds, null);
+  assert.equal(seen[0].remainingSeconds, null);
+  assert.deepEqual(seen[1].queue.map(({ state }) => state), ['done', 'rebuilding', 'waiting']);
   assert.ok(seen[1].remainingSeconds > 0);
 });
 

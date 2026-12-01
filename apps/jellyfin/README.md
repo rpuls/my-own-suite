@@ -24,7 +24,7 @@ Jellyfin creates its administrator and libraries only through its API, against `
 
 1. If `StartupWizardCompleted` is false, finishes the wizard as the owner.
 2. Signs in and creates an API key named `MOS`, kept in `/config/mos-api-key` (mode 0600), so later starts work without the password, also after the owner changes it.
-3. Sets that user's password through the key (creating an administrator if the name changed), and adds the libraries below.
+3. Sets that user's password through the key (creating an administrator if the name changed; Jellyfin writes characters such as `+` and `ø` in a name as `\uXXXX`, so the two names are compared decoded), and adds the libraries below.
 
 The password reaches curl in the request body on stdin and the key through a pipe, so neither is ever on a command line. Run again with a new password, the same steps are how MOS resets it: an API key acts as an administrator, so no current password is asked. A start without the key logs nothing and leaves the libraries alone.
 

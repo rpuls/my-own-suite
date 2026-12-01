@@ -1,5 +1,6 @@
 // Stirling PDF's own end-to-end journey for the MOS E2E suite (test/e2e). Not
 // package content: a package's e2e/ folder never ships and never changes its digest.
+import crypto from 'node:crypto';
 import fs from 'node:fs';
 
 import { expect } from '@playwright/test';
@@ -10,18 +11,37 @@ async function submitLogin(page, username, password) {
   await page.getByRole('button', { exact: true, name: 'Login' }).click();
 }
 
+// A release from before accounts left Stirling PDF on its published default, and the update keeps
+// whatever login an install has, so on such a lab the journey sets a random password itself.
+const PUBLISHED_DEFAULT = { password: 'stirling', username: 'admin' };
+
+async function replaceDefault(page, state) {
+  await submitLogin(page, PUBLISHED_DEFAULT.username, PUBLISHED_DEFAULT.password);
+  const dialog = page.getByRole('dialog').filter({ hasText: 'Set Your Password' });
+  await expect(dialog).toBeVisible({ timeout: 30000 });
+  state.accountPassword = `stirling-pdf-${crypto.randomBytes(12).toString('base64url')}`;
+  await dialog.getByRole('textbox', { exact: true, name: 'New Password' }).fill(state.accountPassword);
+  await dialog.getByRole('textbox', { exact: true, name: 'Confirm New Password' }).fill(state.accountPassword);
+  await dialog.getByRole('button', { name: 'Change Password' }).click();
+  await expect(page).toHaveURL(/\/login/iu, { timeout: 30000 });
+}
+
 // MOS replaced the published default with the owner's login before the address opened.
 // The password is the random one the install typed: Stirling PDF cannot take a canary later.
 async function signIn(page, state, setup) {
   await expect(page.locator('body')).toContainText(/Stirling|Login|Tools/iu, { timeout: 90000 });
-  if (!/\/login/iu.test(page.url())) {
+  // A kept session can pass through /login on its way to the tools, so wait for whichever settles.
+  const tools = page.getByRole('textbox', { name: 'Search tools...' });
+  await expect(tools.or(page.getByRole('textbox', { name: 'Username' }))).toBeVisible({ timeout: 60000 });
+  if (await tools.isVisible()) {
     await page.keyboard.press('Escape');
     return;
   }
   if (await page.getByText('Default Login Credentials').waitFor({ timeout: 5000 }).then(() => true, () => false)) {
-    throw new Error('Stirling PDF still offers its published default login, so MOS did not replace it.');
+    if (state.accountPassword) throw new Error('Stirling PDF still offers its published default login, so MOS did not replace it.');
+    await replaceDefault(page, state);
   }
-  await submitLogin(page, setup.adminUsername, state.accountPassword);
+  await submitLogin(page, setup.adminUsername || PUBLISHED_DEFAULT.username, state.accountPassword);
   await expect(page.getByRole('textbox', { name: 'Search tools...' }), 'Stirling PDF should open its tools once signed in').toBeVisible({ timeout: 60000 });
   // The "Welcome to Stirling V2" tour opens over the tools on first sign-in.
   await page.keyboard.press('Escape');

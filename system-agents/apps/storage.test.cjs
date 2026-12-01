@@ -46,7 +46,7 @@ function fakeHost(blockdevices, { busy = [], fsck = true, refuse = () => null } 
     if (file === 'findmnt') {
       const mount = mounts.get(args.at(-1));
       if (!mount) throw new Error('not mounted');
-      return `${mount.source} ${mount.readOnly ? 'ro' : 'rw'},noatime\n`;
+      return JSON.stringify({ filesystems: [{ options: `${mount.readOnly ? 'ro' : 'rw'},noatime`, source: mount.source }] });
     }
     if (file === 'dmesg') return kernelLog;
     if (file === 'docker') return 'c1\nc2\n';

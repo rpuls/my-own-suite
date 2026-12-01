@@ -1,4 +1,5 @@
 import { brandOf } from './ai-brands';
+import { lowerFirst } from '../../lib/dates';
 import type { AiActivityEntry, AiOutcome } from '../settings/ai/model';
 
 // Calls this close together from one AI are one thing the owner asked for.
@@ -47,10 +48,6 @@ const REFUSAL_WORDS: Partial<Record<AiOutcome, string>> = {
 
 const BUILTIN_ICON = '/suite-manager/assets/brand/my-own-suite-mark.png';
 
-function lowerFirst(text: string) {
-  return text.charAt(0).toLowerCase() + text.slice(1);
-}
-
 function title(entry: AiActivityEntry) {
   return entry.toolTitle || entry.tool;
 }
@@ -67,14 +64,16 @@ function toneOf(entry: AiActivityEntry): StepTone {
 }
 
 function textOf(entry: AiActivityEntry) {
+  if (entry.outcome === 'not-running' && !entry.toolTitle) return `Tried to use ${entry.sourceName}`;
   if (!entry.toolTitle) return 'Tried to use a tool MOS does not offer';
-  if (REFUSAL_WORDS[entry.outcome]) return `Tried to ${lowerFirst(title(entry))}`;
+  if (REFUSAL_WORDS[entry.outcome] || entry.outcome === 'not-running') return `Tried to ${lowerFirst(title(entry))}`;
   return pastTense(title(entry));
 }
 
 function detailOf(entry: AiActivityEntry) {
   if (entry.outcome === 'tool-error') return `${entry.sourceName} reported a problem`;
   if (entry.outcome === 'failed') return `Could not reach ${entry.sourceName}`;
+  if (entry.outcome === 'not-running') return `${entry.sourceName} was not running, so nothing happened`;
   return REFUSAL_WORDS[entry.outcome] ?? null;
 }
 

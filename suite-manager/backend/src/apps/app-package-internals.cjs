@@ -172,8 +172,7 @@ function resolveConfigTemplate(value, configRows, { ai = null, app = {}, include
 // ${ai.*} follows the same rule one value at a time: a variable that reads an AI
 // value MOS does not have is left out, so an app with no service, or a service
 // with no key or search model, sees those variables unset.
-// A materialized variable that reads a secret MOS no longer holds, such as one it
-// forgot after the first start, is left out too rather than shipped as literal text.
+// A materialized variable that reads a secret MOS does not hold is left out, never shipped as literal text.
 function renderEnvironment(environment, configRows, options = {}) {
   const { ai = null, includeSecrets = false, smtp = null } = options;
   const relayUnconfigured = smtp instanceof Map && smtp.get('configured') !== 'true';

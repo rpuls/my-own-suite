@@ -25,28 +25,41 @@ test('a Windows domain user is split into its domain and name', () => {
   assert.throws(() => parseCredentials('rasmus', 'line\nbreak'), /password/u);
 });
 
+test('a comma in the username, domain, shared folder or folder is refused, since it would add a mount option', () => {
+  assert.throws(() => parseCredentials('mos,vers=1.0', 'x'), /username cannot contain a comma/u);
+  assert.throws(() => parseCredentials('HOME,vers=1.0\\rasmus', 'x'), /username cannot contain a comma/u);
+  assert.throws(() => parseShareAddress('\\\\nas\\backups,vers=1.0'), /shared folder name cannot contain a comma/u);
+  assert.throws(() => parseShareAddress('\\\\nas\\backups', 'home,vers=1.0'), /folder name cannot contain a comma/u);
+  assert.deepEqual(parseCredentials('rasmus', 'pa,ss'), { domain: '', password: 'pa,ss', username: 'rasmus' });
+});
+
 test('mount.cifs refusals become one sentence each, and only a wrong place or password stops the retries', () => {
   const connection = { folder: 'home', server: 'nas', share: 'backups' };
   const said = (output) => mountFailure({ output }, connection);
   assert.match(said('mount error(13): Permission denied').reason, /refused that username and password/u);
   assert.equal(said('mount error(13): Permission denied').retry, false);
   assert.match(said('mount error(2): No such file or directory').reason, /no shared folder at nas\/backups\/home/u);
+  assert.equal(said('mount error(2): No such file or directory').retry, true);
+  assert.match(said('mount: /media/x: bad option; for several filesystems (e.g. nfs, cifs) you might need a /sbin/mount.<type> helper program.').reason, /missing what it needs to open shared folders/u);
+  assert.match(said('mount error: could not resolve address for nas: Unknown error').reason, /could not look up the name nas/u);
   assert.match(said('mount error(95): Operation not supported').reason, /old, unsafe version of SMB/u);
   assert.equal(said('mount error(112): Host is down').retry, true);
   assert.match(said('something new').reason, /could not open nas\/backups\/home/u);
 });
 
+// Answers as the host does: findmnt in its JSON form, and a umount that can fail.
 function fakeNas({ answering = true, refuse = null } = {}) {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'mos-shares-'));
+  const runtimeDir = path.join(root, 'run');
+  fs.mkdirSync(runtimeDir);
   const mounts = new Map();
   const calls = [];
   const credentials = [];
-  const state = { answering, refuse };
+  const state = { answering, refuse, umountFails: false };
   const executeCapture = async (file, args) => {
     if (file === 'findmnt') {
       const mount = mounts.get(args.at(-1));
-      if (!mount) throw new Error('not mounted');
-      return `${mount} rw,noexec\n`;
+      return JSON.stringify({ filesystems: mount ? [{ options: 'rw,nosuid,nodev,noexec,vers=3.1.1', source: mount }] : [] });
     }
     if (file === 'docker') return '';
     throw new Error(`unexpected ${file}`);
@@ -55,15 +68,18 @@ function fakeNas({ answering = true, refuse = null } = {}) {
     calls.push([file, ...args]);
     if (file === 'mount') {
       const options = args[args.indexOf('-o') + 1];
-      credentials.push(fs.readFileSync(options.split('credentials=')[1], 'utf8'));
+      credentials.push({ path: options.split('credentials=')[1], text: fs.readFileSync(options.split('credentials=')[1], 'utf8') });
       if (state.refuse) throw Object.assign(new Error('mount failed'), { output: state.refuse });
       mounts.set(args[3], args[2]);
     }
-    if (file === 'umount') mounts.delete(args[0]);
+    if (file === 'umount') {
+      if (state.umountFails && args[0] !== '-l') throw Object.assign(new Error('umount failed'), { output: 'target is busy' });
+      mounts.delete(args.at(-1));
+    }
     return { stdout: '' };
   };
-  const storage = new AppStorage({ execute, executeCapture, mountRoot: path.join(root, 'media'), probe: async () => state.answering, registryPath: path.join(root, 'storage.json') });
-  return { calls, credentials, mounts, root, state, storage };
+  const storage = new AppStorage({ execute, executeCapture, mountRoot: path.join(root, 'media'), probe: async () => state.answering, registryPath: path.join(root, 'storage.json'), runtimeDir });
+  return { calls, credentials, mounts, root, runtimeDir, state, storage };
 }
 
 async function connectedShare(nas) {
@@ -83,7 +99,8 @@ test('a shared folder is tested, kept and opened like a drive, and its password 
   assert.deepEqual([share.holdsAppFoldersFormat, share.holdsBackupsFormat], [true, true]);
   assert.ok(!JSON.stringify(await nas.storage.inventory()).includes('pa,ss=word'));
   assert.ok(nas.calls.every((call) => !call.join(' ').includes('pa,ss=word')));
-  assert.match(nas.credentials.at(-1), /^username=mos-backup\npassword=pa,ss=word\n$/u);
+  assert.match(nas.credentials.at(-1).text, /^username=mos-backup\npassword=pa,ss=word\n$/u);
+  assert.equal(path.dirname(path.dirname(nas.credentials.at(-1).path)), nas.runtimeDir);
   assert.ok(nas.calls.some((call) => call.includes('//nas/backups/home-server') && call.some((arg) => arg.startsWith('vers=3,soft'))));
   const lastOptions = nas.calls.filter(([file]) => file === 'mount').at(-1).at(-1);
   assert.ok(!fs.existsSync(lastOptions.split('credentials=')[1]));
@@ -143,4 +160,36 @@ test('a test that cannot save, or a server that does not answer, keeps nothing',
   assert.match((await nas.storage.testShare(FORM)).message, /Nothing answered at nas/u);
   await assert.rejects(nas.storage.saveShare(FORM), /Nothing answered/u);
   assert.deepEqual(nas.storage.registry.read().shares, {});
+});
+
+test('a shared folder whose name has a space is found mounted and matches its record', async () => {
+  const nas = fakeNas();
+  const id = await nas.storage.saveShare({ ...FORM, address: '\\\\nas\\My Backups' });
+  await nas.storage.attach(id);
+  const share = (await nas.storage.drives()).find((drive) => drive.id === id);
+  assert.equal(share.state, 'ready');
+  assert.deepEqual(await nas.storage.sharesWaiting(), []);
+});
+
+test('with the server switched off, a mounted share can still be forgotten and its connection changed', async () => {
+  const nas = fakeNas();
+  const id = await connectedShare(nas);
+  const spare = await connectedShare(nas);
+  nas.state.answering = false;
+  nas.storage.shares.probes.clear();
+  await assert.rejects(nas.storage.attach(id), /Nothing answered at nas/u);
+  nas.state.answering = true;
+  nas.storage.shares.reachable = async (server) => server !== 'nas';
+  await nas.storage.saveShare({ ...FORM, address: '\\\\192.168.1.20\\backups', id });
+  assert.equal(nas.storage.registry.read().shares[id].server, '192.168.1.20');
+  await nas.storage.forget(spare);
+  assert.equal(nas.storage.registry.read().shares[spare], undefined);
+  assert.ok(nas.calls.some((call) => call[0] === 'umount' && call[1] === '-l'));
+});
+
+test('a share whose server answers is still refused until it is disconnected', async () => {
+  const nas = fakeNas();
+  const id = await connectedShare(nas);
+  await assert.rejects(nas.storage.forget(id), /Disconnect this shared folder before forgetting it/u);
+  await assert.rejects(nas.storage.saveShare({ ...FORM, id }), /Disconnect this shared folder before changing/u);
 });

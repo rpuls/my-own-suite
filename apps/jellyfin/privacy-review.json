@@ -4,8 +4,8 @@
   "reviewedAt": "2026-11-16T12:00:00.000Z",
   "expiresAt": "2027-01-17T00:00:00.000Z",
   "scope": {
-    "packageVersion": "0.1.4",
-    "packageDigest": "sha256:e8e8e9b857b5477307b7105d409730bb9d21a76df7fc4e3228a88e6cdeae523e",
+    "packageVersion": "0.1.5",
+    "packageDigest": "sha256:4196f419e742dc0281280646aa296904f1d795c3644453cce6f3003dc4387f4e",
     "source": {
       "kind": "official-git",
       "repository": "https://github.com/rpuls/my-own-suite",

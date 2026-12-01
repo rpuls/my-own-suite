@@ -1,7 +1,6 @@
 import { useState, type FormEvent, type ReactNode } from 'react';
 
 import { ActionMenu, AdvancedPanel, Avatar, DestinationLine, Dialog, DisclosureRow, Icon, Notice, PanelItem, Row, RowSwitch, RowTrailing, Rows, Segmented, TextInput, type AdvancedFact } from '../../../components/ui';
-import { whenWords } from '../../../lib/dates';
 import { navigateOnClick } from '../../../lib/navigation';
 import { avatarOf, sourceIconUrl } from '../../ai-activity/timeline';
 import { AddressField, AssistantDestination, ChatGptSteps, ConnectDetails, TunnelStatus } from './AddAssistantDialog';
@@ -104,7 +103,7 @@ function SourceLabel({ client, source }: { client: AiClient; source: AiSource })
 
 // Until the app has given MOS a token, the switch offers only Set up, so it never shows
 // a level that cannot take effect; the levels appear once the token is accepted.
-function TokenLevel({ client, disabled, onSourceToken, source }: { client: AiClient; disabled: boolean; onSourceToken: (token: string) => Promise<string>; source: AiSource }) {
+function TokenLevel({ busy, client, disabled, onSourceToken, source }: { busy: boolean; client: AiClient; disabled: boolean; onSourceToken: (token: string) => Promise<string>; source: AiSource }) {
   const [settingUp, setSettingUp] = useState(false);
   const [issueError, setIssueError] = useState('');
   // An app whose package issues the token is set up by the switch alone.
@@ -119,14 +118,15 @@ function TokenLevel({ client, disabled, onSourceToken, source }: { client: AiCli
   }
   return <>
     <Row help={tokenHelp(source, levelOf(client, source.id))} label={<SourceLabel client={client} source={source} />}>
-      <Segmented<SetupChoice> disabled={disabled || (settingUp && Boolean(source.token?.issued))} label={`${source.name} for ${client.name}`} onChange={(choice) => void choose(choice)} options={SETUP_OPTIONS} value={settingUp ? 'setup' : 'off'} />
+      <Segmented<SetupChoice> busy={busy || (settingUp && Boolean(source.token?.issued))} disabled={disabled} label={`${source.name} for ${client.name}`} onChange={(choice) => void choose(choice)} options={SETUP_OPTIONS} value={settingUp ? 'setup' : 'off'} />
     </Row>
     {settingUp && !source.token?.issued ? <TokenStep onCancel={() => setSettingUp(false)} onSave={onSourceToken} source={source} /> : null}
     <FailedChange message={issueError || undefined} />
   </>;
 }
 
-function SourceLevel({ client, disabled, failure, onCustomize, onLevel, onSourceToken, source }: {
+function SourceLevel({ busy, client, disabled, failure, onCustomize, onLevel, onSourceToken, source }: {
+  busy: boolean;
   client: AiClient;
   disabled: boolean;
   failure: string | undefined;
@@ -135,7 +135,7 @@ function SourceLevel({ client, disabled, failure, onCustomize, onLevel, onSource
   onSourceToken: (token: string) => Promise<string>;
   source: AiSource;
 }) {
-  if (needsToken(source)) return <><TokenLevel client={client} disabled={disabled} onSourceToken={onSourceToken} source={source} /><FailedChange message={failure} /></>;
+  if (needsToken(source)) return <><TokenLevel busy={busy} client={client} disabled={disabled} onSourceToken={onSourceToken} source={source} /><FailedChange message={failure} /></>;
 
   const level = levelOf(client, source.id);
   const help = source.builtin ? BUILTIN_HELP[level] : appHelp(client, source);
@@ -144,7 +144,7 @@ function SourceLevel({ client, disabled, failure, onCustomize, onLevel, onSource
     : undefined;
   return <>
     <Row aside={customize} help={help} label={<SourceLabel client={client} source={source} />}>
-      <Segmented<AiLevel> disabled={disabled} label={`${source.name} for ${client.name}`} onChange={onLevel} options={LEVEL_OPTIONS} value={level} />
+      <Segmented<AiLevel> busy={busy} disabled={disabled} label={`${source.name} for ${client.name}`} onChange={onLevel} options={LEVEL_OPTIONS} value={level} />
     </Row>
     <FailedChange message={failure} />
   </>;
@@ -239,8 +239,9 @@ export function ClientItem({ actions, busy, changed, client, expanded, failures,
       {tunnel && !client.lastUsedAt ? <ChatGptSteps /> : null}
       <Rows>
         {sources.map((source) => <SourceLevel
+          busy={busy}
           client={client}
-          disabled={busy || broken}
+          disabled={broken}
           failure={failures[`level:${source.id}`]}
           key={source.id}
           onCustomize={() => setCustomizing(source.id)}
@@ -339,7 +340,7 @@ function DefaultLevelDialog({ busy, client, onChange, onClose }: { busy: boolean
       <p>Choose what {client.name} may do in apps you install from now on. Off unless you change it.</p>
       <Rows>
         <Row help="Apps you already have keep their own setting." label="Start new apps as">
-          <Segmented<AiLevel> disabled={busy} label={`Apps installed later for ${client.name}`} onChange={onChange} options={LEVEL_OPTIONS} value={client.defaultLevel} />
+          <Segmented<AiLevel> busy={busy} label={`Apps installed later for ${client.name}`} onChange={onChange} options={LEVEL_OPTIONS} value={client.defaultLevel} />
         </Row>
       </Rows>
     </div>
@@ -393,6 +394,25 @@ function NewAddressDialog({ client, mcpUrl, onClose }: { client: AiClient; mcpUr
   </Dialog>;
 }
 
+export function RotateTokenDialog({ busy, client, error, onClose, onRotate }: { busy: boolean; client: AiClient; error: string; onClose: () => void; onRotate: (ownerPassword: string) => void }) {
+  const [ownerPassword, setOwnerPassword] = useState('');
+  const submit = (event: FormEvent) => { event.preventDefault(); if (ownerPassword && !busy) onRotate(ownerPassword); };
+  return <Dialog
+    footer={<>
+      <button className="mos-btn mos-btn-secondary" disabled={busy} onClick={onClose} type="button">Cancel</button>
+      <button className="mos-btn mos-btn-primary" disabled={busy || !ownerPassword} form="suite-ai-rotate" type="submit">{busy ? 'Making...' : 'Make a new token'}</button>
+    </>}
+    onClose={() => { if (!busy) onClose(); }}
+    title={`New token for ${client.name}?`}
+  >
+    <form className="suite-settings-form" id="suite-ai-rotate" onSubmit={submit}>
+      <p>{client.name}&apos;s current token stops working at once, and {client.name} cannot reach your apps until you paste the new one into it.</p>
+      <TextInput autoComplete="current-password" helperText="A new token lets a program into your apps, so MOS checks it is you." label="Your Suite Manager password" onChange={(event) => setOwnerPassword(event.target.value)} type="password" value={ownerPassword} />
+      {error ? <Notice title="No new token was made" variant="error"><p>{error}</p></Notice> : null}
+    </form>
+  </Dialog>;
+}
+
 export function RemoveClientDialog({ busy, client, error, onClose, onRemove }: { busy: boolean; client: AiClient; error: string; onClose: () => void; onRemove: () => void }) {
   return <Dialog
     footer={<>
@@ -407,10 +427,5 @@ export function RemoveClientDialog({ busy, client, error, onClose, onRemove }: {
       {error ? <Notice title={`${client.name} could not be removed`} variant="error"><p>{error}</p></Notice> : null}
     </div>
   </Dialog>;
-}
-
-export function tokenLine(source: AiSource) {
-  if (!source.token?.configured) return `AI access is not enabled yet: ${source.name} needs to give MOS an access token.`;
-  return source.token.verifiedAt ? `Accepted by ${source.name}. Last checked: ${whenWords(source.token.verifiedAt)}.` : 'Token saved.';
 }
 

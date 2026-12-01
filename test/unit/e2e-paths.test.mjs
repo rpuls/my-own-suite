@@ -14,7 +14,7 @@ const catalog = [
   { hasModule: true, id: 'plain-b', needsHttps: false },
   { hasModule: true, id: 'secure-c', needsHttps: true },
   { hasModule: false, id: 'unfinished', needsHttps: false },
-  { hasModule: true, id: 'notes-e', needsHttps: false, offersAiTools: true },
+  { hasAccount: true, hasModule: true, id: 'notes-e', needsHttps: false, offersAiTools: true },
   { hasModule: true, id: 'office-f', needsHttps: false, readsAiService: true },
 ];
 
@@ -173,6 +173,12 @@ test('compare pairs the first and last time a screen was taken, across steps and
 test('@upgrade updates every app that is offered an update, between using it and checking it', () => {
   assert.deepEqual(tokens(resolvePath(['@upgrade', 'plain-a,plain-b'], catalog)), [
     'reset', 'owner', 'install:plain-a', 'install:plain-b', 'connect', 'app:plain-a', 'app:plain-b',
-    'platform-update:wait', 'update-offered:plain-a', 'update-offered:plain-b', 'verify:plain-a', 'verify:plain-b', 'routes', 'network',
+    'platform-update:wait', 'update-offered:plain-a', 'update-offered:plain-b', 'verify:plain-a', 'verify:plain-b', 'diagnostics', 'install-leaks', 'routes', 'network',
   ]);
+});
+
+test('@upgrade checks a new password and the AI tools of each updated app before it searches for the install passwords', () => {
+  const steps = tokens(resolvePath(['@upgrade', 'plain-a,notes-e'], catalog));
+  assert.deepEqual(steps.slice(steps.indexOf('verify:notes-e') + 1), ['password:notes-e', 'dns01', 'ai:notes-e', 'diagnostics', 'install-leaks', 'routes', 'network']);
+  assert.ok(!steps.includes('password:plain-a'), 'an app without an account MOS creates has no password to set');
 });

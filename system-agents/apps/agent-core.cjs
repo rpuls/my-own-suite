@@ -1,4 +1,5 @@
 const { unavailableHandler } = require('../../infrastructure/control-plane-runtime.cjs');
+const { ACCOUNT_VALUE_MAX_LENGTH } = require('../../shared/app-account-contract.cjs');
 const { APP_AGENT_CONTRACT_VERSION } = require('../../shared/app-agent-contract.cjs');
 const { detectServerAddress, easyDoorBaseDomain, easyDoorId } = require('../../shared/easy-door.cjs');
 const { SuiteAddressFile } = require('../../shared/suite-address.cjs');
@@ -318,7 +319,7 @@ function assertClaimRequest(input) {
   assertString(input.packageId, 'packageId', PACKAGE_ID_PATTERN);
   assertString(input.packageDigest, 'packageDigest', PACKAGE_DIGEST_PATTERN);
   const { account } = input;
-  if (!exactKeys(account, ['email', 'password', 'username']) || Object.values(account).some((value) => typeof value !== 'string' || value.length > 1024)
+  if (!exactKeys(account, ['email', 'password', 'username']) || Object.values(account).some((value) => typeof value !== 'string' || value.length > ACCOUNT_VALUE_MAX_LENGTH)
       || !account.password) {
     throw new AppRuntimeError('INVALID_APP_RUNTIME_REQUEST', 'An account is a username, an email and a password.');
   }

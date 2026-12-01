@@ -323,7 +323,7 @@ test('a drive its apps cannot use leads the summary, with the attach runs and ke
   ];
   const { text } = buildSupportBundle({ collection, drives, now, secrets: [] });
 
-  assert.match(text, /• Drive Ext HDD \(used by immich, jellyfin\) was opened read-only/u);
+  assert.match(text, /• Drive Ext HDD \(used by immich, jellyfin\) needs a check\./u);
   assert.match(text, /^STORAGE DRIVES$/mu);
   assert.match(text, /^Ext HDD {2}· {2}read-only {2}· {2}ntfs {2}· {2}20C2CDDCC2CDB676$/mu);
   assert.doesNotMatch(text, /^Spare/mu);
@@ -434,4 +434,16 @@ test('the ai topic asks for AI facts, and the host topic does not', async () => 
   assert.match(await readTopic('ai', context), /asked by ONLYOFFICE/u);
   await readTopic('host', context);
   assert.equal(asked, 1);
+});
+
+test('each key in a JSON secret file is masked where a log line carries it alone', () => {
+  const { redactValuesWithReport } = require('../src/redaction.cjs');
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'mos-secrets-'));
+  fs.mkdirSync(path.join(root, 'ai-tunnel'), { recursive: true });
+  fs.writeFileSync(path.join(root, 'ai-tunnel', 'keys.secret'), JSON.stringify({ clientId: 'c1', gatewayKey: 'gateway-key-value-123', runtimeKey: 'sk-proj-runtime-value-456', tunnelId: 'tunnel_abc' }));
+  const secrets = collectRedactionSecrets({ httpsSecretPath: path.join(root, 'nonexistent.env'), secretDir: root });
+  const { text } = redactValuesWithReport('tunnel started with gateway-key-value-123 and sk-proj-runtime-value-456', secrets);
+  assert.ok(!text.includes('gateway-key-value-123'));
+  assert.ok(!text.includes('sk-proj-runtime-value-456'));
+  fs.rmSync(root, { force: true, recursive: true });
 });

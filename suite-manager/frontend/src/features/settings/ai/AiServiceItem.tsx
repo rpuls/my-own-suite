@@ -12,7 +12,6 @@ export type SwitchError = { message: string; packageId: string; serviceId: strin
 export type ServiceItemProps = {
   apps: AiServiceApp[];
   busy: boolean;
-  checking: boolean;
   expanded: boolean;
   onEdit: () => void;
   onRemove: () => void;
@@ -68,8 +67,8 @@ function StatusBand(props: Parameters<typeof PanelBand>[0]) {
 }
 
 // The state comes only from the last test MOS ran; Settings runs one when it opens and the last is over 15 minutes old.
-function TestOutcome({ busy, checking, onTest, service, tested, testing, users }: { busy: boolean; checking: boolean; onTest: () => void; service: AiService; tested: AiServiceTest | null; testing: boolean; users: AiServiceApp[] }) {
-  if (testing || checking) return <StatusBand busy note="A model that still has to load can take a minute or two." title={`Testing ${service.name}…`} tone="info" />;
+function TestOutcome({ busy, onTest, service, tested, testing, users }: { busy: boolean; onTest: () => void; service: AiService; tested: AiServiceTest | null; testing: boolean; users: AiServiceApp[] }) {
+  if (testing) return <StatusBand busy note="A model that still has to load can take a minute or two." title={`Testing ${service.name}…`} tone="info" />;
   const button = (words: string) => <button className="mos-btn mos-btn-secondary" disabled={busy} onClick={onTest} type="button">{words}</button>;
   if (service.test.error) {
     return <Notice title={testFailedTitle(service)} variant="warning">
@@ -103,25 +102,25 @@ function ServiceApps({ apps, busy, onSwitch, restartFailed, service, services, s
 }
 
 export function ServiceItem(props: ServiceItemProps) {
-  const { apps, busy, checking, expanded, onEdit, onRemove, onTest, onToggle, service, tested, testing } = props;
+  const { apps, busy, expanded, onEdit, onRemove, onTest, onToggle, service, tested, testing } = props;
   const users = usersOf(service, apps);
   return <PanelItem flush>
     <DisclosureRow
-      aside={service.test.error && !checking ? <span className="mos-pill mos-pill-warning">Not working</span> : null}
+      aside={service.test.error ? <span className="mos-pill mos-pill-warning">Not working</span> : null}
       expanded={expanded}
       lead={<PlaceTile place={service.place} />}
       onToggle={onToggle}
       trailing={<ActionMenu ariaLabel={`More for ${service.name}`} disabled={busy} items={[
-        ...(checking ? [] : [{ label: 'Test', onSelect: onTest }]),
+        { label: 'Test', onSelect: onTest },
         { label: 'Change', onSelect: onEdit },
         { label: 'Remove', onSelect: onRemove },
       ]} />}
     >
       <strong>{service.name}</strong>
-      <span className="suite-meta suite-ai-service-meta">{serviceMeta(service, apps, checking)}</span>
+      <span className="suite-meta suite-ai-service-meta">{serviceMeta(service, apps)}</span>
     </DisclosureRow>
     {expanded ? <div className="suite-ai-grants">
-      <TestOutcome busy={busy || checking} checking={checking} onTest={onTest} service={service} tested={tested} testing={testing} users={users} />
+      <TestOutcome busy={busy} onTest={onTest} service={service} tested={tested} testing={testing} users={users} />
       <ServiceApps {...props} />
       <AdvancedPanel facts={connectionFacts(service, users)} reveal="technical-mode" summary="Connection details">
         <p><ArrowLink external href={AI_VALUES_REFERENCE_URL}>{'${ai.*} in the manifest reference'}</ArrowLink></p>

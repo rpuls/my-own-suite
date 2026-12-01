@@ -158,13 +158,13 @@ function awayDrive(id, claim) {
 }
 
 class AppStorage {
-  constructor({ execute, executeCapture, mountRoot = STORAGE_MOUNT_ROOT, probe, registryPath }) {
+  constructor({ execute, executeCapture, mountRoot = STORAGE_MOUNT_ROOT, probe, registryPath, runtimeDir }) {
     this.registry = new StorageRegistry({ registryPath });
     this.execute = execute;
     this.executeCapture = executeCapture;
     this.mountRoot = mountRoot;
     this.provenSticks = new Map();
-    this.shares = new NetworkShares({ execute, holdsArchive, mountOn: (target) => this.mountOn(target), mountRoot, probe, registry: this.registry });
+    this.shares = new NetworkShares({ execute, holdsArchive, mountOn: (target) => this.mountOn(target), mountRoot, probe, registry: this.registry, runtimeDir });
   }
 
   async blockDevices() {
@@ -179,9 +179,10 @@ class AppStorage {
   }
 
   async mountOn(target) {
-    const output = await this.executeCapture('findmnt', ['--raw', '--noheadings', '--output', 'SOURCE,OPTIONS', '--mountpoint', target], { timeoutMs: 10_000 }).catch(() => '');
-    const [source, options = ''] = String(output || '').trim().split('\n')[0].split(' ');
-    return source ? { readOnly: options.split(',').includes('ro'), source } : null;
+    const output = await this.executeCapture('findmnt', ['--json', '--output', 'SOURCE,OPTIONS', '--mountpoint', target], { timeoutMs: 10_000 }).catch(() => '');
+    let found;
+    try { [found] = JSON.parse(output).filesystems; } catch { return null; }
+    return found?.source ? { readOnly: String(found.options || '').split(',').includes('ro'), source: found.source } : null;
   }
 
   // Every drive plugged in, plus remembered ones that are away. A remembered drive

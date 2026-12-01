@@ -3,12 +3,13 @@
 import { expect } from '@playwright/test';
 
 const adminUsername = (env) => env.read('MOS_E2E_PAPERLESS_USERNAME', 'admin');
-const adminPassword = (env) => env.read('MOS_E2E_PAPERLESS_PASSWORD', 'paperless-test-password');
+// The password is the random one the install typed, kept in run state.
+const adminPassword = (state) => state.accountPassword;
 
-async function signIn(page, env) {
+async function signIn(page, env, state) {
   if (/\/accounts\/login/iu.test(page.url())) {
     await page.getByRole('textbox', { name: 'Username' }).fill(adminUsername(env));
-    await page.getByRole('textbox', { name: 'Password' }).fill(adminPassword(env));
+    await page.getByRole('textbox', { name: 'Password' }).fill(adminPassword(state));
     await page.getByRole('button', { name: 'Sign in' }).click();
   }
   await expect(page.getByRole('link', { exact: true, name: 'Documents' }), 'Paperless should open its dashboard once signed in').toBeVisible({ timeout: 60000 });
@@ -54,17 +55,13 @@ export default {
     return undefined;
   },
 
-  account({ env }) {
-    return { password: adminPassword(env) };
-  },
-
   // Whether the app accepts this password, asked the way its own clients sign in.
   async signsIn({ env, password, request, url }) {
     return (await request.post(new URL('/api/token/', url).toString(), { data: { password, username: adminUsername(env) } })).ok();
   },
 
-  secrets({ env }) {
-    return [{ label: 'admin password', value: adminPassword(env) }];
+  secrets({ state }) {
+    return [{ label: 'admin password', value: adminPassword(state) }];
   },
 
   async landed({ page }) {
@@ -74,7 +71,7 @@ export default {
   // A generated invoice goes in through the dashboard upload, is consumed, and
   // comes back out of the full-text index by a word only its contents carry.
   async journey({ env, make, page, shot, state, step, url }) {
-    await step('sign in', () => signIn(page, env));
+    await step('sign in', () => signIn(page, env, state));
     await shot('dashboard');
     const reference = `MOSE2E${Date.now().toString(36).toUpperCase()}`;
     const title = `invoice-${reference.toLowerCase()}`;
@@ -120,7 +117,7 @@ export default {
   // uploaded: Paperless sends its text to the AI service and offers the model's answer as its title.
   async aiService({ ai, env, page, state, step }) {
     if (!state.reference) throw new Error('Paperless aiService needs the document its journey uploaded (run app:paperless-ngx first, or carry it in with --continue).');
-    await step('sign in', () => signIn(page, env));
+    await step('sign in', () => signIn(page, env, state));
     const id = await documentId(page, state.title);
     await step('ask the AI service for filing suggestions', async () => {
       const answer = await page.evaluate(async (document) => {
@@ -136,7 +133,7 @@ export default {
 
   async verify({ env, page, shot, state, step, url }) {
     if (!state.title) throw new Error('Paperless verify needs the document its journey uploaded (run app:paperless-ngx first, or carry it in with --continue).');
-    await step('sign in', () => signIn(page, env));
+    await step('sign in', () => signIn(page, env, state));
     await shot('dashboard');
     await step('the document and its search index are still there', async () => {
       expect(await apiCount(page, `title__iexact=${encodeURIComponent(state.title)}`), 'the uploaded document').toBe(1);

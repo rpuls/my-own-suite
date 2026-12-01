@@ -9,7 +9,6 @@ export type AttentionIssue = {
   check: string;
   detail: string;
   id: string;
-  since: string;
   text: string;
   tile: OverviewTile;
 };
@@ -18,10 +17,11 @@ export type OverviewTile = 'ai' | 'apps' | 'backups' | 'storage' | 'updates';
 
 export type Overview = {
   ai: { connected: number; issues: AttentionIssue[]; lastUsed: { at: string; by: string } | null };
-  apps: { issues: AttentionIssue[]; running: number; total: number };
+  apps: { issues: AttentionIssue[]; running: number; total: number } | null;
   backups: { issues: AttentionIssue[]; lastAt: string | null; nextAt: string | null; timeZone: string | null } | null;
   storage: { issues: AttentionIssue[]; places: number; systemFreeBytes: number | null } | null;
-  updates: { available: string | null; checkedAt: string | null; issues: AttentionIssue[] } | null;
+  // The version waiting, false when there is none, null when the last check could not be made.
+  updates: { available: string | false | null; checkedAt: string | null; issues: AttentionIssue[] } | null;
 };
 
 export async function readOverview(): Promise<Overview> {

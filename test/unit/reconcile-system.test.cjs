@@ -5,6 +5,7 @@ const path = require('node:path');
 const test = require('node:test');
 
 const {
+  HOST_TOOLS,
   homepageUnit,
   resolveRuntimeConfig,
   renderUnits,
@@ -139,14 +140,22 @@ test('a fresh install installs the backup storage engine, not just a managed upd
   assert.ok(reconciler.includes("['bzip2', 'bzip2']"));
 });
 
-// Check drive runs ntfsfix, which ships in ntfs-3g and not in an Ubuntu server
-// image. A machine that updated into Check drive must have it as much as a new one.
-test('both install paths give the host ntfsfix for Check drive', () => {
+// A fresh install never runs the reconciler, so its apt line must carry every host tool too.
+test('both install paths give the host every tool the reconciler installs', () => {
   const installer = renderBootstrapPlan({}).sshBootstrap;
   const reconciler = fs.readFileSync(path.join(__dirname, '..', '..', 'scripts', 'reconcile-system.cjs'), 'utf8');
-  assert.match(installer, /^apt-get install -y [^\n]*\bntfs-3g\b/mu);
-  assert.ok(reconciler.includes("['ntfsfix', 'ntfs-3g']"));
+  const aptLine = installer.split('\n').find((line) => line.startsWith('apt-get install -y bzip2 ')).split(' ');
+  for (const [, aptPackage] of HOST_TOOLS) assert.ok(aptLine.includes(aptPackage), aptPackage);
   assert.ok(reconciler.includes('ensureHostTools();'));
+});
+
+test('both install paths turn core dumps off for Suite Manager and the app agent', () => {
+  const installer = renderBootstrapPlan({}).sshBootstrap;
+  const units = renderUnits();
+  for (const [heredoc, unit] of [['MOS_SUITE_MANAGER_UNIT', 'mos-suite-manager.service'], ['MOS_APP_AGENT_UNIT', 'mos-app-agent.service']]) {
+    assert.match(installer.split(heredoc)[1], /^LimitCORE=0$/mu, heredoc);
+    assert.match(units[unit], /^LimitCORE=0$/mu, unit);
+  }
 });
 
 test('a managed update moves the host Node to the newest patch release of its line', () => {

@@ -20,10 +20,10 @@ function manifests() {
 test('no package asks the owner for an app password MOS would then keep', () => {
   for (const manifest of manifests()) {
     for (const field of manifest.setup?.fields || []) {
-      if (field.secret !== true || field.generated || !/password/iu.test(field.id)) continue;
+      if (field.generated || !(field.type === 'password' || (field.secret === true && /password/iu.test(field.id)))) continue;
       assert.ok(
         OUTSIDE_SERVICE_SECRETS.has(`${manifest.id}/${field.id}`),
-        `apps/${manifest.id} asks for "${field.id}" as a stored secret; an owner's app password belongs in the package's account command, never in setup`,
+        `apps/${manifest.id} asks for "${field.id}" as a stored password; an owner's app password belongs in the package's account command, never in setup`,
       );
     }
   }

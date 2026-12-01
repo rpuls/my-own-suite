@@ -3,14 +3,15 @@
 import { expect } from '@playwright/test';
 
 const username = (env) => env.read('MOS_E2E_MEMOS_USERNAME', 'mos-e2e');
-const password = (env) => env.read('MOS_E2E_MEMOS_PASSWORD', 'memos-test-password');
+// The password is the random one the install typed, kept in run state.
+const password = (state) => state.accountPassword;
 
 // The editor holds the same text until the save lands, so a saved note is matched on its card.
 const savedNote = (page, text) => page.locator('[data-memo-content]').filter({ hasText: text }).first();
 
 // MOS created the administrator before the address opened, so every visit is a sign-in.
 // Once Memos has a user, a signed-out visit opens the public Explore page with a sign-in link.
-async function signIn(page, env) {
+async function signIn(page, env, state) {
   const create = page.getByRole('button', { name: 'Create admin account' });
   const signInButton = page.getByRole('button', { exact: true, name: 'Sign in' });
   const signInLink = page.getByRole('link', { name: 'Sign in to Memos' });
@@ -19,7 +20,7 @@ async function signIn(page, env) {
   if (await signInLink.isVisible()) await signInLink.click();
   await expect(signInButton).toBeVisible({ timeout: 30000 });
   await page.getByPlaceholder('Username').fill(username(env));
-  await page.getByPlaceholder('Password').fill(password(env));
+  await page.getByPlaceholder('Password').fill(password(state));
   await signInButton.click();
   await expect(page.locator('.memo-editor-root').first(), 'Memos should open the timeline').toBeVisible({ timeout: 60000 });
   await page.getByRole('button', { name: 'Skip' }).click({ timeout: 3000 }).catch(() => undefined);
@@ -33,17 +34,13 @@ export default {
     return field.id === 'adminUsername' ? username(env) : undefined;
   },
 
-  account({ env }) {
-    return { password: password(env) };
-  },
-
   // Whether the app accepts this password, asked the way its own clients sign in.
   async signsIn({ env, password, request, url }) {
     return (await request.post(new URL('/api/auth/signin', url).toString(), { data: { passwordCredentials: { password, username: username(env) } } })).ok();
   },
 
-  secrets({ env }) {
-    return [{ label: 'admin password', value: password(env) }];
+  secrets({ state }) {
+    return [{ label: 'admin password', value: password(state) }];
   },
 
   async landed({ page }) {
@@ -52,7 +49,7 @@ export default {
   },
 
   async journey({ env, page, shot, state, step }) {
-    await step('sign in as the administrator MOS created', () => signIn(page, env));
+    await step('sign in as the administrator MOS created', () => signIn(page, env, state));
     const stamp = Date.now().toString(36);
     const note = `MOS E2E note ${stamp}`;
     const item = `Bin bags ${stamp}`;
@@ -117,7 +114,7 @@ export default {
       await expect(page.getByRole('button', { exact: true, name: 'Sign in' })).toBeVisible({ timeout: 60000 });
       await expect(page.getByRole('link', { name: 'Sign up' }), 'MOS ships Memos with sign-up turned off').toHaveCount(0);
     });
-    await step('sign in', () => signIn(page, env));
+    await step('sign in', () => signIn(page, env, state));
     const saved = savedNote(page, state.note);
     await expect(saved, 'the note should still be there').toBeVisible({ timeout: 30000 });
     await expect(saved, 'the checklist item should still be there').toContainText(state.item);

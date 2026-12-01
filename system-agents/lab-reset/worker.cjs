@@ -4,7 +4,8 @@ const fs = require('node:fs');
 const { execFileSync } = require('node:child_process');
 const path = require('node:path');
 
-const { STORAGE_REGISTRY_FILENAME } = require('../../shared/storage-contract.cjs');
+const { STORAGE_MOUNT_ROOT, STORAGE_REGISTRY_FILENAME } = require('../../shared/storage-contract.cjs');
+const { PrimaryDestination } = require('../backup/primary.cjs');
 const { StorageRegistry } = require('../lib/storage-registry.cjs');
 
 const stateRoot = process.env.MOS_STATE_ROOT || '/var/lib/mos';
@@ -141,12 +142,20 @@ function main() {
   try {
     tryRun('/usr/bin/systemctl', ['stop', ...stoppedServices], { timeoutMs: 120_000 });
     resetDockerRuntime();
+    let keptBuckets = [];
     fs.rmSync(path.join(stateRoot, 'suite-manager'), { force: true, recursive: true });
-    // The apps are gone, so no drive is theirs any more; the files on the drives stay,
-    // and so do the buckets, as the backup agent's own state does.
+    // The apps are gone, so no drive or shared folder is theirs any more; the files on
+    // them stay, and so do the buckets, as the backup agent's own state does.
     new StorageRegistry({ registryPath: path.join(stateRoot, STORAGE_REGISTRY_FILENAME) }).update((record) => {
       record.drives = {};
+      for (const id of Object.keys(record.shares || {})) tryRun('/usr/bin/umount', ['-l', path.posix.join(STORAGE_MOUNT_ROOT, id)]);
+      record.shares = {};
+      keptBuckets = Object.keys(record.buckets || {});
     });
+    // A primary on forgotten storage would hold every update's checkpoint waiting for it.
+    const primary = new PrimaryDestination({ agentStateDir: path.join(stateRoot, 'backup-agent') });
+    const primaryId = primary.read()?.destinationId;
+    if (primaryId && !keptBuckets.includes(primaryId)) primary.clear();
     copyDirectory(homepageSource, homepageConfig);
     tryRun('/usr/bin/chown', ['-R', '1000:1000', homepageConfig]);
     fs.writeFileSync('/etc/caddy/Caddyfile', renderBootstrapCaddyfile());

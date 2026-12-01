@@ -10,7 +10,7 @@ const test = require('node:test');
 const YAML = require('yaml');
 
 const { Dashboard, reconcileAppTiles } = require('../src/homepage/dashboard-model.cjs');
-const { HomepageService } = require('../src/homepage/homepage-service.cjs');
+const { HomepageService, appIdsWithTiles } = require('../src/homepage/homepage-service.cjs');
 
 const APP_ID = '11111111-1111-4111-8111-111111111111';
 const LINK_ID = '22222222-2222-4222-8222-222222222222';
@@ -122,6 +122,12 @@ test('a restore drops tiles of apps uninstalled since and keeps tiles of apps in
   assert.doesNotMatch(restored, new RegExp(APP_ID, 'u'), 'Jellyfin is no longer installed');
   assert.match(restored, new RegExp(NEW_APP, 'u'), 'Memos was installed after the checkpoint');
   assert.match(restored, /Docs/u);
+});
+
+test('going back to an older version keeps the tile of an app that is stopped', () => {
+  const installedIds = appIdsWithTiles([{ id: APP_ID, status: 'disabled' }]);
+  assert.match(reconcileAppTiles({ current: services, installedIds, restored: services }), new RegExp(APP_ID, 'u'));
+  assert.doesNotMatch(reconcileAppTiles({ current: services, installedIds: appIdsWithTiles([{ id: APP_ID, status: 'uninstalled' }]), restored: services }), new RegExp(APP_ID, 'u'));
 });
 
 function fakeAgent(files) {

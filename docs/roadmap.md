@@ -141,11 +141,8 @@ act on.
 - **C3 — App-install duration expectations.** `#235`. First installs of heavy apps take up to ~10
   minutes and nothing says so; a user watching "Starting app" has no reason to believe it isn't hung.
   Install stepper copy, `guides/apps.md`, first-start. *(Small)*
-- **C4 — Returning-owner welcome screen.** First-run state is handled; the returning-owner state has
-  no design — quicklinks, apps running, last-backup age, updates available. The post-setup redirect
-  question inside this item is settled: accepting the terms lands the owner on Suite Manager, because
-  first run is the only moment with a server login to hand over, and ordinary sign-ins go on to the
-  Homepage dashboard as before. *(Medium)*
+- **C4 — Returning-owner quicklinks.** The start page already shows apps running, last-backup age and
+  updates available; what is left is quicklinks to the owner's apps from it. *(Small)*
 - **C10 — A stopped app answers honestly at its own address.** An app paused by its drive already
   says so (the per-address page in `/etc/caddy/mos-status/apps/`). Every other down app still gets
   Suite Manager's "busy right now" page: a failed update should say so with the action that fixes

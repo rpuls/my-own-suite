@@ -1,7 +1,8 @@
 import type { ReactNode } from 'react';
 
-import { AdvancedPanel, Notice, PanelBand } from '../../../components/ui';
-import type { AddressChange, AddressStatus, AppReconciliationResult, Contact, LiveProgress, SuiteAddress, SuiteAddressController } from './model';
+import { ProgressSteps, type ProgressStep } from '../../../components/ProgressSteps';
+import { AdvancedPanel, Notice, PanelBand, PanelBody } from '../../../components/ui';
+import type { AddressChange, AddressStatus, AppReconciliationResult, Contact, LiveProgress, RebuildQueueEntry, SuiteAddress, SuiteAddressController } from './model';
 
 const CHANGE_STAGE_SENTENCES: Record<string, string> = {
   apps: 'Rebuilding your apps and Homepage on the new address.',
@@ -11,11 +12,24 @@ const CHANGE_STAGE_SENTENCES: Record<string, string> = {
 
 const listOf = (names: string[]) => new Intl.ListFormat('en', { type: 'conjunction' }).format(names);
 
-function appsSentence(apps: NonNullable<LiveProgress['apps']>) {
-  if (!apps.total) return CHANGE_STAGE_SENTENCES.apps;
-  if (!apps.current) return `All ${apps.total} apps are rebuilt. Joining connected apps again.`;
-  const minutes = apps.remainingSeconds === null ? null : Math.max(1, Math.round(apps.remainingSeconds / 60));
-  return `Rebuilding your apps on the new address, one at a time: ${apps.current} now, ${apps.done} of ${apps.total} done.${minutes === null ? '' : ` About ${minutes === 1 ? 'a minute' : `${minutes} minutes`} left.`}`;
+function appsSentence({ queue, remainingSeconds }: NonNullable<LiveProgress['apps']>) {
+  if (!queue.length) return CHANGE_STAGE_SENTENCES.apps;
+  const done = queue.filter((entry) => entry.state === 'done' || entry.state === 'failed').length;
+  if (done === queue.length) return `All ${queue.length} apps are rebuilt. Joining connected apps again.`;
+  const minutes = remainingSeconds === null ? null : Math.max(1, Math.round(remainingSeconds / 60));
+  return `Rebuilding your apps one at a time, ${done} of ${queue.length} done.${minutes === null ? '' : ` About ${minutes === 1 ? 'a minute' : `${minutes} minutes`} left.`} Only the app being rebuilt is unavailable; you can keep using everything else.`;
+}
+
+const QUEUE_STEPS: Record<RebuildQueueEntry['state'], Pick<ProgressStep, 'detail' | 'status'>> = {
+  done: { detail: 'On the new address.', status: 'complete' },
+  failed: { detail: 'Did not follow. Apply it again under Apps once the move is done.', status: 'failed' },
+  rebuilding: { detail: 'Restarting on the new address, unavailable for a moment.', status: 'running' },
+  waiting: { detail: 'Waiting its turn, working as before.', status: 'pending' },
+};
+
+function RebuildQueue({ queue }: { queue: RebuildQueueEntry[] }) {
+  const steps = queue.map((entry): ProgressStep => ({ id: entry.name, label: entry.name, seconds: entry.seconds ?? undefined, ...QUEUE_STEPS[entry.state] }));
+  return <PanelBody><ProgressSteps error="" errorTitle="" steps={steps} /></PanelBody>;
 }
 
 // The current address, or the move in progress in its place with what it is
@@ -31,8 +45,12 @@ export function AddressBand({ note, status, suite }: { note: string; status: Add
       <button className="mos-btn mos-btn-ghost mos-btn-sm" disabled={Boolean(suite.busy)} onClick={() => void suite.cancelChange()} type="button">{suite.busy === 'cancel' ? 'Cancelling...' : 'Cancel'}</button>
     </PanelBand>;
   }
-  const doing = change.stage === 'apps' && change.live.apps ? appsSentence(change.live.apps) : CHANGE_STAGE_SENTENCES[change.stage || ''] || 'Starting.';
-  return <PanelBand busy note={`${doing}${suite.contact === 'unreachable' ? ' The web server is restarting, so this page has no answer for a moment. It keeps asking.' : ''}`} title={`Moving your suite to ${target}`} tone="info" />;
+  const apps = change.stage === 'apps' ? change.live.apps : null;
+  const doing = apps ? appsSentence(apps) : CHANGE_STAGE_SENTENCES[change.stage || ''] || 'Starting.';
+  return <>
+    <PanelBand busy note={`${doing}${suite.contact === 'unreachable' ? ' The web server is restarting, so this page has no answer for a moment. It keeps asking.' : ''}`} title={`Moving your suite to ${target}`} tone="info" />
+    {apps?.queue.length ? <RebuildQueue queue={apps.queue} /> : null}
+  </>;
 }
 
 // Said before the owner moves: every installed app is rebuilt on the new address,
@@ -41,7 +59,7 @@ export function RebuildNotice({ apps }: { apps: string[] }) {
   if (!apps.length) return null;
   const one = apps.length === 1;
   return <Notice title={one ? 'Your app restarts on the new address' : `Your ${apps.length} apps restart on the new address`} variant="info">
-    <p>{listOf(apps)} {one ? 'is' : 'are'} rebuilt one at a time so {one ? 'it uses' : 'they use'} the new address, and each is briefly unavailable while it restarts. With many apps this takes several minutes; this page shows each one as it goes.</p>
+    <p>{listOf(apps)} {one ? 'is' : 'are'} rebuilt one at a time so {one ? 'it uses' : 'they use'} the new address, and each is briefly unavailable while it restarts. With many apps this takes several minutes; this panel shows the queue as it goes, and you can use the rest of your suite meanwhile.</p>
   </Notice>;
 }
 

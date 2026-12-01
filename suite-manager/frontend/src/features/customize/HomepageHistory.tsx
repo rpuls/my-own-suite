@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 
 import { Dialog, Notice, Panel, PanelBody, PanelHead, PanelItem, PanelList, RowAction } from '../../components/ui';
-import { whenWords } from '../../lib/dates';
+import { lowerFirst, whenWords } from '../../lib/dates';
 
 const API = '/suite-manager/api/customize/history';
 
@@ -14,10 +14,6 @@ async function call<T>(path: string, body?: unknown): Promise<T> {
   const payload = await response.json().catch(() => ({ error: 'The history could not be changed.' }));
   if (!response.ok) throw Object.assign(new Error(payload.error || 'The history could not be changed.'), payload);
   return payload as T;
-}
-
-function lowerFirst(text: string) {
-  return text.charAt(0).toLowerCase() + text.slice(1);
 }
 
 function RestoreDialog({ checkpoint, onClose, onRestored }: { checkpoint: Checkpoint; onClose: () => void; onRestored: (history: History) => void }) {

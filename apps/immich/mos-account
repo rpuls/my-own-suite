@@ -31,7 +31,8 @@ async function call(method, path, body, headers = {}) {
 }
 
 function readAccount() {
-  const { email, password } = JSON.parse(fs.readFileSync(0, 'utf8'));
+  const { email: ownerEmail, password, username } = JSON.parse(fs.readFileSync(0, 'utf8'));
+  const email = username || ownerEmail;
   if (!email || !String(email).includes('@')) throw new Refusal('username-rejected', 'Immich signs in with an email address');
   if (!password) throw new Refusal('password-rejected', 'password is empty');
   return { email: String(email).trim().toLowerCase(), password: String(password) };

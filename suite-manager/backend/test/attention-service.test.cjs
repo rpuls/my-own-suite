@@ -5,6 +5,7 @@ const test = require('node:test');
 
 const { AttentionService, GRACE_MS } = require('../src/attention/attention-service.cjs');
 const { summarizeTrouble } = require('../src/diagnostics/support-bundle.cjs');
+const { CHECK_MAX_AGE_MS, UpdateService } = require('../src/updates/update-service.cjs');
 
 const DAY = 86_400_000;
 
@@ -12,7 +13,7 @@ function harness({ backups, clients = [], down = [], instances, sources = [], st
   let clock = Date.parse('2026-11-22T12:00:00Z');
   const service = new AttentionService({
     aiConnections: {
-      aiStore: { listClients: () => clients },
+      aiStore: { levelFor: (client, source) => client.levels[source] || client.defaultLevel || 'off', listClients: () => clients },
       catalog: { sources: () => sources, tokenOf: (source) => tokens[source.id] || null },
     },
     appPackages: { containersDown: async () => (id) => down.includes(id) },
@@ -26,7 +27,7 @@ function harness({ backups, clients = [], down = [], instances, sources = [], st
       { displayNameSnapshot: 'Paperless-ngx', enabled: true, packageId: 'paperless-ngx', status: 'installed' },
     ] },
     updateJobs: { get: () => null },
-    updates: { status: async () => updates ?? { checkedAt: '2026-11-22T06:00:00Z', host: { rebootRequired: false }, serviceAvailable: true, updateAvailable: false } },
+    updates: { lastKnown: async () => updates ?? { checkedAt: '2026-11-22T06:00:00Z', host: { rebootRequired: false }, serviceAvailable: true, updateAvailable: false } },
   });
   return { later: (ms) => { clock += ms; }, service };
 }
@@ -36,7 +37,7 @@ test('a stopped app is held back until it has stayed stopped past the grace peri
   assert.deepEqual((await h.service.overview()).apps.issues, []);
   h.later(GRACE_MS);
   const { apps } = await h.service.overview();
-  assert.deepEqual(apps.issues.map((issue) => [issue.text, issue.detail, issue.app, issue.since]), [['Paperless-ngx stopped', 'and did not start again.', 'paperless-ngx', '2026-11-22T12:00:00.000Z']]);
+  assert.deepEqual(apps.issues.map((issue) => [issue.text, issue.detail, issue.app]), [['Paperless-ngx stopped', 'and did not start again.', 'paperless-ngx']]);
   assert.deepEqual([apps.running, apps.total], [1, 2]);
 });
 
@@ -109,7 +110,7 @@ test('a failed automatic backup, an old backup and no backup at all are each rep
 
 test('a source that cannot answer leaves its own tile unknown and the rest intact', async () => {
   const h = harness();
-  h.service.updates.status = async () => { throw new Error('update agent is down'); };
+  h.service.updates.lastKnown = async () => { throw new Error('update agent is down'); };
   h.service.backupAgent.status = async () => { throw new Error('backup agent is down'); };
   const overview = await h.service.overview();
   assert.equal(overview.updates, null);
@@ -139,4 +140,56 @@ test('a lowercase detail finishes the issue text, and an issue without one is it
     { detail: null, inDiagnostics: true, text: 'The backup did not run.' },
   ] });
   assert.deepEqual(trouble, ['Memos stopped and did not start again.', 'The backup did not run.']);
+});
+
+function updateAgent({ checkedAt, now, updateAvailable = false }) {
+  const agent = {
+    checks: 0,
+    lastStatus: { checkedAt, latestRelease: { version: 'v0.24.0' }, updateAvailable },
+    async status() {
+      agent.checks += 1;
+      agent.lastStatus = { ...agent.lastStatus, checkedAt: new Date(now()).toISOString() };
+      return { updaterStatus: agent.lastStatus };
+    },
+    async summary() { return { currentJob: null, lastStatus: agent.lastStatus }; },
+  };
+  return agent;
+}
+
+test('the start page reads the last update check from disk and asks the origin only once it is six hours old', async () => {
+  const h = harness();
+  const now = () => h.service.now().getTime();
+  const recent = updateAgent({ checkedAt: '2026-11-22T11:00:00Z', now });
+  h.service.updates = new UpdateService({ agent: recent, now });
+  for (let call = 0; call < 60; call += 1) await h.service.overview();
+  assert.equal(recent.checks, 0);
+
+  const stale = updateAgent({ checkedAt: new Date(now() - CHECK_MAX_AGE_MS - 1).toISOString(), now });
+  h.service.updates = new UpdateService({ agent: stale, now });
+  for (let call = 0; call < 60; call += 1) await h.service.overview();
+  assert.equal(stale.checks, 1);
+});
+
+test('an update check that failed reads as unknown, never as up to date', async () => {
+  const h = harness({ updates: { checkFailure: { reason: 'GitHub did not answer.' }, checkedAt: '2026-11-22T11:00:00Z', host: {}, serviceAvailable: true, updateAvailable: null } });
+  assert.equal((await h.service.overview()).updates.available, null);
+  const upToDate = harness();
+  assert.equal((await upToDate.service.overview()).updates.available, false);
+});
+
+test('apps whose containers the app agent cannot report leave the apps tile unknown', async () => {
+  const h = harness();
+  h.service.appPackages.containersDown = async () => null;
+  assert.equal((await h.service.overview()).apps, null);
+});
+
+test('an app at the default level counts towards needing a token', async () => {
+  const clients = [{ defaultLevel: 'see', enabled: true, id: 'cc', lastUsedAt: null, levels: {}, name: 'Claude Code' }];
+  const h = harness({ clients, sources: [{ id: 'memos', instance: {}, mcp: {}, name: 'Memos' }] });
+  assert.deepEqual((await h.service.issues()).map((issue) => issue.text), ['Memos needs a token']);
+});
+
+test('a shared folder that stopped answering with an app on it reaches the diagnostics summary', () => {
+  const trouble = summarizeTrouble({ drives: [{ apps: ['paperless-ngx'], label: 'My Backups', state: 'unreachable' }] });
+  assert.deepEqual(trouble, ['Drive My Backups (used by paperless-ngx) cannot be reached.']);
 });

@@ -4,6 +4,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 
 const { APP_AGENT_CONTRACT_VERSION, appAgentContractVersionOf } = require('../../../../shared/app-agent-contract.cjs');
+const { DRIVE_TROUBLE } = require('../attention/attention-service.cjs');
 const { redactValuesWithReport } = require('../redaction.cjs');
 
 const RULE = '─'.repeat(74);
@@ -16,6 +17,15 @@ const RULE = '─'.repeat(74);
 // env rows, because the directory is the thing that is actually on disk — it
 // still holds secrets belonging to an instance whose rows were deleted, and
 // those are exactly the ones a stale log line would carry.
+// A secret file holding JSON (the ChatGPT tunnel's keys) is masked value by value too:
+// a log line carries one key, never the whole file.
+function secretValuesOf(content) {
+  let parsed = null;
+  try { parsed = JSON.parse(content); } catch { return [content]; }
+  const values = parsed && typeof parsed === 'object' ? Object.values(parsed).filter((value) => typeof value === 'string') : [];
+  return [content, ...values];
+}
+
 function collectRedactionSecrets({ httpsSecretPath = '/etc/mos/secrets/caddy-cloudflare.env', secretDir } = {}) {
   const secrets = [];
   const walk = (dir) => {
@@ -25,7 +35,7 @@ function collectRedactionSecrets({ httpsSecretPath = '/etc/mos/secrets/caddy-clo
       const target = path.join(dir, entry.name);
       if (entry.isDirectory()) walk(target);
       else if (entry.isFile() && entry.name.endsWith('.secret')) {
-        try { secrets.push(fs.readFileSync(target, 'utf8').trim()); } catch { /* unreadable is not fatal */ }
+        try { secrets.push(...secretValuesOf(fs.readFileSync(target, 'utf8').trim())); } catch { /* unreadable is not fatal */ }
       }
     }
   };
@@ -58,11 +68,6 @@ function fullFilesystems(dfOutput) {
 // The section that leads the file. Everything below it is evidence; this is the
 // part a helper — or the AI they paste it into — reads first, and the reason the
 // bundle is worth more than a folder of raw logs.
-const DRIVE_TROUBLE = {
-  away: 'is not connected.',
-  failed: 'is connected but could not be opened; its apps read nothing from it.',
-  'read-only': 'was opened read-only because it was not ejected cleanly; it needs Check drive.',
-};
 
 // A detail either finishes the text ("and did not start again.") or is a sentence of its own.
 function issueSentence({ detail, text }) {
@@ -115,7 +120,7 @@ function summarizeTrouble({ ai = null, apps = [], attention = [], catalog = null
     if (app.lastFailure) trouble.push(`App ${app.displayName} last failed: ${app.lastFailure.errorCode} at ${app.lastFailure.completedAt || app.lastFailure.startedAt}.`);
   }
   for (const drive of drives || []) {
-    if (drive.apps?.length && DRIVE_TROUBLE[drive.state]) trouble.push(`Drive ${drive.label} (used by ${drive.apps.join(', ')}) ${DRIVE_TROUBLE[drive.state]}`);
+    if (drive.apps?.length && DRIVE_TROUBLE[drive.state]) trouble.push(`Drive ${drive.label} (used by ${drive.apps.join(', ')}) ${DRIVE_TROUBLE[drive.state]}.`);
   }
   for (const line of fullFilesystems(collection.host?.disk)) trouble.push(`Filesystem is nearly full: ${line}`);
   if (collection.incomplete?.length) trouble.push(`Some information could not be collected: ${collection.incomplete.join(', ')}.`);
@@ -603,14 +608,28 @@ async function assembleSupportBundle({ now = () => new Date(), secretDir, ...con
   return buildSupportBundle({ ...(await gatherFacts(context)), now, secrets: collectRedactionSecrets({ secretDir }) });
 }
 
+// `visible` is a package id predicate; containers without a package are MOS's own and stay.
+function onlyVisible(facts, visible) {
+  if (!visible) return facts;
+  const containers = facts.collection?.containers?.filter((container) => {
+    const packageId = container.labels?.['mos.package'];
+    return !packageId || visible(packageId);
+  });
+  return {
+    ...facts,
+    apps: facts.apps.filter((entry) => visible(entry.packageId)),
+    collection: facts.collection && { ...facts.collection, containers },
+  };
+}
+
 // One topic for an AI: the same section the file prints, gathered from only the
 // collectors it needs, and masked with the same secrets.
-async function readTopic(topicId, { aiFacts = null, app = null, secretDir, ...context }) {
+async function readTopic(topicId, { aiFacts = null, app = null, secretDir, visible = null, ...context }) {
   const topic = TOPICS[topicId];
   if (!topic) throw Object.assign(new Error(`No diagnostics topic is called "${String(topicId).slice(0, 40)}". Topics: ${Object.keys(TOPICS).join(', ')}.`), { code: 'DIAGNOSTICS_UNKNOWN_TOPIC' });
   // Reading assistants' tools asks each app, so only the topics that print AI wait for it.
   const needsAi = topicId === 'ai' || topicId === 'summary';
-  const facts = await gatherFacts({ ...context, aiFacts: needsAi ? aiFacts : null, app, collectors: topic.agent === 'all' ? null : topic.agent });
+  const facts = onlyVisible(await gatherFacts({ ...context, aiFacts: needsAi ? aiFacts : null, app, collectors: topic.agent === 'all' ? null : topic.agent }), visible);
   const text = section(topic.title, topic.render({ ...facts, trouble: summarizeTrouble({ ...facts, collection: facts.collection ?? {} }) }));
   return redactValuesWithReport(text, collectRedactionSecrets({ secretDir })).text;
 }
@@ -642,11 +661,11 @@ function createDiagnostics({ aiConnections, aiServices, appAgent, appPackages, a
     secretDir: appPackages.secretDir,
     store: setup.store,
     suiteAddress: suiteAddress.readOrNull(),
-    updateStatus: await updates.status().catch(() => null),
+    updateStatus: await updates.lastKnown().catch(() => null),
   });
   return {
     file: async () => assembleSupportBundle(await context()),
-    read: async (topic, { app = null } = {}) => readTopic(topic, { ...(await context()), app }),
+    read: async (topic, { app = null, visible = null } = {}) => readTopic(topic, { ...(await context()), app, visible }),
   };
 }
 

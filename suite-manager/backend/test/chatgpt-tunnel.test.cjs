@@ -93,3 +93,18 @@ test('removing the ChatGPT AI stops the tunnel and forgets its keys; other AIs l
   assert.equal(h.tunnel.stored(), null);
   await assert.rejects(h.tunnel.start(), { code: 'AI_TUNNEL_NOT_CONNECTED' });
 });
+
+test('a tunnel that would not stop keeps its keys, so removing it again stops it', async () => {
+  const h = await harness();
+  const client = await h.tunnel.connect({ runtimeKey: RUNTIME_KEY, tunnelId: TUNNEL_ID });
+  h.aiConnections.deleteClient(client.id);
+  const working = h.tunnel.appAgent.request;
+  h.tunnel.appAgent.request = async () => { throw new Error('App runtime system agent is unavailable.'); };
+  await assert.rejects(h.tunnel.clientRemoved(client.id));
+  assert.equal(h.tunnel.stored().tunnelId, TUNNEL_ID);
+
+  h.tunnel.appAgent.request = working;
+  await h.tunnel.clientRemoved(client.id);
+  assert.equal(h.agentCalls.at(-1).path, '/v1/ai-tunnel/stop');
+  assert.equal(h.tunnel.stored(), null);
+});

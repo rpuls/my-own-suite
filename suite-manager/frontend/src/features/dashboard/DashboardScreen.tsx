@@ -94,9 +94,8 @@ const TILES: Record<TileKey, { icon: IconName; link: TileLink; title: string }> 
 };
 
 // Which tiles a suite shows is remembered, so the outlines drawn while the next answer
-// is on its way are the tiles that answer will fill. No apps means no tiles: first steps instead.
+// is on its way are the tiles that answer will fill. A first visit draws none: it may be first steps.
 const SHOWN_TILES_KEY = 'mos-overview-tiles';
-const FIRST_VISIT_TILES: TileKey[] = ['apps', 'updates', 'backups', 'storage'];
 
 // Added is not connected, so the count never says "connected".
 function assistantCount(turnedOn: number) {
@@ -105,7 +104,7 @@ function assistantCount(turnedOn: number) {
 }
 
 function shownTiles(overview: Overview): TileKey[] {
-  if (overview.apps.total === 0) return [];
+  if (overview.apps?.total === 0) return [];
   const shown: TileKey[] = ['apps'];
   if (overview.ai.connected || overview.ai.issues.length) shown.push('ai');
   if (overview.updates) shown.push('updates');
@@ -117,9 +116,9 @@ function shownTiles(overview: Overview): TileKey[] {
 function rememberedTiles(): TileKey[] {
   try {
     const saved: unknown = JSON.parse(localStorage.getItem(SHOWN_TILES_KEY) ?? 'null');
-    return Array.isArray(saved) ? saved.filter((key): key is TileKey => key in TILES) : FIRST_VISIT_TILES;
+    return Array.isArray(saved) ? saved.filter((key): key is TileKey => key in TILES) : [];
   } catch {
-    return FIRST_VISIT_TILES;
+    return [];
   }
 }
 
@@ -141,24 +140,24 @@ function PendingTile({ tile }: { tile: TileKey }) {
 }
 
 // One part of the suite at a glance. Information only: it names what is wrong and
-// links to where it is fixed, and never acts itself.
+// links to where it is fixed, and never acts itself. Null issues: the part could not be read.
 function OverviewTile({ children, issues, link, tile }: {
   children: ReactNode;
-  issues: AttentionIssue[];
+  issues: AttentionIssue[] | null;
   link?: TileLink;
   tile: TileKey;
 }) {
-  const ok = issues.length === 0;
+  const ok = issues?.length === 0;
   const { icon, title } = TILES[tile];
   const { label, path } = link ?? TILES[tile].link;
-  return <section className={`mos-panel mos-arrive suite-overview-tile${ok ? '' : ' is-attention'}`}>
+  return <section className={`mos-panel mos-arrive suite-overview-tile${issues?.length ? ' is-attention' : ''}`}>
     <div className="suite-overview-title">
       <span aria-hidden="true" className="mos-panel-head-icon"><Icon name={icon} /></span>
       <h2 className="mos-card-title">{title}</h2>
       {ok ? <span aria-label="All is well" className="suite-overview-check" role="img"><Icon name="check" /></span> : null}
     </div>
     <div className="suite-overview-facts">{children}</div>
-    {issues.length ? <ul className="suite-overview-issues">
+    {issues?.length ? <ul className="suite-overview-issues">
       {issues.map((issue) => <li key={issue.id}><IssueLead issue={issue} /><p>{issue.text} <span>{issue.detail}</span></p></li>)}
     </ul> : null}
     <a className="mos-link" href={path} onClick={navigateOnClick(path)}>{label}</a>
@@ -174,7 +173,7 @@ export function DashboardScreen({ onNavigate, owner }: DashboardScreenProps) {
   const overview = useOverview();
   const firstName = owner.name.trim().split(/\s+/)[0] || owner.name;
   // A first visit and a full suite read differently, so nothing is guessed while the answer is on its way.
-  const hasApps = overview ? overview.apps.total > 0 : null;
+  const hasApps = overview?.apps ? overview.apps.total > 0 : null;
   const [pendingTiles] = useState(rememberedTiles);
   const shown = overview ? shownTiles(overview) : [];
   useEffect(() => { if (overview) rememberTiles(shownTiles(overview)); }, [overview]);
@@ -182,7 +181,7 @@ export function DashboardScreen({ onNavigate, owner }: DashboardScreenProps) {
   return (
     <section className="mos-shell suite-dashboard">
       <div className="suite-hero">
-        <h1>{hasApps === false ? "You're all set — install your first app" : `Welcome back, ${firstName}`}</h1>
+        <h1>{hasApps === false ? "You're all set — install your first app" : hasApps ? `Welcome back, ${firstName}` : `Hello, ${firstName}`}</h1>
         <p className="suite-lead mos-body-lg">
           {hasApps === false
             ? 'Suite Manager is your control room: add apps, keep them updated, and back everything up. The best first move is installing an app — everything else grows from there.'
@@ -196,10 +195,10 @@ export function DashboardScreen({ onNavigate, owner }: DashboardScreenProps) {
         {pendingTiles.map((tile) => <PendingTile key={tile} tile={tile} />)}
       </div> : null}
 
-      {overview && hasApps ? <div className="suite-overview-grid">
-        <OverviewTile issues={overview.apps.issues} tile="apps">
+      {overview && hasApps !== false ? <div className="suite-overview-grid">
+        {overview.apps ? <OverviewTile issues={overview.apps.issues} tile="apps">
           <p><strong>{overview.apps.running} running</strong>{overview.apps.issues.length ? ` · ${overview.apps.issues.length} need${overview.apps.issues.length === 1 ? 's' : ''} you` : ''}</p>
-        </OverviewTile>
+        </OverviewTile> : <OverviewTile issues={null} tile="apps"><p><strong>Could not be read right now</strong></p></OverviewTile>}
 
         {shown.includes('ai') ? <OverviewTile issues={overview.ai.issues} link={overview.ai.issues.length ? { label: 'AI assistants in Settings', path: AI_SETTINGS_PATH } : undefined} tile="ai">
           <p><strong>{assistantCount(overview.ai.connected)}</strong></p>
@@ -207,8 +206,8 @@ export function DashboardScreen({ onNavigate, owner }: DashboardScreenProps) {
         </OverviewTile> : null}
 
         {overview.updates ? <OverviewTile issues={overview.updates.issues} tile="updates">
-          <p><strong>{overview.updates.available ? `${overview.updates.available} is available` : 'Up to date'}</strong></p>
-          {overview.updates.checkedAt ? <p>Checked {lowerFirst(whenWords(overview.updates.checkedAt))}.</p> : null}
+          <p><strong>{overview.updates.available ? `${overview.updates.available} is available` : overview.updates.available === false ? 'Up to date' : 'Could not check for updates'}</strong></p>
+          {overview.updates.checkedAt && overview.updates.available !== null ? <p>Checked {lowerFirst(whenWords(overview.updates.checkedAt))}.</p> : null}
         </OverviewTile> : null}
 
         {overview.backups ? <OverviewTile issues={overview.backups.issues} tile="backups">

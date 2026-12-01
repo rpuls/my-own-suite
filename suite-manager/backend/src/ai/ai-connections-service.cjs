@@ -156,16 +156,7 @@ class AiConnectionsService {
         })),
       });
     }
-    return { clients: this.aiStore.listClients(), mcpUrl: this.mcpUrl(), routes: this.routes(), sources };
-  }
-
-  routes() {
-    const mcpUrl = this.mcpUrl();
-    return {
-      direct: mcpUrl ? { available: true, reason: null } : { available: false, reason: 'Your suite needs an HTTPS address first.' },
-      public: { available: false, reason: 'Not built yet. It will need your suite to be reachable from the internet.' },
-      tunnel: { available: true, reason: null },
-    };
+    return { clients: this.aiStore.listClients(), mcpUrl: this.mcpUrl(), sources };
   }
 
   summary() {
@@ -391,12 +382,19 @@ class AiConnectionsService {
       return textResult(message, true);
     };
 
-    const entry = typeof toolName === 'string' ? (await this.pinnedCatalog()).find((candidate) => candidate.tool.name === toolName) : null;
-    if (!entry || this.decide(client, entry).verdict !== 'allow') {
-      return refuse(entry && !OFFERABLE_KINDS.has(entry.tool.kind) ? 'never-offered' : 'not-allowed', `My Own Suite: the tool "${String(toolName).slice(0, 128)}" is not available to this AI.`, entry);
+    const named = typeof toolName === 'string' ? toolName : '';
+    const entry = named ? (await this.pinnedCatalog()).find((candidate) => candidate.tool.name === named) : null;
+    // A stopped app lists no tools, so its call is matched to the app by the tool's prefix.
+    const stopped = entry ? null : this.catalog.sources().find((source) => !source.running && named.startsWith(source.prefix));
+    if (stopped && this.aiStore.levelFor(client, stopped.id) !== 'off') {
+      return refuse('not-running', `${stopped.name} is not running right now. Try again later.`, { source: stopped, tool: { kind: null, title: null } });
+    }
+    const decision = entry ? this.decide(client, entry) : { outcome: 'not-allowed', verdict: 'refuse' };
+    if (decision.verdict !== 'allow') {
+      return refuse(decision.outcome, `My Own Suite: the tool "${named.slice(0, 128)}" is not available to this AI.`, entry);
     }
     const { source, tool } = entry;
-    if (!source.running) return refuse('failed', `${source.name} is not running right now. Try again later.`, entry);
+    if (!source.running) return refuse('not-running', `${source.name} is not running right now. Try again later.`, entry);
     if (Buffer.byteLength(JSON.stringify(args ?? {})) > MAX_ARGUMENT_BYTES) {
       return refuse('too-large', 'My Own Suite: that request is too large.', entry);
     }
@@ -447,10 +445,6 @@ class AiConnectionsService {
     } catch {
       return { outcome: 'failed', result: textResult(`${source.name} did not answer. Try again later.`, true) };
     }
-  }
-
-  recordRejectedClient(durationMs) {
-    this.aiStore.recordActivity({ at: this.at(), durationMs, method: 'auth', outcome: 'rejected' });
   }
 }
 

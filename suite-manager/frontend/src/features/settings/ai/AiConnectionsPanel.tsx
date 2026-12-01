@@ -4,7 +4,7 @@ import { AiDirectionPicture, Icon, Panel, PanelBand, PanelBody, PanelHead, Panel
 import { AI_ASSISTANTS_GUIDE_URL } from '../../../lib/links';
 import { navigateOnClick } from '../../../lib/navigation';
 import { ADDRESS_SETTINGS_PATH, AddAssistantDialog } from './AddAssistantDialog';
-import { ClientItem, NewTokenDialog, RemoveClientDialog, type ClientActions, type FailureSpot } from './AiParts';
+import { ClientItem, NewTokenDialog, RemoveClientDialog, RotateTokenDialog, type ClientActions, type FailureSpot } from './AiParts';
 import { examplePrompts, headLead } from './assistant-words';
 import { aiRequest, connectSource, levelOf, nameList, saveSourceAccess, type AiClient, type AiException, type AiLevel, type AiSource, type AiStatus, type IssuedToken } from './model';
 
@@ -14,7 +14,7 @@ const CONNECT_POLL_MS = 3_000;
 const AI_ACTIVITY_PATH = '/suite-manager/ai-activity';
 const LEAD_FIRST_SENTENCE = 'Ask your AI chat to look things up or make changes for you.';
 
-type Failure = { clientId: string; message: string; spot: FailureSpot | 'remove' };
+type Failure = { clientId: string; message: string; spot: FailureSpot | 'remove' | 'rotate' };
 
 function errorText(caught: unknown, fallback: string) {
   return caught instanceof Error ? caught.message : fallback;
@@ -98,6 +98,7 @@ export function AiConnectionsPanel() {
   const [chatGptAdded, setChatGptAdded] = useState('');
   const [rotated, setRotated] = useState<{ client: AiClient; token: string } | null>(null);
   const [removing, setRemoving] = useState<AiClient | null>(null);
+  const [rotating, setRotating] = useState<AiClient | null>(null);
   const loadedOnce = useRef(false);
 
   // A failed background refresh keeps what is on screen; only a card with nothing loaded yet reports it.
@@ -218,14 +219,22 @@ export function AiConnectionsPanel() {
       }),
       onRemove: () => { setFailure(null); setRemoving(client); },
       onReset: (sourceId) => void change(`tools:${sourceId}`, 'The tools could not be reset.', () => aiRequest('DELETE', levelPath(sourceId, '/exceptions'), 'The tools could not be reset.')),
-      onRotate: () => void run(client, 'row', 'A new token could not be made.', async () => {
-        const issued = await aiRequest<IssuedToken>('POST', clientPath(client, '/token'), 'A new token could not be made.');
-        setRotated({ client, token: issued.token });
-        return issued.status;
-      }),
+      onRotate: () => { setFailure(null); setRotating(client); },
       onStartTunnel: () => void run(client, 'row', 'The tunnel could not be turned on.', () => aiRequest('POST', '/tunnel/start', 'The tunnel could not be turned on.')),
       onToggleEnabled: () => void run(client, 'row', 'The assistant could not be changed.', () => aiRequest('PUT', clientPath(client), 'The assistant could not be changed.', { enabled: !client.enabled })),
     };
+  }
+
+  async function rotateToken(client: AiClient, ownerPassword: string) {
+    let token = '';
+    const rotatedOk = await run(client, 'rotate', 'A new token could not be made.', async () => {
+      const issued = await aiRequest<IssuedToken>('POST', clientPath(client, '/token'), 'A new token could not be made.', { ownerPassword });
+      token = issued.token;
+      return issued.status;
+    });
+    if (!rotatedOk) return;
+    setRotating(null);
+    setRotated({ client, token });
   }
 
   async function removeClient(client: AiClient) {
@@ -260,6 +269,7 @@ export function AiConnectionsPanel() {
     <WhereReadsGo withActivity={clients.length > 0} />
     {adding ? <AddAssistantDialog busy={busy === 'add'} chatGptAdded={Boolean(chatGptAdded)} connected={Boolean(issuedClient?.lastUsedAt)} error={addError} issued={addIssued?.token ?? null} mcpUrl={mcpUrl} onAbort={() => void abortAdd()} onClose={closeAdd} onConnectChatGpt={(tunnelId, apiKey, ownerPassword) => void connectChatGpt(tunnelId, apiKey, ownerPassword)} onCreate={(name, ownerPassword) => void addClient(name, ownerPassword)} onDone={closeAdd} tunnel={tunnel} /> : null}
     {rotated && mcpUrl ? <NewTokenDialog client={rotated.client} mcpUrl={mcpUrl} onClose={() => setRotated(null)} token={rotated.token} /> : null}
+    {rotating ? <RotateTokenDialog busy={busy === `client:${rotating.id}`} client={rotating} error={failure?.clientId === rotating.id && failure.spot === 'rotate' ? failure.message : ''} onClose={() => setRotating(null)} onRotate={(ownerPassword) => void rotateToken(rotating, ownerPassword)} /> : null}
     {removing ? <RemoveClientDialog busy={busy === `client:${removing.id}`} client={removing} error={failure?.clientId === removing.id && failure.spot === 'remove' ? failure.message : ''} onClose={() => setRemoving(null)} onRemove={() => void removeClient(removing)} /> : null}
   </Panel>;
 }

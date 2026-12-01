@@ -9,7 +9,7 @@ import { files, filesLeftovers, filesLive, filesReadOnly } from './files.mjs';
 import { homepage, homepageCheck } from './homepage.mjs';
 import { dns01 } from './https.mjs';
 import { reset } from './lab.mjs';
-import { accountLeaks } from './leaks.mjs';
+import { accountLeaks, installLeaks } from './leaks.mjs';
 import { marketing } from './marketing.mjs';
 import { network } from './network.mjs';
 import { owner } from './owner.mjs';
@@ -19,6 +19,7 @@ import { platformUpdate } from './platform.mjs';
 export const MODULES = {
   absent,
   'account-leaks': accountLeaks,
+  'install-leaks': installLeaks,
   ai,
   'ai-service': aiService,
   app,

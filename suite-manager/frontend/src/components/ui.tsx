@@ -315,7 +315,9 @@ export function Switch({ description, label, ...props }: Omit<InputHTMLAttribute
 // Two to four short steps on one scale, such as Off / See / See and do, that
 // take effect the moment one is picked. Its look is .mos-segmented in the
 // branding stylesheet; the inputs stay real radios, so arrow keys are the platform's.
-export function Segmented<T extends string>({ disabled = false, label, onChange, options, value }: {
+// While `busy` a change is ignored rather than the inputs disabled, so keyboard focus stays where it was.
+export function Segmented<T extends string>({ busy = false, disabled = false, label, onChange, options, value }: {
+  busy?: boolean;
   disabled?: boolean;
   label: string;
   onChange: (value: T) => void;
@@ -323,9 +325,9 @@ export function Segmented<T extends string>({ disabled = false, label, onChange,
   value: T;
 }) {
   const name = useId();
-  return <span aria-label={label} className="mos-segmented" role="radiogroup">
+  return <span aria-busy={busy || undefined} aria-label={label} className="mos-segmented" role="radiogroup">
     {options.map((option) => <label className="mos-segmented-option" key={option.value}>
-      <input checked={option.value === value} className="mos-segmented-input" disabled={disabled} name={name} onChange={() => onChange(option.value)} type="radio" value={option.value} />
+      <input checked={option.value === value} className="mos-segmented-input" disabled={disabled} name={name} onChange={() => { if (!busy) onChange(option.value); }} type="radio" value={option.value} />
       <span className="mos-segmented-label">{option.label}</span>
     </label>)}
   </span>;
@@ -817,6 +819,9 @@ export function Dialog({ children, className, dismissible = true, footer, header
   useEffect(() => {
     if (!dialogRef.current?.contains(document.activeElement)) closeRef.current?.focus();
     const onKeyDown = (event: KeyboardEvent) => {
+      // A dialog opened from a dialog owns the keyboard until it closes.
+      const backdrops = document.querySelectorAll('.suite-modal-backdrop');
+      if (backdrops[backdrops.length - 1] !== dialogRef.current?.parentElement) return;
       if (event.key === 'Escape' && dismissibleRef.current && !editedRef.current) onCloseRef.current();
       if (event.key === 'Tab' && dialogRef.current) keepFocusInside(dialogRef.current, event);
     };

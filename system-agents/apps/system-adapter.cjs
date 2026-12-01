@@ -384,6 +384,7 @@ class SystemAppAdapter {
     pausedPages,
     probeAddress: probe = probeAddress,
     routesPath = APP_ROUTES_PATH,
+    runtimeDir,
     storage,
     waitForReady = waitForHttp,
   } = {}) {
@@ -412,6 +413,7 @@ class SystemAppAdapter {
       registryPath: path.join(path.dirname(appPackageRoot), STORAGE_REGISTRY_FILENAME),
       execute: this.execute,
       executeCapture: this.executeCapture,
+      runtimeDir,
     });
     this.waitForReady = waitForReady;
   }
@@ -791,10 +793,15 @@ class SystemAppAdapter {
     }
   }
 
+  imagePresent(image) {
+    return this.execute(this.dockerBinary, ['image', 'inspect', '--format', '{{.Id}}', image], { timeoutMs: 30000 }).then(() => true, () => false);
+  }
+
   async buildServiceImage(service, { cwd, labels }, onActivity) {
+    // The tag names the package digest and source revision, so an image under it is this build already.
+    if (await this.imagePresent(service.imageTag)) return false;
     for (const image of baseImages(path.join(cwd, service.dockerfile))) {
-      const present = await this.execute(this.dockerBinary, ['image', 'inspect', '--format', '{{.Id}}', image], { timeoutMs: 30000 }).then(() => true, () => false);
-      if (present) continue;
+      if (await this.imagePresent(image)) continue;
       onActivity(`downloading ${image} for service "${service.id}"`);
       await this.execute(this.dockerBinary, ['pull', image], { timeoutMs: BASE_IMAGE_PULL_TIMEOUT_MS });
     }
@@ -804,6 +811,7 @@ class SystemAppAdapter {
       ...Object.entries(labels).flatMap(([key, value]) => ['--label', `mos.${key}=${value}`]),
       '.',
     ], { cwd, timeoutMs: BUILD_TIMEOUT_MS });
+    return true;
   }
 
   async buildAppPackageUpdate({ candidateDigest, expectedInstalledDigest, instanceId, packageId, packageVersion, services, sourceRevision }) {
@@ -1146,13 +1154,14 @@ class SystemAppAdapter {
     let activity = STAGE_ACTIVITY.build;
     const startedAt = this.now();
     let buildSeconds = null;
+    let built = false;
 
     try {
       verifySnapshotIdentity(packageDir, { errorMessage: 'PACKAGE_SNAPSHOT_MISMATCH', expectedDigest: packageDigest, packageId });
       const serviceCount = services.length;
       const labels = { package: packageId, 'package-version': packageVersion, 'package-digest': packageDigest, 'source-revision': sourceRevision };
       for (const service of services) {
-        await this.buildServiceImage(service, { cwd: packageDir, labels }, (next) => { activity = next; });
+        built = await this.buildServiceImage(service, { cwd: packageDir, labels }, (next) => { activity = next; }) || built;
       }
       buildSeconds = (this.now() - startedAt) / 1000;
 
@@ -1192,7 +1201,8 @@ class SystemAppAdapter {
       stage = 'health';
       activity = STAGE_ACTIVITY.health;
       await this.waitUntilHealthy({ healthHost, healthTarget, packageId, services });
-      this.recordAppTiming({ buildSeconds, packageDir, packageId, startedAt });
+      // Only a build says how long a first install takes; a restart on built images does not.
+      if (built) this.recordAppTiming({ buildSeconds, packageDir, packageId, startedAt });
 
       await this.recordOpenRoutes(instanceId, openRoutes);
       const currentRoutes = fs.existsSync(this.routesPath) ? await fsp.readFile(this.routesPath, 'utf8') : null;

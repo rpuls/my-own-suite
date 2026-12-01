@@ -13,7 +13,7 @@ function supportServices(diagnosticsAgent) {
     homeHost: 'home.test',
     setup: { store: { getAddressChange: () => ({ status: 'never' }), getAppInstances: () => [] } },
     suiteAddress: { readOrNull: () => null },
-    updates: { status: async () => null },
+    updates: { lastKnown: async () => null },
   };
 }
 
