@@ -279,10 +279,10 @@ test('app apply passes a service its drive folders and refuses any that could na
   const calls = [];
   const core = new AppAgentCore({ async applyAppServices(input) { calls.push(input); return { steps: [] }; } });
   const withFolders = (folders) => ({ ...request, compose: { ...request.compose, services: [{ ...request.compose.services[0], folders }] } });
-  const movies = { drive: '1A2B-3C4D', name: 'Movies', path: '/media/movies' };
+  const movies = { access: 'read', drive: '1A2B-3C4D', name: 'Movies', path: '/media/movies' };
 
-  await core.apply(withFolders([movies]));
-  assert.deepEqual(calls[0].services[0].folders, [movies]);
+  await core.apply(withFolders([movies, { ...movies, access: 'write', name: 'Footage', path: '/footage' }]));
+  assert.deepEqual(calls[0].services[0].folders.map((folder) => folder.access), ['read', 'write']);
   await core.apply(request);
   assert.equal('folders' in calls[1].services[0], false);
 
@@ -292,6 +292,8 @@ test('app apply passes a service its drive folders and refuses any that could na
     { ...movies, path: 'relative' },
     { ...movies, path: '/media/movies,readonly=false' },
     { ...movies, source: '/etc' },
+    { ...movies, access: 'admin' },
+    (({ access, ...rest }) => rest)(movies),
   ]) {
     await assert.rejects(() => core.apply(withFolders([folder])), AppRuntimeError);
   }

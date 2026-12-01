@@ -14,3 +14,4 @@ image-builder/payload/** text eol=lf
 # A package digest reads file types it does not list as text byte for byte, so a
 # CRLF checkout would stamp a digest no server computes (package-contracts.cjs).
 apps/**/*.py text eol=lf
+apps/*/mos-* text eol=lf

@@ -1,8 +1,11 @@
 // Actual Budget's own end-to-end journey for the MOS E2E suite (test/e2e). Not
 // package content: a package's e2e/ folder never ships and never changes its digest.
+import crypto from 'node:crypto';
+
 import { expect } from '@playwright/test';
 
-const serverPassword = (env) => env.read('MOS_E2E_ACTUAL_PASSWORD', 'actual-test-password');
+// The password is the random one the install typed, kept in run state.
+const serverPassword = (state) => state.accountPassword;
 const OPENING_BALANCE = '1234.56';
 const PAYMENT = '12.34';
 const BALANCE_AFTER = '1,222.22';
@@ -10,16 +13,24 @@ const BUDGETED = '100';
 
 // Actual starts on one of several screens depending on what the server and this
 // browser already hold; each is answered until a budget is open.
-async function openBudget(page, env, { firstVisit }) {
+async function openBudget(page, state, { firstVisit }) {
   const password = page.getByRole('textbox', { exact: true, name: 'Password' });
   const addAccount = page.getByRole('button', { name: 'Add account' }).first();
   for (let attempt = 0; attempt < 8; attempt += 1) {
     await expect(page.locator('body')).not.toContainText('Initializing the connection', { timeout: 60000 });
     if (await addAccount.isVisible().catch(() => false)) break;
-    if (/\/bootstrap/u.test(page.url())) {
-      throw new Error(firstVisit ? 'Actual offers its set-a-password screen, so MOS did not set the server password.' : 'Actual is back at first-run setup, so the server lost its password and budgets.');
+    // Actual opens on /bootstrap while it asks the server whether it is set up, so only the form decides.
+    const setPassword = page.getByRole('textbox', { name: 'Confirm password' });
+    if (/\/bootstrap/u.test(page.url()) && await setPassword.waitFor({ timeout: 5000 }).then(() => true, () => false)) {
+      if (!firstVisit) throw new Error('Actual is back at first-run setup, so the server lost its password and budgets.');
+      if (state.accountPassword) throw new Error('Actual offers its set-a-password screen, so MOS did not set the server password.');
+      // A release from before accounts left the password to the first visitor, so the journey sets a random one.
+      state.accountPassword = `actual-budget-${crypto.randomBytes(12).toString('base64url')}`;
+      await password.fill(state.accountPassword);
+      await setPassword.fill(state.accountPassword);
+      await page.getByRole('button', { name: 'OK' }).click();
     } else if (/\/login/u.test(page.url())) {
-      await password.fill(serverPassword(env));
+      await password.fill(serverPassword(state));
       await page.getByRole('button', { name: 'Sign in' }).click();
     } else if (await page.getByRole('button', { name: 'Start budgeting' }).isVisible().catch(() => false)) {
       if (!firstVisit) throw new Error('Actual has no budget on the server, so the budget the journey made did not survive.');
@@ -53,18 +64,14 @@ function budgetedCell(page) {
 }
 
 export default {
-  account({ env }) {
-    return { password: serverPassword(env) };
-  },
-
   // Whether the app accepts this password, asked the way its own clients sign in.
   async signsIn({ password, request, url }) {
     const answer = await request.post(new URL('/account/login', url).toString(), { data: { loginMethod: 'password', password } });
     return Boolean(answer.ok() && (await answer.json()).data?.token);
   },
 
-  secrets({ env }) {
-    return [{ label: 'server password', value: serverPassword(env) }];
+  secrets({ state }) {
+    return [{ label: 'server password', value: serverPassword(state) }];
   },
 
   async landed({ page }) {
@@ -77,8 +84,8 @@ export default {
     });
   },
 
-  async journey({ env, page, shot, state, step }) {
-    await step('sign in with the password MOS set and open a budget', () => openBudget(page, env, { firstVisit: true }));
+  async journey({ page, shot, state, step }) {
+    await step('sign in with the password MOS set and open a budget', () => openBudget(page, state, { firstVisit: true }));
     const stamp = Date.now().toString(36);
     const account = `MOS E2E Checking ${stamp}`;
     const payee = `MOS E2E Grocer ${stamp}`;
@@ -111,11 +118,11 @@ export default {
 
   // Opened in a browser that has never seen this budget, so the account and the
   // payment can only have come from the server.
-  async verify({ env, freshPage, shot, state, step, url }) {
+  async verify({ freshPage, shot, state, step, url }) {
     if (!state.account) throw new Error('Actual verify needs the account its journey made (run app:actual-budget first, or carry it in with --continue).');
     const page = await freshPage();
     await page.goto(url, { waitUntil: 'domcontentloaded' });
-    await step('sign in and download the budget', () => openBudget(page, env, { firstVisit: false }));
+    await step('sign in and download the budget', () => openBudget(page, state, { firstVisit: false }));
     const account = page.getByRole('link', { name: new RegExp(`^${state.account}`, 'u') });
     await expect(account, 'the account should still be there').toContainText(BALANCE_AFTER, { timeout: 60000 });
     await account.click();

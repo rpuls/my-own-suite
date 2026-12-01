@@ -4,6 +4,33 @@ This file records architectural decisions that should survive beyond a single is
 
 For documentation ownership rules, see [docs/README.md](./README.md).
 
+## 2026-12-01: An App May Write To Its Own Folder, Through One Group MOS Gives Only Writers
+
+Decision: A `storage` folder carries an `access` of `read` (the default) or `write` (manifest addition, MOS 0.25.0, enforced as the minimum). A `write` folder is bound read-write; every other folder stays a read-only bind. Drives and shares are mounted owned by root and by group 61000 (`FOLDER_WRITERS_GID`), group-writable (`fmask=0113,dmask=0002` on exFAT, NTFS and FAT32, `file_mode=0664,dir_mode=0775` on SMB), and only a service with a `write` folder runs with `--group-add 61000`. Containers are never run as root for this, and no file is ever chowned. An app with a `write` folder is held while its drive can only be read: the attach stops it instead of restarting it, a failed check leaves it stopped, an apply refuses to start it, its address shows the paused page, and the next attach that opens the drive read-write starts it. Packages from added sources may now declare `storage`, written folders included.
+
+Reason: exFAT, NTFS and SMB carry ownership per mount, not per file, so "this app may write here" can only be said at mount time. A uid per app cannot work when several apps share a drive. A group can: each container sees only its own bind-mounted folder, so a writer can reach no other app's folder, and the readonly bind keeps a reader read-only whatever the mode bits say. Any container user, root or not, writes once it holds the group, so packages need no image changes. External packages were kept from `storage` only while folders were new; their folders are still the only host paths they get, placed by MOS under their namespaced id.
+
+Consequences:
+
+- **The held state is the one the 2026-10-18 entry promised.** Nothing is held for a full drive: stopping the app frees no space, and the app is told by the write that failed.
+- **Files an app writes are the owner's,** like everything under `MOS-files`: not backed up, left on the drive after uninstall, and browsed, moved and deleted in Files with the usual confirmation. Files gives no extra warning inside a running writer's folder; an app that checks what it wrote, as Studio Cameras does, finds a file the owner moved.
+- **A drive or share keeps the options it was mounted with** until it is opened again. After the update that brings this, a writer can write only once its drive has been ejected and plugged back in, or the server restarted.
+- **A package that turns a folder from `read` to `write` asks for more access** (`folder-write:<name>`), so the update asks the owner first.
+- **`chown` and `chmod` do nothing useful on these folders,** because the filesystems have nowhere to keep the result; a package must not need them.
+
+## 2026-11-30: An App Reaches The Owner's AI Service Itself, Through Values MOS Hands It
+
+Decision: "AI in your apps" gives an app the address, key and model of an OpenAI-compatible service the owner added once in Settings. A package reads them through the `${ai.*}` manifest namespace, which resolves only in a service's environment and only for an app the owner switched on; for any other app, and for a value MOS does not have, the variable is left out. MOS hands the address to the app and never proxies its traffic. Turning an app on or off re-renders its environment and restarts it.
+
+Reason: Apps with AI features already speak the OpenAI API and only need to be told where it is. A proxy would put MOS in the path of every prompt and answer, which is traffic it has no reason to see, and would make Suite Manager a dependency of the app at runtime.
+
+Consequences:
+
+- **The key is a secret file** in Suite Manager's state, like any other machine secret, and rides in backups with it.
+- **`${ai.*}` is env-only and gated by `minimumMosVersion` 0.24.0**, like any new namespace; the validator refuses it anywhere but a service's environment.
+- **What the app sends goes straight from the app to the service.** MOS itself calls the service only from Settings, to list models and test it, and records how the last test went.
+- **A switch is a restart**, so turning AI on for an app interrupts it briefly; nothing changes for an app that is off.
+
 ## 2026-11-29: A Package Says What It Stops Holding, And The Check Runs Before Signing
 
 Decision: An app update must carry forward, or name as retired, everything MOS holds for the installed version: the stored value of each setup field and each named volume. A version that drops one lists it under the optional `update.retired` (added to the manifest contract in 0.24.0), one item per entry with a sentence for the owner. `npm run apps:version:check` compares every changed official package with the published catalog and refuses a drop with no entry, so the author hears it before the catalog is signed. On a server, a drop from a MOS-reviewed package is applied and described; a drop with no entry from any other source asks the owner to agree first. `update.breakingChanges` is ignored.
@@ -205,7 +232,7 @@ Consequences:
 - **A missing drive stops the app instead of emptying it.** Binds use `--mount`, which refuses a missing source, and folders are created only after `findmnt` proves the drive is the mount, so nothing is ever written onto the system disk in a drive's place. An apply prepares folders before stopping the running app, so a drive that is away fails the apply and leaves the app as it was.
 - **Location is a per-folder fact**, so a folder can later move to the MOS disk, to another drive, or onto an encrypted filesystem of its own without reshaping the data model; nothing assumes the drive is exFAT except the slice-1 rule of which drives may be picked.
 - **The backup agent recognises the claim.** A drive that holds both backups and app folders is one destination, marked as also holding app files; the storage picker says when a drive also holds backups, and warns when a library would be backed up onto its own drive.
-- **Packages from added sources may not declare `storage`** in this slice; the constrained-capability list refuses it.
+- **Packages from added sources may not declare `storage`** in this slice; the constrained-capability list refuses it. Superseded 2026-12-01: they may (*An App May Write To Its Own Folder*).
 - **Storage folders are additive across package versions** (decided 2026-10-18). A version may add folders but never drop or rename one its published predecessor declared, because a folder no longer declared is no longer mounted and the owner's library looks lost. A rename adds the new folder, keeps the old one, and tells owners in the release note to move their files. `apps:version:check` enforces it against the published catalog. Mounting a dropped folder until the owner releases it was rejected: more machinery, for a path the app no longer configures.
 
 ## 2026-10-08: Two Hosting Tracks, Told Apart In One Place

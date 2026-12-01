@@ -32,9 +32,7 @@ Only the **latest release** is supported. MOS is pre-1.0 and moves quickly; fixe
 MOS is a prototype. The items below are already known, publicly recorded in the **Alpha gate** section of [`docs/roadmap.md`](./docs/roadmap.md), and scheduled to be addressed before the project calls itself an alpha. Reports that go *beyond* them, a concrete exploit, a sharper impact, an attack the roadmap entry misses, are still very welcome.
 
 - **No second factor on owner sign-in.** A password is currently the only credential for Suite Manager, including on internet-facing cloud installs.
-- **The host OS is not patched by MOS.** MOS updates itself and the apps; nothing currently keeps Ubuntu's own packages current.
-- **Own-hardware disks are not encrypted.** The installer uses a plain disk layout, so physical theft exposes stored data.
-- **Backup bundles are unencrypted full-secret exports.** This is stated in the product and in [the backup guide](https://myownsuite.org/docs/guides/backup-restore/).
+- **An AI assistant's token is the only lock on the AI gateway.** Assistants reach `/ai/mcp` over HTTPS with a bearer token. On a public address, anyone holding that token can do what the owner allowed that assistant; removing the assistant or making a new token is how the owner revokes it.
 - **App containers are constrained at the install gate, not at runtime.** Resource, capability, and filesystem limits on running app containers are not yet applied.
 - **Release and installer artifacts are not signed.** The app catalog and the advisory feed are Ed25519-signed and verified on the server; the release itself and the pipe-to-shell installer are not.
 

@@ -53,9 +53,21 @@ kept_key() {
   [ -n "$TOKEN" ] && api GET /System/Info </dev/null >/dev/null 2>&1
 }
 
+# Jellyfin writes characters such as + and ø as \uXXXX and MOS sends them as they are,
+# so both names are decoded before they are compared.
+decoded() { LC_ALL=C.UTF-8 printf '%b' "$1"; }
+
 user_id() {
-  api GET /Users </dev/null | grep -o '"Name":"[^"]*","ServerId":"[^"]*","Id":"[0-9a-f]*"' \
-    | grep -F "\"Name\":$NAME," | sed -n 's/.*"Id":"\([0-9a-f]*\)"/\1/p' | head -n 1
+  local want entry name
+  want=$(decoded "${NAME:1:${#NAME}-2}")
+  api GET /Users </dev/null | grep -oE '"Name":"([^"\\]|\\.)*","ServerId":"[^"]*","Id":"[0-9a-f]*"' | while IFS= read -r entry; do
+    name=${entry#\"Name\":\"}
+    name=${name%%\",\"ServerId\":*}
+    if [ "$(decoded "$name")" = "$want" ]; then
+      printf '%s\n' "$entry" | sed -n 's/.*"Id":"\([0-9a-f]*\)"/\1/p'
+      break
+    fi
+  done
 }
 
 set_administrator() {

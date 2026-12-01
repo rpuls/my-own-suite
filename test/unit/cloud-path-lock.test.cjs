@@ -148,6 +148,9 @@ const { renderBootstrapPlan } = require('../../scripts/installers/bootstrap-cont
 //
 // Moved 2026-11-19, all four: the installer writes the ChatGPT tunnel's unit, left
 // disabled until the owner connects ChatGPT. No `echo` line changed.
+//
+// Moved 2026-11-30, all four: the apt line gained cifs-utils and exfatprogs, which the
+// reconciler already installed, and two units LimitCORE=0. No `echo` line changed.
 
 function digest(value) {
   return crypto.createHash('sha256').update(value, 'utf8').digest('hex');
@@ -155,19 +158,19 @@ function digest(value) {
 
 const lockedRenderings = [
   {
-    digest: '7c41c7d96a349a5f32de9f3e7e4093ee781f131ce93cc7618ee3b3f980e68a28',
+    digest: '7ae1b86c31cf2b7c0cfef96ba06dc69addf1835e81b947558ef7bb1188630e95',
     input: { frontDoor: 'public-vps', publicIpv4: '203.0.113.10' },
     name: 'the public VPS one-line installer',
     output: 'sshBootstrap',
   },
   {
-    digest: 'cb26718b8cf99ac0ff569e81653028dfe4765b4dc63e0154d914b7237632b51d',
+    digest: 'f103052c74836cc37dda4011879a0145b03229fd8c2e5534a9ade3feb3f8afc5',
     input: { frontDoor: 'public-vps', publicIpv4: '203.0.113.10' },
     name: 'the public VPS cloud-init payload',
     output: 'cloudInit',
   },
   {
-    digest: 'f1e0f81e9cb7fb18fdfa11f61cf85024c1ad8b345fa68d1810b3602d2519b3fd',
+    digest: '0ceb1aff704d48fa853e4111f21ea65aea394350cef64bc583fea9297c9c11f4',
     input: { frontDoor: 'cloud-init', publicIpv4: '203.0.113.10' },
     name: 'the cloud-init front door',
     output: 'cloudInit',
@@ -179,7 +182,7 @@ const lockedRenderings = [
     // and for its install id; nothing the installer prints changed either time.
     // All four moved for the drive coldplug at the end of the bootstrap, and for the
     // unavailable page's light theme; neither prints anything.
-    digest: 'b7711b4ed80e3c0f218f0ea57b8899bdb82ea4562b3a2c064058de484b89b9b7',
+    digest: '853bbc33189213ebca2384c3a0a7254d722c8cdb4b59a5aa7fef21e57d7db1fb',
     input: {},
     name: 'the default SSH bootstrap',
     output: 'sshBootstrap',

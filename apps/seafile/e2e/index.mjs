@@ -5,9 +5,10 @@ import { inflateRawSync } from 'node:zlib';
 import { expect } from '@playwright/test';
 
 const adminEmail = (env) => env.read('MOS_E2E_SEAFILE_ADMIN_EMAIL', env.owner.email);
-const adminPassword = (env) => env.read('MOS_E2E_SEAFILE_ADMIN_PASSWORD', 'seafile-test-password');
+// The password is the random one the install typed, kept in run state.
+const adminPassword = (state) => state.accountPassword;
 
-async function signIn(page, env) {
+async function signIn(page, env, state) {
   const body = page.locator('body');
   await expect(body, 'Seafile should load its sign-in page or the libraries').toContainText(/Seafile|Email|Password|Log in|Libraries/iu, { timeout: 90000 });
   if (await page.getByText(/My Libraries/iu).first().isVisible().catch(() => false)) {
@@ -18,7 +19,7 @@ async function signIn(page, env) {
   const password = page.locator('input[name="password"], input[type="password"]').first();
   await expect(email).toBeVisible({ timeout: 30000 });
   await email.fill(adminEmail(env));
-  await password.fill(adminPassword(env));
+  await password.fill(adminPassword(state));
   await page.getByRole('button', { name: /log in|sign in/iu }).click();
   await expect(body).toContainText(/Libraries|My Libraries|Files/iu, { timeout: 90000 });
   await closeWelcome(page);
@@ -164,17 +165,13 @@ export default {
     return undefined;
   },
 
-  account({ env }) {
-    return { password: adminPassword(env) };
-  },
-
   // Whether the app accepts this password, asked the way its own clients sign in.
   async signsIn({ env, password, request, url }) {
     return (await request.post(new URL('/api2/auth-token/', url).toString(), { form: { password, username: adminEmail(env) } })).ok();
   },
 
-  secrets({ env }) {
-    return [{ label: 'admin password', value: adminPassword(env) }];
+  secrets({ state }) {
+    return [{ label: 'admin password', value: adminPassword(state) }];
   },
 
   async landed({ page }) {
@@ -182,7 +179,7 @@ export default {
   },
 
   async journey({ connected, env, freshPage, make, page, shot, state, step, url }) {
-    await step('sign in', () => signIn(page, env));
+    await step('sign in', () => signIn(page, env, state));
     const library = `MOS E2E ${Date.now().toString(36)}`;
     const file = 'mos-e2e-notes.md';
     await step('create a library', async () => {
@@ -229,7 +226,7 @@ export default {
 
   async verify({ connected, env, freshPage, page, shot, state, step, url }) {
     if (!state.library) throw new Error('Seafile verify needs the library its journey made (run app:seafile first, or carry it in with --continue).');
-    await step('sign in', () => signIn(page, env));
+    await step('sign in', () => signIn(page, env, state));
     await expect(page.getByRole('link', { exact: true, name: state.library }), 'the library should still be listed').toBeVisible({ timeout: 60000 });
     await shot('libraries');
     await page.getByRole('link', { exact: true, name: state.library }).click();

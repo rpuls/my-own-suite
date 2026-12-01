@@ -58,6 +58,8 @@ export async function aiService(ctx, id) {
   let serviceId = null;
   try {
     await test.step('add the AI service in Settings, which tests it', async () => {
+      // The fake answers on the same address every run, so a service an interrupted run left behind looks the same.
+      const before = new Set((await aiStatus(ctx.page)).services.map((item) => item.id));
       const added = await apiJson(ctx.page, API, send('POST', {
         apiKey: service.apiKey,
         baseUrl: service.baseUrl,
@@ -65,7 +67,7 @@ export async function aiService(ctx, id) {
         model: service.models.chat,
         name: 'MOS E2E model server',
       }));
-      serviceId = added.status.services.find((item) => item.baseUrl === service.baseUrl)?.id || null;
+      serviceId = added.status.services.find((item) => !before.has(item.id))?.id || null;
       expect(serviceId, 'the service is listed in Settings').toBeTruthy();
       expect(added.test, 'Suite Manager reaches the service from the lab').toMatchObject({ ok: true });
     });

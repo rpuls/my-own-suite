@@ -5,7 +5,7 @@ const os = require('node:os');
 const path = require('node:path');
 const test = require('node:test');
 
-const { AppStorage, MOUNT_OPTIONS, storageCandidates, systemSpaces } = require('./storage.cjs');
+const { AppStorage, MOUNT_OPTIONS, WRITER_HELD_REASON, storageCandidates, systemSpaces } = require('./storage.cjs');
 
 const SYSTEM_DISK = {
   children: [
@@ -46,7 +46,7 @@ function fakeHost(blockdevices, { busy = [], fsck = true, refuse = () => null } 
     if (file === 'findmnt') {
       const mount = mounts.get(args.at(-1));
       if (!mount) throw new Error('not mounted');
-      return `${mount.source} ${mount.readOnly ? 'ro' : 'rw'},noatime\n`;
+      return JSON.stringify({ filesystems: [{ options: `${mount.readOnly ? 'ro' : 'rw'},noatime`, source: mount.source }] });
     }
     if (file === 'dmesg') return kernelLog;
     if (file === 'docker') return 'c1\nc2\n';
@@ -163,6 +163,13 @@ test('an NTFS drive Windows would check first opens read-only, so its apps keep 
   assert.equal(drive.usable, false);
   assert.match(drive.reason, /can read this drive, but nothing can be saved/u);
   assert.match(drive.detail, /volume is dirty/u);
+});
+
+test('an app that writes to its folder is held on a read-only drive, while a reader still gets its folder', async () => {
+  const { storage } = await claimedNtfs({ refuse: DIRTY });
+  await assert.rejects(storage.prepareFolders('recorder', [{ access: 'write', drive: NTFS.uuid, name: 'Takes', path: '/takes' }]), (error) => error.message === WRITER_HELD_REASON);
+  const [bind] = await storage.prepareFolders('jellyfin', [{ access: 'read', drive: NTFS.uuid, name: 'Music', path: '/media/music' }]);
+  assert.equal(bind.access, 'read');
 });
 
 test('a read-only drive refuses a new folder in plain words', async () => {
@@ -325,6 +332,12 @@ test('drives lists remembered drives that are away, release keeps a drive open f
   assert.deepEqual(storage.registry.read().drives['1A2B-3C4D'].apps, ['immich']);
   storage.release('immich');
   assert.equal(storage.isRemembered('1A2B-3C4D'), true, 'its folders are still mounted after a restart');
+  storage.claim('1A2B-3C4D', 'recorder', { fileSystem: 'exfat', label: 'FILMS' });
+  storage.release('recorder', ['1A2B-3C4D'], ['1A2B-3C4D']);
+  assert.deepEqual((await storage.drives())[0].writers, ['recorder']);
+  storage.release('recorder', ['1A2B-3C4D']);
+  assert.deepEqual((await storage.drives())[0].writers, [], 'an update that only reads its folder is no longer a writer');
+  storage.release('recorder');
   assert.deepEqual((await away.drives()).map((drive) => [drive.id, drive.state, drive.apps]), [['1A2B-3C4D', 'away', []]]);
   await assert.rejects(storage.forget('1A2B-3C4D'), /Eject the drive/u);
   await away.forget('1A2B-3C4D');

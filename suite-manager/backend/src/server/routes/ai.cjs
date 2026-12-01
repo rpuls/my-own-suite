@@ -4,7 +4,7 @@ const SIGN_IN = 'Sign in to manage your AI.';
 const ACTIVITY_SIGN_IN = 'Sign in to see what your AI did.';
 const CLIENT = '\\/settings\\/ai\\/clients\\/([^/]+)';
 
-// Adding an assistant lets a new program into the owner's data, so it asks for the Suite Manager password.
+// Widening access (a new assistant, a new token, the tunnel) asks for the Suite Manager password; narrowing never does.
 async function ownerConfirmed(setup, input, response) {
   if (typeof input?.ownerPassword === 'string' && await setup.verifyOwnerPassword(input.ownerPassword)) return true;
   jsonResponse(response, 400, { code: 'INVALID_PASSWORD', error: 'Your Suite Manager password is incorrect.' });
@@ -78,7 +78,9 @@ function aiRoutes({ aiConnections, chatGptTunnel, setup }) {
       method: 'POST',
       pattern: new RegExp(`^${CLIENT}\\/token$`, 'u'),
       signIn: SIGN_IN,
-      handler: async ({ params: [clientId], response }) => {
+      bodyLimit: 4 * 1024,
+      handler: async ({ body, params: [clientId], response }) => {
+        if (!await ownerConfirmed(setup, await body(), response)) return;
         const { token } = aiConnections.rotateClientToken(clientId);
         jsonResponse(response, 200, { status: await fullStatus(), token });
       },

@@ -39,7 +39,7 @@ Read-only means Immich can neither delete those photos nor write XMP sidecars be
 
 ## First Start
 
-Immich starts once and answers its health check with no administrator. Until one exists its address shows MOS's "being set up" page, because Immich offers its sign-up to anyone while it has none. Then the app agent runs [mos-account](./mos-account) inside `immich-server`, with the owner's email and password as one JSON line on stdin. It talks to `http://127.0.0.1:2283/api`:
+Immich starts once and answers its health check with no administrator. Until one exists its address shows MOS's "being set up" page, because Immich offers its sign-up to anyone while it has none. Then the app agent runs [mos-account](./mos-account) inside `immich-server`, with the administrator email typed in the install form (`adminEmail`) and the password as one JSON line on stdin. It talks to `http://127.0.0.1:2283/api`:
 
 1. On a server with no administrator, signs one up and clears Immich's change-password-at-first-sign-in flag.
 2. Creates an API key named `MOS`, kept in `/usr/src/app/upload/.mos-api-key` (mode 0600), so later starts work without the password, also after the owner changes it.

@@ -259,4 +259,9 @@ class HomepageService {
   }
 }
 
-module.exports = { HomepageService, domainStateFor };
+// Stopping an app keeps its tile and Start does not add it back, so only an uninstall drops one.
+function appIdsWithTiles(instances) {
+  return new Set(instances.filter((instance) => instance.status !== 'uninstalled').map((instance) => instance.id));
+}
+
+module.exports = { HomepageService, appIdsWithTiles, domainStateFor };

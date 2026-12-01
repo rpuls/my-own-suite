@@ -1,5 +1,5 @@
 import type { InstanceConfigEntry, OwnerEnvEntry, SetupField } from './AppConfigDialog';
-import type { ProgressStep } from './ProgressSteps';
+import type { ProgressStep } from '../../components/ProgressSteps';
 import type { PrivacyAdvisory, PrivacyReviewSummary } from './privacy-posture';
 
 // What one service needs. The resting pair is always present when the package
@@ -77,7 +77,7 @@ export type UnmetRequirement = { id: string; reason: string };
 
 // Folders an app reads from a drive the owner picks; `required` apps cannot be
 // installed without one.
-export type AppStorage = { description: string | null; folders: Array<{ name: string; service: string }>; label: string | null; required: boolean };
+export type AppStorage = { description: string | null; folders: Array<{ access: 'read' | 'write'; name: string; service: string }>; label: string | null; required: boolean };
 
 // One job on one drive, read back with the storage list; `format` is an install stick's.
 export type DriveStep = ProgressStep & { id: 'check' | 'eject' | 'format' | 'use' };
@@ -217,7 +217,7 @@ export type ExternalCard = Pick<AppPackageSummary,
   trust: string;
 };
 
-export type ExternalSourceCoordinates = { catalogPath: string; id: string; kind: string; repository: string; revision: string; trust: string };
+export type ExternalSourceCoordinates = { catalogPath: string; id: string; kind: string; ref: string | null; repository: string; revision: string; trust: string };
 
 export type ExternalResolveResponse = {
   // Whether this repository is already one of the owner's added sources.

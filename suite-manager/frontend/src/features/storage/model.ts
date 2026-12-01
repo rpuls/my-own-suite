@@ -35,6 +35,8 @@ export type StorageBackups = {
 
 export type StorageEntry = {
   apps: string[];
+  // The apps that save files here, which stop while it can only be read.
+  writers: string[];
   availableBytes: number | null;
   backups: StorageBackups | null;
   bucket?: { accessKeyId: string; bucket: string; endpoint: string; folder: string; region: string };
@@ -132,6 +134,7 @@ const STATE_LABELS: Record<StorageState, string> = {
 
 export function stateLabel(entry: Labelled) {
   if (entry.state === 'ejected' && entry.kind === 'share') return 'Disconnected';
+  if (entry.state === 'read-only' && entry.kind === 'share') return 'Read-only';
   return entry.state === 'ejected' && entry.connected ? 'Safe to unplug' : STATE_LABELS[entry.state];
 }
 
@@ -190,8 +193,11 @@ export function rowLine(entry: StorageEntry, { backupsKnown, names }: RowFacts) 
   }
   const apps = appNamesFor(entry, names);
   const label = stateLabel(entry);
+  const held = entry.state === 'read-only' ? entry.writers.map((app) => names.get(app) || app) : [];
   switch (entry.state) {
-    case 'read-only':
+    case 'read-only': return held.length
+      ? `${label} — ${stateSentence(entry)} ${joinNames(held)} ${held.length > 1 ? 'are' : 'is'} stopped until then, because ${held.length > 1 ? 'they save' : 'it saves'} files here.`
+      : `${label} — ${stateSentence(entry)}`;
     case 'failed': return `${label} — ${stateSentence(entry)}`;
     case 'away':
       if (!apps.length) return `${label} — plug it in to use it again`;
@@ -241,6 +247,7 @@ export function kindFact(entry: StorageEntry) {
 
 // Why something that could hold this cannot be picked right now, or ''.
 function stateFact(entry: StorageEntry) {
+  if (entry.state === 'read-only' && entry.kind === 'share') return 'Read-only — MOS can read it but not save to it. Let MOS\'s user write there on the NAS, then pick it here';
   if (entry.state === 'read-only' || (entry.state === 'failed' && entry.capabilities.checkable)) return 'Needs a check first — check it in Storage, then pick it here';
   if (entry.state === 'failed') return entry.reason || 'MOS could not open this drive.';
   if (entry.state === 'ejected' && entry.kind === 'share') return 'Disconnected — connect it again in Storage, then pick it here';
@@ -278,18 +285,26 @@ export function pickerOffers(storage: StorageEntry[], context: PickerContext, { 
 }
 
 // The drive an app's folders are on while it is not simply working, which pauses
-// the app. The one answer for the card and the detail.
+// the app; one that can only be read pauses just the apps saving to it. The one
+// answer for the card and the detail.
 export function pausedByDrive(appId: string, storage: StorageEntry[] | null) {
-  return storage?.find((entry) => entry.apps.includes(appId) && ['away', 'ejected', 'failed', 'unreachable'].includes(entry.state)) || null;
+  return storage?.find((entry) => entry.apps.includes(appId)
+    && (['away', 'ejected', 'failed', 'unreachable'].includes(entry.state) || (entry.state === 'read-only' && entry.writers.includes(appId)))) || null;
 }
 
 export type AppDriveNotice = { body: string; linkLabel: string; title: string; variant: 'info' | 'warning' };
 
 // What an app's own page says when its drive is not simply working, or null. The
 // link goes to Settings → Storage; the view renders it after the body.
-export function appDriveNotice(appName: string, entry: StorageEntry | undefined, folders: string): AppDriveNotice | null {
+export function appDriveNotice(app: { id: string; name: string }, entry: StorageEntry | undefined, folders: string): AppDriveNotice | null {
   if (!entry || entry.state === 'ready') return null;
+  const appName = app.name;
   const drive = entry.name;
+  if (entry.state === 'read-only' && entry.writers.includes(app.id)) {
+    const linkLabel = entry.kind === 'share' ? 'See it in Settings → Storage' : 'Check it in Settings → Storage';
+    const why = entry.kind === 'share' ? `${drive} lets MOS read it but not save to it` : `${drive} needs a check before anything can be saved to it`;
+    return { body: `${appName} saves files in ${folders}, and ${why}. ${appName} starts again on its own once it can save there.`, linkLabel, title: `${appName} is paused — its ${drive} can only be read`, variant: 'warning' };
+  }
   switch (entry.state) {
     case 'read-only': return { body: `${appName} can show what is in ${folders}, but nothing can be saved there until ${drive} is checked.`, linkLabel: 'Check it in Settings → Storage', title: `${appName} can read its ${drive} but not save to it`, variant: 'warning' };
     case 'away': return { body: `${appName} cannot show your ${folders} until ${drive} is plugged back in.`, linkLabel: 'See it in Settings → Storage', title: `${appName}'s ${drive} is not connected`, variant: 'warning' };

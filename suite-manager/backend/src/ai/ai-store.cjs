@@ -160,10 +160,11 @@ class AiStore {
     this.db.prepare('DELETE FROM ai_activity WHERE id <= ?').run(Number(lastInsertRowid) - ACTIVITY_MAX_ROWS);
   }
 
+  // Every change passed on to an app counts, whatever it answered: one that failed or timed out may still have landed.
   writesSince({ clientId, since }) {
     return this.db.prepare(`
       SELECT COALESCE(SUM(repeats), 0) AS count FROM ai_activity
-      WHERE client_id = ? AND last_at >= ? AND method = 'tools/call' AND kind IN ('add', 'change') AND outcome = 'ok'
+      WHERE client_id = ? AND last_at >= ? AND method = 'tools/call' AND kind IN ('add', 'change') AND outcome IN ('ok', 'tool-error', 'failed')
     `).get(clientId, since).count;
   }
 

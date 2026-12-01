@@ -393,13 +393,18 @@ class AppPackageService {
 
   // A setup field the new package no longer declares has nothing left to read it.
   // Integration values live in the same table, so only former setup fields go.
-  dropRetiredConfig(instance, { from, to }) {
+  retiredConfigKeys({ from, to }) {
     const declared = new Set(setupFields(to).map((field) => field.id));
-    const retired = new Set(setupFields(from).map((field) => field.id).filter((id) => !declared.has(id)));
-    const keys = this.store.getAppConfig(instance.id).map((row) => row.key).filter((key) => retired.has(key));
-    if (!keys.length) return;
-    this.store.deleteAppConfigRows({ instanceId: instance.id, keys });
-    for (const key of keys) fs.rmSync(secretFilePath(this.secretDir, instance.id, key), { force: true });
+    return setupFields(from).map((field) => field.id).filter((id) => !declared.has(id));
+  }
+
+  // After a committed update, so a failure here leaves a stale row, never an uncommitted update.
+  dropRetiredConfig(instance, retiredKeys) {
+    try {
+      const keys = this.store.getAppConfig(instance.id).map((row) => row.key).filter((key) => retiredKeys.includes(key));
+      if (keys.length) this.store.deleteAppConfigRows({ instanceId: instance.id, keys });
+      for (const key of retiredKeys) fs.rmSync(secretFilePath(this.secretDir, instance.id, key), { force: true });
+    } catch {}
   }
 
 
@@ -1735,15 +1740,18 @@ class AppPackageService {
   // Everything that baked the suite's address in, rebuilt on the current one:
   // Homepage's managed entries and routes first, then every installed app's
   // runtime. Per-app failures are reported, never thrown, because the address
-  // has already changed and each app is one retry away. `onApp` hears which app
-  // is being rebuilt, because one at a time is slow enough to need saying.
+  // has already changed and each app is one retry away. `onApp` hears the whole
+  // queue each time an app starts or ends, because one at a time is slow enough to need showing.
   async reconcilePublicUrls(homepageService, requestContext = {}, { onApp = () => {} } = {}) {
     const { homepage, homepageEntryFailures } = await this.reconcileHomepageUrls(homepageService, requestContext);
     const runtime = [];
 
     const installed = this.store.getAppInstances().filter((instance) => instance.status === 'installed');
-    for (const [done, instance] of installed.entries()) {
-      onApp({ current: instance.displayNameSnapshot || instance.packageId, done, total: installed.length });
+    const queue = installed.map((instance) => ({ name: instance.displayNameSnapshot || instance.packageId, startedAt: null, state: 'waiting' }));
+    const report = () => onApp(queue.map((entry) => ({ ...entry })));
+    for (const [index, instance] of installed.entries()) {
+      Object.assign(queue[index], { startedAt: this.now().toISOString(), state: 'rebuilding' });
+      report();
       const packageContext = requestContextForPackage(instance.packageId, requestContext);
       try {
         const result = await this.applyPackageRuntime(instance.packageId, packageContext);
@@ -1762,8 +1770,9 @@ class AppPackageService {
           status: 'failed',
         });
       }
+      queue[index].state = runtime.at(-1).status === 'failed' ? 'failed' : 'done';
     }
-    onApp({ current: null, done: installed.length, total: installed.length });
+    report();
 
     // Applying recreated every container, so each connected pair is joined
     // again, the way a restart joins it, with the consumer's imports re-resolved.

@@ -57,7 +57,7 @@ If `mos-service`'s entry in `/data/users` is changed outside MOS, the tools stop
 ## Current Limits
 
 - This package creates one bootstrap Radicale user.
-- MOS owner identity reuse, password rotation, show-once secret reveal, DAV auto-discovery, and multi-user client onboarding are future package-contract work.
+- MOS owner identity reuse, show-once secret reveal, DAV auto-discovery, and multi-user client onboarding are future package-contract work. The owner's password is changed with **Set a new password** in the app's settings, through the package's `mos-account` command.
 
 ## Manageability
 

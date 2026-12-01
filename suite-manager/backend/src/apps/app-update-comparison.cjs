@@ -7,6 +7,7 @@ const {
   compareSemver,
   describeRequestedPermissions,
   diffRequestedPermissions,
+  folderAccess,
   reviewOutbound,
   stableJson,
   validatePlatformCompatibility,
@@ -90,7 +91,7 @@ function newStorage(installed, candidateManifest) {
   const required = candidateManifest.storage?.required === true;
   if (!folders.length || installed.folders?.length || (declaredFolderNames(installed.manifest).length && !required)) return null;
   const { description = null, label = null } = candidateManifest.storage;
-  return { description, folders: folders.map((folder) => ({ name: folder.name, service: folder.service })), label, required };
+  return { description, folders: folders.map((folder) => ({ access: folderAccess(folder), name: folder.name, service: folder.service })), label, required };
 }
 
 // An app that already keeps folders on a drive gets a new version's added folders

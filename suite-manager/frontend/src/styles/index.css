@@ -4523,12 +4523,6 @@ button.suite-bk-group {
   color: var(--mos-color-accent-text);
 }
 
-.suite-ai-client-name {
-  display: inline-flex;
-  align-items: center;
-  gap: var(--mos-space-2);
-}
-
 .suite-ai-source-name {
   display: inline-flex;
   align-items: center;

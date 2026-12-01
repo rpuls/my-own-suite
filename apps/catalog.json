@@ -14,8 +14,8 @@
     "immich": {
       "appVersion": "3.4.1",
       "minimumMosVersion": "0.24.0",
-      "packageDigest": "sha256:576f3fee15a0052736d4af976a5964d71c44883b503c8766a87b693e18b6de3d",
-      "packageVersion": "0.9.2",
+      "packageDigest": "sha256:2bb667eba16080491a8d0bcc9c0bbf1dd821444e1fdcbe39bec7c9fd739a07e2",
+      "packageVersion": "0.9.3",
       "path": "apps/immich",
       "privacy": {
         "posture": "external-dependency",
@@ -25,8 +25,8 @@
     "jellyfin": {
       "appVersion": "12.4",
       "minimumMosVersion": "0.24.0",
-      "packageDigest": "sha256:e8e8e9b857b5477307b7105d409730bb9d21a76df7fc4e3228a88e6cdeae523e",
-      "packageVersion": "0.1.4",
+      "packageDigest": "sha256:4196f419e742dc0281280646aa296904f1d795c3644453cce6f3003dc4387f4e",
+      "packageVersion": "0.1.5",
       "path": "apps/jellyfin",
       "privacy": {
         "posture": "external-dependency",
@@ -80,8 +80,8 @@
     "radicale": {
       "appVersion": "3.9.2",
       "minimumMosVersion": "0.24.0",
-      "packageDigest": "sha256:96ccb7a0cdc4c859efe53b833759d64d8744d0db5ef079ce34cc24581163aafe",
-      "packageVersion": "0.6.1",
+      "packageDigest": "sha256:18d95b784dcae07f3d8c011795289e8197d7f029848aab84224558e0ac698588",
+      "packageVersion": "0.6.2",
       "path": "apps/radicale",
       "privacy": {
         "posture": "private-by-default",
@@ -102,8 +102,8 @@
     "stirling-pdf": {
       "appVersion": "2.10.0",
       "minimumMosVersion": "0.24.0",
-      "packageDigest": "sha256:756413b26ae5ab70defd7f742b4a6e50150c6ae35854d0765a6131e15780f7ed",
-      "packageVersion": "0.2.8",
+      "packageDigest": "sha256:39689a93991fdfb5ce9eee7ab3a5b7f1ad884a221f1410b447337b90c84a76c7",
+      "packageVersion": "0.2.9",
       "path": "apps/stirling-pdf",
       "privacy": {
         "posture": "external-dependency",

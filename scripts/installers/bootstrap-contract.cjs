@@ -183,7 +183,7 @@ ${renderJournaldConfig()}MOS_JOURNALD
 systemctl restart systemd-journald || true
 
 apt-get update
-apt-get install -y bzip2 ca-certificates caddy curl cryptsetup-bin docker.io git gnupg ntfs-3g ufw
+apt-get install -y bzip2 ca-certificates caddy cifs-utils curl cryptsetup-bin docker.io exfatprogs git gnupg ntfs-3g ufw
 # Ubuntu's caddy package only supplies the caddy user, its unit and /etc/caddy; the
 # binary that runs is the one built below. Held, so unattended upgrades never restart
 # Caddy to update a binary nothing runs.
@@ -434,6 +434,7 @@ Environment=MOS_LAB_RESET_AGENT_SOCKET=/run/mos-lab-reset-agent/agent.sock
 EnvironmentFile=-/etc/mos/secrets/owner-claim.env
 ExecStartPre=+/usr/bin/node $MOS_INSTALL_ROOT/repo/suite-manager/backend/src/server/frontend-release.cjs $MOS_INSTALL_ROOT/repo/suite-manager/frontend/dist
 ExecStart=/usr/bin/node $MOS_INSTALL_ROOT/repo/suite-manager/backend/src/server/start.cjs
+LimitCORE=0
 Restart=always
 RestartSec=3
 
@@ -520,6 +521,7 @@ Environment=MOS_APP_AGENT_SOCKET=/run/mos-app-agent/agent.sock
 Environment=MOS_APP_PACKAGE_ROOT=$MOS_STATE_ROOT/app-packages
 Environment=MOS_APPS_ROOT=$MOS_INSTALL_ROOT/repo/apps
 ExecStart=/usr/bin/node $MOS_INSTALL_ROOT/repo/system-agents/apps/agent.cjs
+LimitCORE=0
 Restart=always
 RestartSec=3
 

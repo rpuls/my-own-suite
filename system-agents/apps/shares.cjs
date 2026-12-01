@@ -3,6 +3,7 @@ const fs = require('node:fs');
 const net = require('node:net');
 const os = require('node:os');
 const path = require('node:path');
+const { FOLDER_WRITERS_GID } = require('../../shared/storage-contract.cjs');
 const { StorageError } = require('./storage-error.cjs');
 
 // Shared folders on the network, reached over SMB and mounted where a drive would
@@ -16,9 +17,9 @@ const SMB_PORT = 445;
 const PROBE_TIMEOUT_MS = 2_000;
 const PROBE_TTL_MS = 5_000;
 // SMB 3 or later only. Soft, with a short echo, so a NAS that goes away turns
-// into errors within seconds rather than a process stuck on it. Files read as
-// a drive's do: readable by any container user, written only by MOS.
-const SHARE_MOUNT_OPTIONS = 'vers=3,soft,echo_interval=10,uid=0,gid=0,file_mode=0644,dir_mode=0755,nodev,nosuid,noexec';
+// into errors within seconds rather than a process stuck on it. Owned as a
+// drive's files are: written by MOS and by a service that writes to its folder.
+const SHARE_MOUNT_OPTIONS = `vers=3,soft,echo_interval=10,uid=0,gid=${FOLDER_WRITERS_GID},file_mode=0664,dir_mode=0775,nodev,nosuid,noexec`;
 const MOUNT_TIMEOUT_MS = 30_000;
 
 function shareMountPath(id, root) {
@@ -37,10 +38,16 @@ function refuse(message) {
   throw new StorageError(message);
 }
 
+// A comma would end the mount option it travels in and start another, such as vers=1.0.
+function refuseComma(value, what) {
+  if (String(value).includes(',')) refuse(`The ${what} cannot contain a comma.`);
+}
+
 function folderSegments(value) {
   const segments = String(value || '').replace(/\\/gu, '/').split('/').filter(Boolean);
   for (const segment of segments) {
     if (segment === '.' || segment === '..' || !NAME_PATTERN.test(segment)) refuse(`“${segment}” cannot be part of a folder name.`);
+    refuseComma(segment, 'folder name');
   }
   return segments;
 }
@@ -52,6 +59,7 @@ function parseShareAddress(address, folder = '') {
   if (!server || !share) refuse('Write the address as \\\\server\\shared-folder, for example \\\\nas\\backups.');
   if (!SERVER_PATTERN.test(server)) refuse(`“${server}” is not a server name or address MOS can use.`);
   if (!NAME_PATTERN.test(share)) refuse(`“${share}” is not a shared folder name MOS can use.`);
+  refuseComma(share, 'shared folder name');
   return { folder: [...folderSegments(rest.join('/')), ...folderSegments(folder)].join('/'), server, share };
 }
 
@@ -60,6 +68,7 @@ function parseCredentials(username, password) {
   const text = String(username || '').trim();
   if (!text || !SECRET_PATTERN.test(text)) refuse('Give the username MOS signs in with.');
   if (!SECRET_PATTERN.test(String(password ?? ''))) refuse('That password cannot be used.');
+  refuseComma(text, 'username');
   const slash = text.indexOf('\\');
   return slash > 0 ? { domain: text.slice(0, slash), password: String(password), username: text.slice(slash + 1) } : { domain: '', password: String(password), username: text };
 }
@@ -86,18 +95,22 @@ function unreachableReason(server) {
 }
 
 // mount.cifs says what went wrong as a kernel error number. A wrong password is
-// never retried by itself: a NAS can lock an account that keeps failing.
+// never retried by itself: a NAS can lock an account that keeps failing. A missing
+// folder is, because a NAS can answer before its volume is unlocked.
 function mountFailure(error, connection) {
   const said = `${error?.output || ''} ${error?.message || ''}`;
   if (/error\(13\)|Permission denied/u.test(said)) return { reason: `${connection.server} refused that username and password. Check them against the user you made on the NAS.`, retry: false };
   if (/error\(2\)|No such file or directory/u.test(said)) {
-    return { reason: `MOS signed in to ${connection.server}, but found no shared folder at ${plainName(connection)}. Check the spelling in the NAS's sharing settings.`, retry: false };
+    return { reason: `MOS signed in to ${connection.server}, but found no shared folder at ${plainName(connection)}. Check the spelling in the NAS's sharing settings.`, retry: true };
   }
   if (/error\(95\)|Operation not supported|error\(22\)/u.test(said)) {
     return { reason: `${connection.server} only speaks an old, unsafe version of SMB. MOS connects with SMB 3 only: turn it on in the NAS's sharing settings.`, retry: false };
   }
-  if (/error\((?:111|112|113|115|110)\)|could not resolve|Host is down|No route to host|timed out/u.test(said)) return { reason: unreachableReason(connection.server), retry: true };
-  if (/cifs filesystem not supported|unknown filesystem type|not installed|ENOENT/u.test(said)) {
+  if (/could not resolve/u.test(said)) {
+    return { reason: `This server could not look up the name ${connection.server}. Use the NAS's address instead, for example 192.168.1.20.`, retry: true };
+  }
+  if (/error\((?:111|112|113|115|110)\)|Host is down|No route to host|timed out/u.test(said)) return { reason: unreachableReason(connection.server), retry: true };
+  if (/cifs filesystem not supported|unknown filesystem type|helper program|not installed|ENOENT/u.test(said)) {
     return { reason: 'This server is missing what it needs to open shared folders. Updating MOS installs it.', retry: false };
   }
   return { reason: `MOS could not open ${plainName(connection)}.`, retry: true };
@@ -123,7 +136,7 @@ function spaceOf(dir) {
 }
 
 class NetworkShares {
-  constructor({ execute, holdsArchive, mountOn, mountRoot, now = () => new Date(), probe = probeSmb, registry }) {
+  constructor({ execute, holdsArchive, mountOn, mountRoot, now = () => new Date(), probe = probeSmb, registry, runtimeDir }) {
     this.execute = execute;
     this.holdsArchive = holdsArchive;
     this.mountOn = mountOn;
@@ -131,6 +144,7 @@ class NetworkShares {
     this.now = now;
     this.probe = probe;
     this.registry = registry;
+    this.runtimeDir = runtimeDir;
     this.probes = new Map();
     this.attaching = new Map();
   }
@@ -157,10 +171,10 @@ class NetworkShares {
     return found && found.source.toLowerCase() === shareSource(record).toLowerCase() ? found : null;
   }
 
-  // The password reaches mount.cifs through a root-only file that lives only for
-  // the mount, never through its arguments, which any process can read.
+  // The password reaches mount.cifs through a root-only file in the agent's memory-backed
+  // runtime directory, for the mount only; never through its arguments, which any process can read.
   async mount(connection, source, target) {
-    const folder = fs.mkdtempSync(path.join(os.tmpdir(), 'mos-share-'));
+    const folder = fs.mkdtempSync(path.join(this.runtimeDir, 'mos-share-'));
     const credentials = path.join(folder, 'credentials');
     try {
       const lines = [`username=${connection.username}`, `password=${connection.password}`, ...(connection.domain ? [`domain=${connection.domain}`] : [])];
@@ -210,6 +224,7 @@ class NetworkShares {
       transport: 'network',
       usable: state === 'ready',
       usableForBackups: state === 'ready',
+      writers: record.writers || [],
     };
   }
 
@@ -227,10 +242,10 @@ class NetworkShares {
   async attachNow(id) {
     const record = this.record(id);
     const target = shareMountPath(id, this.mountRoot);
+    if (!await this.reachable(record.server, { fresh: true })) refuse(unreachableReason(record.server));
     const current = await this.mountOn(target);
     if (current && current.source.toLowerCase() === shareSource(record).toLowerCase()) return { drive: this.descriptor(record), readOnly: current.readOnly, target };
     if (current) await this.execute('umount', [target], { timeoutMs: MOUNT_TIMEOUT_MS });
-    if (!await this.reachable(record.server, { fresh: true })) refuse(unreachableReason(record.server));
     fs.mkdirSync(target, { recursive: true });
     try {
       await this.mount(record, shareSource(record), target);
@@ -243,6 +258,15 @@ class NetworkShares {
     if (!mounted) refuse(`MOS could not open ${plainName(record)}.`);
     this.registry.recordDrive(id, { ejected: undefined, problem: undefined });
     return { drive: this.descriptor(record), readOnly: mounted.readOnly, target };
+  }
+
+  // The kernel keeps a share's mount after its server stops answering, and nothing
+  // on a dead mount can be flushed, so it is let go lazily rather than refused.
+  async stillOpen(record) {
+    if (!await this.mounted(record)) return false;
+    if (await this.reachable(record.server, { fresh: true })) return true;
+    await this.execute('umount', ['-l', shareMountPath(record.id, this.mountRoot)], { timeoutMs: MOUNT_TIMEOUT_MS });
+    return false;
   }
 
   async close(id) {
@@ -323,7 +347,7 @@ class NetworkShares {
     const result = await this.test(input);
     if (!result.ok) refuse(result.message);
     const connection = this.connectionFrom(input);
-    if (input.id && await this.mounted(this.record(input.id))) refuse('Disconnect this shared folder before changing how MOS reaches it.');
+    if (input.id && await this.stillOpen(this.record(input.id))) refuse('Disconnect this shared folder before changing how MOS reaches it.');
     const id = input.id || newShareId();
     const label = String(input.label || '').replace(/\s+/gu, ' ').trim().slice(0, 60) || `${connection.share} on ${connection.server}`;
     this.registry.update(({ shares }) => {
@@ -335,7 +359,7 @@ class NetworkShares {
 
   async forget(id) {
     const record = this.record(id);
-    if (await this.mounted(record)) refuse('Disconnect this shared folder before forgetting it.');
+    if (await this.stillOpen(record)) refuse('Disconnect this shared folder before forgetting it.');
     if (!this.registry.forgetDrive(id)) refuse('An app keeps its files in this shared folder, so MOS keeps it.');
   }
 }

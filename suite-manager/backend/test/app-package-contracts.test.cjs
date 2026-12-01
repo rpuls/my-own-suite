@@ -373,6 +373,8 @@ test('the constrained profile permits declared routes and named volumes but reje
   const source = contractFixtures.externalUnverifiedSource;
   assert.deepEqual(validateConstrainedCapabilities(contractFixtures.constrainedManifest, { trust: source.trust }), []);
   assert.deepEqual(validateConstrainedCapabilities(contractFixtures.constrainedManifest, { trust: 'mos-reviewed' }), []);
+  const footage = { folders: [{ access: 'write', name: 'Footage', path: '/footage', service: 'notes' }] };
+  assert.deepEqual(validateConstrainedCapabilities({ ...contractFixtures.constrainedManifest, storage: footage }, { trust: source.trust }), [], 'its own folders are the one host path MOS places for it');
   const errors = validateConstrainedCapabilities(contractFixtures.escalatingManifest, { trust: 'unverified' });
   assert.ok(errors.some((error) => error.includes('manifest.privileged')));
   assert.ok(errors.some((error) => error.includes('networkMode')));
@@ -416,6 +418,13 @@ test('requested permissions summarize routes, volumes, and integrations and expo
   });
   assert.deepEqual(diffRequestedPermissions(installed, candidate), ['integration:postgres', 'route:notes-admin', 'volume:notes-uploads']);
   assert.deepEqual(diffRequestedPermissions(candidate, installed), []);
+});
+
+test('a folder the app starts writing to is asked for as more access', () => {
+  const reading = { storage: { folders: [{ name: 'Footage', path: '/footage', service: 'studio' }] } };
+  const writing = { storage: { folders: [{ access: 'write', name: 'Footage', path: '/footage', service: 'studio' }] } };
+  assert.deepEqual(describeRequestedPermissions(reading), ['folder:Footage']);
+  assert.deepEqual(diffRequestedPermissions(describeRequestedPermissions(reading), describeRequestedPermissions(writing)), ['folder-write:Footage']);
 });
 
 test('catalog refresh policy keeps a bounded retry cadence and last-known-good cache window', () => {

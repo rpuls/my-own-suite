@@ -96,7 +96,7 @@ export function AddStorageDialog({ editing = null, editingShare = null, onClose,
           <PanelItem flush>
             <ChoiceRow icon="network-drive" onPick={() => setStep('share')}>
               <strong>A shared folder on your network <span className="mos-chip">SMB</span></strong>
-              <span className="suite-meta">A folder shared from a NAS or another computer at home, such as TrueNAS, Synology or a Windows PC.</span>
+              <span className="suite-meta">A folder shared from a NAS or another computer at home.</span>
             </ChoiceRow>
           </PanelItem>
           <PanelItem flush>
@@ -118,7 +118,7 @@ export function AddStorageDialog({ editing = null, editingShare = null, onClose,
       <p className="suite-meta">Make a shared folder and a user for MOS on your NAS first. MOS signs in as that user and tries it before it connects.</p>
       <div className="suite-form-grid">
         <TextInput disabled={Boolean(busy)} helperText="The name you will see for it in MOS." label="Name" onChange={shareField('label')} placeholder="NAS backups" value={shareDraft.label} />
-        <TextInput disabled={Boolean(busy)} helperText="As your NAS or Windows shows it, for example \\nas\backups or smb://192.168.1.20/backups." label="Shared folder address" onChange={shareField('address')} placeholder="\\nas\backups" value={shareDraft.address} />
+        <TextInput disabled={Boolean(busy)} helperText="Its network address, for example \\192.168.1.20\backups. A name such as \\nas\backups works when your network can look it up." label="Shared folder address" onChange={shareField('address')} placeholder="\\192.168.1.20\backups" value={shareDraft.address} />
         <TextInput disabled={Boolean(busy)} helperText="Optional. Lets the same shared folder hold more than one server's files." label="Folder inside it (optional)" onChange={shareField('folder')} placeholder="home-server" value={shareDraft.folder} />
         <TextInput autoComplete="off" disabled={Boolean(busy)} helperText="Use a user that can reach only this shared folder." label="Username" onChange={shareField('username')} placeholder="mos-backup" value={shareDraft.username} />
         <TextInput autoComplete="new-password" disabled={Boolean(busy)} helperText={editingShare ? 'Leave empty to keep the password already saved.' : 'Stored on this server only, readable by root.'} label="Password" onChange={shareField('password')} placeholder={editingShare ? 'Unchanged' : '••••••••'} type="password" value={shareDraft.password} />

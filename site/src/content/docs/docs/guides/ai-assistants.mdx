@@ -97,7 +97,7 @@ Suite Manager's level covers every app: at **See** it can read every app's recen
 
 ## Apps that keep their own sign-in
 
-Memos asks for its own access token the first time you open it to any assistant. The token stays on your suite. No assistant ever sees it.
+There is nothing to type for an app with its own sign-in, such as Memos, Paperless-ngx or Seafile. When you open it to an assistant, its package gives MOS a token of its own, which stays on your suite; no assistant ever sees it. Switching the app back to Off revokes that token inside the app. Paperless-ngx keeps one token per user, the same one its phone app signs in with, so switching Paperless-ngx to Off also signs the phone app out until you sign in there again.
 
 ## See what it did
 
@@ -110,6 +110,5 @@ Memos asks for its own access token the first time you open it to any assistant.
 - **"Not working" (ChatGPT):** remove ChatGPT and add it again with a new tunnel.
 - **"Not working" (others):** your suite has no HTTPS address now; set one up again.
 - **"Old address":** your suite moved; give the assistant the new address from its menu.
-- **"MOS cannot reach Memos's tools":** for Memos, its token was revoked; set it up again.
-- **Paperless-ngx stops working with assistants if its admin password is changed or two-factor sign-in is turned on for the admin.**
+- **"MOS cannot reach … tools":** the app's token was revoked inside the app. Set the app to Off and back on, and its package issues a new one.
 - **An app is stopped:** no AI can use it until it runs again; your choice is kept.

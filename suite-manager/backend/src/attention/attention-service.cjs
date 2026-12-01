@@ -20,6 +20,11 @@ const DRIVE_TROUBLE = {
   unreachable: 'cannot be reached',
 };
 
+// An app that saves to a drive that can only be read is kept stopped, not just limited.
+function heldWriter(entry, appId) {
+  return entry.state === 'read-only' && (entry.writers || []).includes(appId);
+}
+
 // `inDiagnostics: false` marks a check the diagnostics summary already reports in
 // its own, more technical words.
 const CHECKS = [
@@ -55,7 +60,7 @@ const CHECKS = [
     find: ({ apps, storage }) => (storage || []).filter((entry) => DRIVE_TROUBLE[entry.state] && entry.apps?.length).flatMap((entry) => entry.apps
       .map((id) => (apps || []).find((app) => app.id === id))
       .filter(Boolean)
-      .map((app) => ({ app: app.id, detail: `because ${entry.name} ${DRIVE_TROUBLE[entry.state]}.`, key: `${app.id}:${entry.id}`, text: `${app.name} cannot open its files` }))),
+      .map((app) => ({ app: app.id, detail: `because ${entry.name} ${DRIVE_TROUBLE[entry.state]}.`, key: `${app.id}:${entry.id}`, text: heldWriter(entry, app.id) ? `${app.name} is stopped` : `${app.name} cannot open its files` }))),
   },
   {
     id: 'storage',
@@ -116,6 +121,12 @@ const CHECKS = [
   },
 ];
 
+// The version waiting, false when there is none, null when the last check could not be made.
+function updateWords(updates) {
+  if (updates.updateAvailable === null) return null;
+  return updates.updateAvailable ? updates.latestRelease?.version || 'A new version' : false;
+}
+
 function newestBackupAt(backups) {
   return (backups?.backups || []).filter((backup) => backup.owner === 'this' && backup.createdAt)
     .map((backup) => backup.createdAt).sort().at(-1) || null;
@@ -137,12 +148,12 @@ class AttentionService {
       settle(this.appPackages.containersDown()),
       settle(this.storage.inventory()),
       settle(this.chatGptTunnel.status()),
-      settle(this.updates.status()),
+      settle(this.updates.lastKnown()),
       settle(this.backupAgent.status()),
     ]);
     const busy = (id) => Boolean(this.installJobs?.get?.(id)?.status === 'running' || this.updateJobs?.get?.(id)?.status === 'running');
-    const apps = this.store.getAppInstances().filter((instance) => instance.status !== 'uninstalled').map((instance) => ({
-      down: Boolean(down && instance.status === 'installed' && instance.enabled && !busy(instance.packageId) && down(instance.packageId)),
+    const apps = down === null ? null : this.store.getAppInstances().filter((instance) => instance.status !== 'uninstalled').map((instance) => ({
+      down: Boolean(instance.status === 'installed' && instance.enabled && !busy(instance.packageId) && down(instance.packageId)),
       enabled: instance.enabled === true,
       id: instance.packageId,
       name: instance.displayNameSnapshot || instance.packageId,
@@ -163,9 +174,9 @@ class AttentionService {
 
   // An app an assistant may use that has no token yet: every call to it fails.
   tokenlessSources(clients) {
-    const catalog = this.aiConnections.catalog;
+    const { aiStore, catalog } = this.aiConnections;
     return catalog.sources().filter((source) => source.instance && !source.mcp.packageSecret && !catalog.tokenOf(source)
-      && clients.some((client) => client.enabled && (client.levels[source.id] || 'off') !== 'off'));
+      && clients.some((client) => client.enabled && aiStore.levelFor(client, source.id) !== 'off'));
   }
 
   // Every problem the checks find now, each with when it was first seen; a check
@@ -179,7 +190,7 @@ class AttentionService {
     for (const issue of found) if (!this.firstSeen.has(issue.id)) this.firstSeen.set(issue.id, now);
     return found
       .filter((issue) => !issue.check.grace || now - this.firstSeen.get(issue.id) >= GRACE_MS)
-      .map(({ check, key, ...issue }) => ({ ...issue, check: check.id, inDiagnostics: check.inDiagnostics !== false, since: new Date(this.firstSeen.get(issue.id)).toISOString(), tile: check.tile }));
+      .map(({ check, key, ...issue }) => ({ ...issue, check: check.id, inDiagnostics: check.inDiagnostics !== false, tile: check.tile }));
   }
 
   // What the start page shows: each tile's numbers, and the problems that belong to it.
@@ -196,11 +207,11 @@ class AttentionService {
         issues: of('ai'),
         lastUsed: lastUsed ? { at: lastUsed.lastUsedAt, by: lastUsed.name } : null,
       },
-      apps: {
+      apps: facts.apps ? {
         issues: of('apps'),
         running: installed.filter((app) => app.status === 'installed' && app.enabled && !app.down).length,
         total: installed.length,
-      },
+      } : null,
       backups: facts.backups ? {
         issues: of('backups'),
         lastAt: newestBackupAt(facts.backups),
@@ -213,7 +224,7 @@ class AttentionService {
         systemFreeBytes: system?.availableBytes ?? null,
       } : null,
       updates: facts.updates?.serviceAvailable ? {
-        available: facts.updates.updateAvailable === true ? facts.updates.latestRelease?.version || 'A new version' : null,
+        available: updateWords(facts.updates),
         checkedAt: facts.updates.checkedAt || null,
         issues: of('updates'),
       } : null,
@@ -232,4 +243,4 @@ class AttentionService {
   }
 }
 
-module.exports = { AttentionService, CHECKS, GRACE_MS };
+module.exports = { AttentionService, CHECKS, DRIVE_TROUBLE, GRACE_MS };

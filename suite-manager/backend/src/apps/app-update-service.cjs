@@ -262,7 +262,7 @@ class AppUpdateService {
       packageId: instance.packageId,
     });
     const homepageApplied = homepageProjectionApplied(this.store.getAppProjections(instance.id));
-    return this.store.completeAppUpdate({
+    const committed = this.store.completeAppUpdate({
       at: this.now().toISOString(),
       config: addedConfig,
       folders: addedFolders,
@@ -282,6 +282,8 @@ class AppUpdateService {
       projections,
       snapshotPath: instance.snapshotPath,
     });
+    this.apps.dropRetiredConfig(instance, recovery.retiredConfig ?? []);
+    return committed;
   }
 
   // The owner-facing recovery action behind the "needs attention" notice. It
@@ -610,6 +612,7 @@ class AppUpdateService {
               displayNameSnapshot: candidate.manifest.name,
               manifestDigest: digestFor(candidate.manifest),
               privacy: candidatePrivacy,
+              retiredConfig: this.apps.retiredConfigKeys({ from: installedPackage.manifest, to: candidate.manifest }),
             },
           },
         });
@@ -721,7 +724,7 @@ class AppUpdateService {
         snapshotPath: promoted.snapshotPath,
         homepageApplied: homepageWasApplied,
       });
-      this.apps.dropRetiredConfig(instance, { from: installedPackage.manifest, to: candidate.manifest });
+      this.apps.dropRetiredConfig(instance, this.apps.retiredConfigKeys({ from: installedPackage.manifest, to: candidate.manifest }));
       // Reconciled after the commit on purpose: reapplying a consumer re-applies
       // its stored projections, and only after completeAppUpdate do those
       // describe the runtime that is actually serving. Run before the commit,

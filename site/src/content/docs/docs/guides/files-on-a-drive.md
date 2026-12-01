@@ -19,7 +19,7 @@ Together, this is what lets a server be replaced. Install MOS on a new server, r
 
 A drive formatted as exFAT, NTFS or FAT32 — the way portable drives come, readable by Windows, macOS and Linux alike. The drive MOS runs from cannot hold app files, and neither can a drive formatted for Linux, though that one can hold backups.
 
-A shared folder on your network works too. In **Settings → Storage**, choose **Add storage**, then **A shared folder on your network**, and give it the folder's address, such as `\\nas\media`, with a user your NAS or Windows PC made for MOS. From then on it is a drive like any other: apps keep files there, backups can go there, and **Browse files** opens it. While the NAS is off, an app cannot show what it keeps there; MOS reconnects by itself when the NAS answers again.
+A shared folder on your network works too. In **Settings → Storage**, choose **Add storage**, then **A shared folder on your network**, and give it the folder's address, such as `\\nas\media`, with a user your NAS or Windows PC made for MOS. The folder must be shared over SMB 3, which current NAS systems and Windows use by default; MOS does not connect with older versions. From then on it is a drive like any other: apps keep files there, backups can go there, and **Browse files** opens it. While the NAS is off, an app cannot show what it keeps there; MOS reconnects by itself when the NAS answers again.
 
 ## Installing an app with a drive
 

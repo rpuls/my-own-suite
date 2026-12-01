@@ -46,6 +46,7 @@ async function callMcp({ appToken = null, fetchImpl = fetch, method, params = {}
       body: JSON.stringify({ id, jsonrpc: '2.0', method, params }),
       headers,
       method: 'POST',
+      redirect: 'error',
       signal: AbortSignal.timeout(timeoutMs),
     });
   } catch {

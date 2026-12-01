@@ -431,6 +431,9 @@ export function permissionLabel(permission: string): { detail: string; label: st
   return { detail: '', label: permission };
 }
 
+// The app agent's limit on every account value; shared/app-account-contract.cjs holds the same number.
+const ACCOUNT_VALUE_MAX_LENGTH = 1024;
+
 export type AccountRules = { maxBytes: number | null; minLength: number; usernameField: string | null; usernamePattern: string | null };
 
 // The same checks the server makes before anything is built, so a refusal shows while typing.
@@ -440,6 +443,8 @@ export function accountProblem(rules: AccountRules, { password, username }: { pa
     return { field: 'username', message: 'This app does not accept that sign-in name.' };
   }
   if ([...password].length < rules.minLength) return { field: 'password', message: `At least ${rules.minLength} characters.` };
+  if (password.length > ACCOUNT_VALUE_MAX_LENGTH) return { field: 'password', message: `At most ${ACCOUNT_VALUE_MAX_LENGTH} characters.` };
   if (rules.maxBytes && new TextEncoder().encode(password).length > rules.maxBytes) return { field: 'password', message: `At most ${rules.maxBytes} bytes; choose a shorter one.` };
+  if (/[\u0000-\u001f\u007f]/u.test(password)) return { field: 'password', message: 'A password cannot contain control characters.' };
   return null;
 }

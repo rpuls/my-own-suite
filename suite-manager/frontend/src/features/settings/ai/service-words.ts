@@ -38,16 +38,15 @@ export function placeWords(service: AiService) {
 }
 
 // How the last test went, in the words card 1 uses for an assistant's last contact.
-export function healthWords(service: AiService, checking: boolean) {
-  if (checking) return 'Checking…';
+export function healthWords(service: AiService) {
   if (!service.test.at) return 'Not tested yet';
   const when = lowerFirst(shortWhenWords(service.test.at));
   return service.test.error ? `Did not answer ${when}` : `Answered ${when}`;
 }
 
-export function serviceMeta(service: AiService, apps: AiServiceApp[], checking: boolean) {
+export function serviceMeta(service: AiService, apps: AiServiceApp[]) {
   const users = namesOf(usersOf(service, apps));
-  return [placeWords(service), users.length ? `Used by ${cappedNames(users, META_NAMES)}` : 'Not used by an app yet', healthWords(service, checking)].join(' · ');
+  return [placeWords(service), users.length ? `Used by ${cappedNames(users, META_NAMES)}` : 'Not used by an app yet', healthWords(service)].join(' · ');
 }
 
 export function rowDestination(service: AiService) {

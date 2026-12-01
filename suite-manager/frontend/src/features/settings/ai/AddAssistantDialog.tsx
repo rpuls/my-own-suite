@@ -150,7 +150,7 @@ function NameBody({ error, name, onName, onOwnerPassword, onSubmit, ownerPasswor
   }
   return <form className="suite-settings-form" id="suite-ai-connect" onSubmit={submit}>
     <p>Each assistant gets its own token, so you choose what it may use and can turn it off on its own.</p>
-    <TextInput autoFocus helperText="So you can tell it apart, name the program and the computer it runs on. You see it here and under AI activity." label="Name" onChange={(event) => onName(event.target.value)} placeholder="LM Studio on my laptop" value={name} />
+    <TextInput autoFocus helperText="So you can tell it apart, name the program and the computer it runs on. You see it here and under AI activity." label="Name" onChange={(event) => onName(event.target.value)} placeholder="The AI on my laptop" value={name} />
     <TextInput autoComplete="current-password" helperText="Adding an assistant lets a program into your apps, so MOS checks it is you." label="Your Suite Manager password" onChange={(event) => onOwnerPassword(event.target.value)} type="password" value={ownerPassword} />
     {error ? <Notice title="The assistant could not be added" variant="error"><p>{error}</p></Notice> : null}
   </form>;

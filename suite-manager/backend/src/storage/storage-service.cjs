@@ -72,6 +72,7 @@ function driveEntry(drive, status) {
     sizeBytes: drive.sizeBytes,
     state: drive.state,
     transport: drive.transport || null,
+    writers: drive.writers || [],
   };
   return { ...entry, capabilities: capabilitiesOf(entry) };
 }
@@ -96,6 +97,7 @@ function bucketEntry(bucket, status) {
     reason: reachable === false ? place.reason || 'MOS cannot connect to this storage right now.' : null,
     sizeBytes: null,
     state: reachable === false ? 'unreachable' : 'ready',
+    writers: [],
   };
   return { ...entry, capabilities: capabilitiesOf(entry) };
 }
@@ -121,6 +123,7 @@ function systemEntry(system) {
     sizeBytes: known ? system.systemBytes + system.appsBytes + system.availableBytes : null,
     state: 'ready',
     systemUsage: known ? { appsBytes: system.appsBytes, systemBytes: system.systemBytes } : null,
+    writers: [],
   };
   return { ...entry, capabilities: capabilitiesOf(entry) };
 }

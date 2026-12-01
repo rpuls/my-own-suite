@@ -623,7 +623,7 @@ const VOLUME_NAME_PATTERN = /^[a-z0-9][a-z0-9_-]{0,61}$/u;
 const FORBIDDEN_MANIFEST_KEYS = Object.freeze([
   'caddy', 'caddyfile', 'capAdd', 'capabilities', 'compose', 'devices', 'dockerSocket',
   'hostAgent', 'hooks', 'network', 'networkMode', 'privileged', 'rootScript', 'scripts',
-  'securityOpt', 'storage', 'systemd',
+  'securityOpt', 'systemd',
 ]);
 const FORBIDDEN_SERVICE_KEYS = Object.freeze([
   'capAdd', 'capabilities', 'cgroupParent', 'devices', 'deviceCgroupRules', 'deviceRequests',
@@ -771,6 +771,11 @@ function validateExternalIdentity(manifest, source, { officialPackageIds = [] } 
   return [...new Set(errors)];
 }
 
+// A folder is read unless the package says the app writes to it.
+function folderAccess(folder) {
+  return folder?.access === 'write' ? 'write' : 'read';
+}
+
 // The security-relevant permission surface a package requests, as stable keys.
 // Used to show owners what they are granting before install and to detect
 // permission increases before an update.
@@ -791,7 +796,7 @@ function describeRequestedPermissions(manifest, { external = false } = {}) {
     }
   }
   for (const folder of Array.isArray(manifest?.storage?.folders) ? manifest.storage.folders : []) {
-    if (folder?.name) permissions.add(`folder:${folder.name}`);
+    if (folder?.name) permissions.add(`${folderAccess(folder) === 'write' ? 'folder-write' : 'folder'}:${folder.name}`);
   }
   if (isPlainRecord(manifest?.integrations)) {
     for (const key of Object.keys(manifest.integrations)) permissions.add(`integration:${key}`);
@@ -839,6 +844,7 @@ module.exports = {
   diffRequestedPermissions,
   digestAppPackage,
   effectiveRouteHost,
+  folderAccess,
   hostHeldPackages,
   namespacedPackageId,
   parseNamespacedPackageId,

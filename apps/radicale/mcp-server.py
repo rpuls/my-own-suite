@@ -162,7 +162,8 @@ radicale = Radicale()
 
 
 def unfold(data):
-    return re.sub(r"\r?\n[ \t]", "", data or "").splitlines()
+    lines = re.split(r"\r?\n", re.sub(r"\r?\n[ \t]", "", data or ""))
+    return lines[:-1] if lines[-1] == "" else lines
 
 
 def split_property(line):
@@ -173,7 +174,8 @@ def split_property(line):
         elif char == ":" and not quoted:
             name, *params = re.findall(r'(?:[^;"]|"[^"]*")+', line[:index]) or [""]
             pairs = (param.partition("=") for param in params)
-            return name.upper(), {key.upper(): value.strip('"') for key, _, value in pairs}, line[index + 1:]
+            # Apple groups properties as item1.EMAIL; the group says nothing these tools use.
+            return name.upper().rpartition(".")[2], {key.upper(): value.strip('"') for key, _, value in pairs}, line[index + 1:]
     return None
 
 
@@ -217,7 +219,8 @@ def unescape(value):
 
 
 def escape(value):
-    return value.replace("\\", "\\\\").replace(";", "\\;").replace(",", "\\,").replace("\r\n", "\n").replace("\n", "\\n")
+    value = re.sub(r"[\x00-\x08\x0b-\x1f\x7f]", "", value)
+    return value.replace("\\", "\\\\").replace(";", "\\;").replace(",", "\\,").replace("\n", "\\n")
 
 
 def fold(line):
@@ -251,12 +254,15 @@ def zone_of_vtimezone(data):
     return None
 
 
+UNKNOWN_ZONE = "UTC, as no event shows the owner's time zone yet"
+
+
 def asked_zone(args, calendars):
     """The zone to read and show times in, and how to name it to the assistant."""
     name = text(args.get("time_zone"))
     if not name:
         zone = radicale.owner_zone(calendars)
-        return (zone, zone.key) if zone else (UTC, "UTC, as no event shows the owner's time zone yet")
+        return (zone, zone.key) if zone else (UTC, UNKNOWN_ZONE)
     try:
         zone = ZoneInfo(name)
     except (ZoneInfoNotFoundError, ValueError):
@@ -378,7 +384,7 @@ def read_day(value, label):
         raise ToolError(f"Give {label} as YYYY-MM-DD.") from None
 
 
-def read_moment(value, label, zone):
+def read_moment(value, label, zone, zone_name=None):
     value = text(value)
     if re.fullmatch(r"\d{4}-\d{2}-\d{2}", value):
         return datetime.date.fromisoformat(value)
@@ -388,6 +394,11 @@ def read_moment(value, label, zone):
         raise ToolError(f'Give {label} as "YYYY-MM-DD HH:MM", or as YYYY-MM-DD for an all-day event.') from None
     if moment.tzinfo:
         return moment
+    if zone_name == UNKNOWN_ZONE:
+        raise ToolError(
+            f"No time zone is known for the owner yet, so {moment:%H:%M} could be any hour. "
+            "Ask the owner which time zone they are in and pass it as time_zone, such as Europe/Amsterdam."
+        )
     placed = moment.replace(tzinfo=zone)
     if placed.astimezone(UTC).astimezone(zone).replace(tzinfo=None) != moment:
         raise ToolError(f"{moment:%H:%M} does not exist on {moment:%Y-%m-%d} in {zone.key}: the clocks skip it. Pick another time.")
@@ -532,8 +543,8 @@ def add_event(args):
     chosen, calendars = calendars_for(args.get("calendar"))
     calendar = chosen[0] if text(args.get("calendar")) else default_calendar(calendars)
     zone, zone_name = asked_zone(args, calendars)
-    start = read_moment(args.get("start"), "start", zone)
-    end = read_moment(args.get("end"), "end", zone) if text(args.get("end")) else None
+    start = read_moment(args.get("start"), "start", zone, zone_name)
+    end = read_moment(args.get("end"), "end", zone, zone_name) if text(args.get("end")) else None
     start, end = event_span(start, end)
 
     uid = str(uuid.uuid4())
@@ -555,27 +566,33 @@ def add_event(args):
 
 def parse_event_id(value):
     calendar, _, file_name = text(value).partition("/")
-    if not calendar or not re.fullmatch(r"[^/\\]+", file_name or "") or file_name.startswith("."):
+    if not re.fullmatch(r"[^/\\.][^/\\]*", calendar) or not re.fullmatch(r"[^/\\.][^/\\]*", file_name):
         raise ToolError("Give the event id exactly as list_events shows it, such as default-calendar/1234.ics.")
     return calendar, file_name
 
 
-REWRITTEN = ("DTSTART", "DTEND", "DURATION", "SUMMARY", "SEQUENCE", "DTSTAMP", "LAST-MODIFIED")
+TIMES = ("DTSTART", "DTEND", "DURATION")
 
 
-# Everything but the rewritten properties stays as the owner's client wrote it.
-def rewrite_event(data, start, end, title, sequence):
-    lines, inside, now = [], False, stamp(datetime.datetime.now(UTC))
+# Only the event's own properties that changed are rewritten: times when given
+# (start, end), the title when given, and nothing inside a nested VALARM.
+def rewrite_event(data, times, title, sequence):
+    rewritten = {"SEQUENCE", "DTSTAMP", "LAST-MODIFIED", *(TIMES if times else ()), *(("SUMMARY",) if title else ())}
+    lines, inside, nested, now = [], False, 0, stamp(datetime.datetime.now(UTC))
     for line in unfold(data):
         parsed = split_property(line)
         name, value = (parsed[0], text(parsed[2]).upper()) if parsed else ("", "")
-        if name == "BEGIN" and value == "VEVENT":
+        if inside and name == "BEGIN":
+            nested += 1
+        elif inside and name == "END" and nested:
+            nested -= 1
+        elif name == "BEGIN" and value == "VEVENT":
             inside = True
         elif name == "END" and value == "VEVENT" and inside:
-            lines += [write_time("DTSTART", start), write_time("DTEND", end), *([f"SUMMARY:{escape(title)}"] if title else []),
-                      f"SEQUENCE:{sequence}", f"DTSTAMP:{now}", f"LAST-MODIFIED:{now}"]
+            lines += [*([write_time("DTSTART", times[0]), write_time("DTEND", times[1])] if times else []),
+                      *([f"SUMMARY:{escape(title)}"] if title else []), f"SEQUENCE:{sequence}", f"DTSTAMP:{now}", f"LAST-MODIFIED:{now}"]
             inside = False
-        elif inside and name in REWRITTEN:
+        elif inside and not nested and name in rewritten:
             continue
         lines.append(line)
     return ("\r\n".join(fold(line) for line in lines) + "\r\n").encode()
@@ -599,15 +616,15 @@ def change_event(args):
 
     zone, zone_name = asked_zone(args, [found for found in calendars if "VEVENT" in found["components"]])
     current = event_of(events[0], zone)
-    title = text(args.get("title"))[:200] or unescape(first(events[0], "SUMMARY")[1])
+    title = text(args.get("title"))[:200]
     asked_start, asked_end = text(args.get("start")), text(args.get("end"))
-    if not (text(args.get("title")) or asked_start or asked_end):
+    if not (title or asked_start or asked_end):
         raise ToolError("Say what to change: title, start or end.")
-    start = read_moment(asked_start, "start", zone) if asked_start else current["start"]
+    start = read_moment(asked_start, "start", zone, zone_name) if asked_start else current["start"]
     if isinstance(start, datetime.datetime) != (not current["all_day"]):
         raise ToolError("Give the new start the way the event has it: a day for an all-day event, a day and a time otherwise.")
     if asked_end:
-        start, end = event_span(start, read_moment(asked_end, "end", zone))
+        start, end = event_span(start, read_moment(asked_end, "end", zone, zone_name))
     else:
         end = start + (current["end"] - current["start"])
 
@@ -615,7 +632,8 @@ def change_event(args):
     headers = {"Content-Type": "text/calendar; charset=utf-8"}
     if etag:
         headers["If-Match"] = etag
-    radicale.send("PUT", path, rewrite_event(data, start, end, title, sequence), headers)
+    times = (start, end) if asked_start or asked_end else None
+    radicale.send("PUT", path, rewrite_event(data, times, title, sequence), headers)
     changed = {**current, "end": end, "start": start, "title": title or current["title"]}
     return f"Changed, times in {zone_name}. Now: {describe(changed, f'{calendar_id}/{file_name}', zone)}"
 

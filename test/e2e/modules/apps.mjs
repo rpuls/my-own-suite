@@ -45,6 +45,9 @@ function defaultSetupValue(app, field, env) {
   return `e2e-${field.id}`;
 }
 
+// Random for every run, so a search of the server never matches source code or a file the run did not write.
+const randomPassword = (app) => `${app.id}-${crypto.randomBytes(12).toString('base64url')}`;
+
 // A release from before MOS created accounts asks for the sign-in password as a setup field.
 function isSignInField(app, field) {
   return !app.account && field.type === 'password' && !field.generated;
@@ -60,7 +63,7 @@ async function fillSetupFields(ctx, app, dialog) {
     if (field.generated) continue;
     const input = dialog.getByLabel(field.label, { exact: true });
     const value = module?.setupValue?.({ env: ctx.env, field })
-      ?? (isSignInField(app, field) ? module?.account?.({ env: ctx.env })?.password : null)
+      ?? (isSignInField(app, field) ? randomPassword(app) : null)
       ?? defaultSetupValue(app, field, ctx.env);
     if (field.type === 'boolean') {
       if (value !== null) await input.setChecked(value === true || value === 'true');
@@ -75,11 +78,9 @@ async function fillSetupFields(ctx, app, dialog) {
   return values;
 }
 
-// The platform's own sign-in section, for an app whose account MOS creates. Without a module
-// password it is random, so the account-leaks search never matches source code on the server.
+// The platform's own sign-in section, for an app whose account MOS creates.
 async function fillAccountPassword(ctx, app, dialog) {
-  const module = await loadAppModule(app.id);
-  const password = module?.account?.({ env: ctx.env })?.password || `${app.id}-${crypto.randomBytes(12).toString('base64url')}`;
+  const password = randomPassword(app);
   await dialog.getByLabel(`Password for ${app.name}`, { exact: true }).fill(password);
   return password;
 }
@@ -412,8 +413,9 @@ export async function password(ctx, id) {
   }
   const module = await requireAppModule(id);
   if (typeof module.signsIn !== 'function') throw new Error(`apps/${id}/e2e/index.mjs exports no signsIn(), so a new password cannot be checked.`);
-  const original = ctx.state(id).accountPassword || module.account?.({ env: ctx.env })?.password;
-  const fresh = `${id}-new-${Date.now().toString(36)}`;
+  const original = ctx.state(id).accountPassword;
+  if (!original) throw new Error(`${id} has no install password from this run (install it in this run, or carry it in with --continue).`);
+  const fresh = randomPassword(app);
   const client = await request.newContext({ ignoreHTTPSErrors: true });
   const signsIn = (candidate) => module.signsIn({ env: ctx.env, password: candidate, request: client, setup: ctx.state(id).setup || {}, url: routeUrl(ctx.homeUrl, app) });
   try {

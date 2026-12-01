@@ -8,6 +8,7 @@ const { TOPICS } = require('../diagnostics/support-bundle.cjs');
 const { choice, flag, integer, list, optional, text, toolsFrom } = require('./tool-table.cjs');
 
 const RESTART_WAIT_MS = 45_000;
+const APP_TOPICS = new Set(['apps', 'containers']);
 const ACTIVITY_DEFAULT = 30;
 const ACTIVITY_MAX = 100;
 
@@ -117,11 +118,14 @@ const TOOLS = {
       topic: choice(Object.keys(TOPICS), 'What to look at. Start with summary.'),
       app: optional(text('Only this app, by its name or id as mos_list_apps reports it. Narrows the apps and containers topics.')),
     },
-    run: async ({ diagnostics, findAnyApp }, { app: wanted, topic }) => {
+    // The apps and containers topics carry an app's own logs, so they show only apps this assistant may see.
+    run: async ({ diagnostics, findAnyApp, seenBy }, { app: wanted, topic }, { client } = {}) => {
       if (!Object.hasOwn(TOPICS, topic)) return reply(`There is no topic "${String(topic).slice(0, 40)}". Topics: ${Object.keys(TOPICS).join(', ')}.`, true);
       const instance = wanted ? findAnyApp(wanted) : null;
       if (wanted && !instance) return noSuchApp(wanted);
-      return reply(await diagnostics.read(topic, { app: instance?.packageId ?? null }));
+      const visible = APP_TOPICS.has(topic) && client ? seenBy(client) : null;
+      if (instance && visible && !visible(instance.packageId)) return reply(`This assistant may not see ${nameOf(instance)}, so its ${topic} are not shown. The owner can change that in My Own Suite, under Settings → AI assistants.`, true);
+      return reply(await diagnostics.read(topic, { app: instance?.packageId ?? null, visible }));
     },
   },
 
@@ -238,7 +242,7 @@ function issueSentence({ detail, text }) {
 }
 
 function issueLines(tile) {
-  return (tile?.issues || []).map((issue) => `  - ${issueSentence(issue)} (since ${String(issue.since).slice(0, 16)}Z)`);
+  return (tile?.issues || []).map((issue) => `  - ${issueSentence(issue)}`);
 }
 
 function gigabytes(bytes) {
@@ -249,9 +253,9 @@ function gigabytes(bytes) {
 function statusText({ ai, apps, backups, storage, updates }) {
   const unread = (name) => `${name}: could not be read right now.`;
   const lines = [
-    `Apps: ${apps.running} of ${apps.total} running.`, ...issueLines(apps),
+    apps ? `Apps: ${apps.running} of ${apps.total} running.` : unread('Apps'), ...issueLines(apps),
     `AI assistants: ${ai.connected} connected${ai.lastUsed ? `, last used ${String(ai.lastUsed.at).slice(0, 16)}Z by ${ai.lastUsed.by}` : ''}.`, ...issueLines(ai),
-    updates ? `Updates: ${updates.available ? `${updates.available} is available` : 'up to date'}${updates.checkedAt ? `, checked ${String(updates.checkedAt).slice(0, 16)}Z` : ''}.` : unread('Updates'), ...issueLines(updates),
+    updates ? `Updates: ${updates.available ? `${updates.available} is available` : updates.available === false ? 'up to date' : 'the last check could not be made'}${updates.checkedAt ? `, checked ${String(updates.checkedAt).slice(0, 16)}Z` : ''}.` : unread('Updates'), ...issueLines(updates),
     backups ? `Backups: last ${backups.lastAt ? `${String(backups.lastAt).slice(0, 16)}Z` : 'never'}${backups.nextAt ? `, next ${String(backups.nextAt).slice(0, 16)}Z` : ', none scheduled'}.` : unread('Backups'), ...issueLines(backups),
     storage ? `Storage: ${storage.places} connected besides the system drive${storage.systemFreeBytes === null ? '' : `, ${gigabytes(storage.systemFreeBytes)} free on the system drive`}.` : unread('Storage'), ...issueLines(storage),
   ];
@@ -280,6 +284,7 @@ function createMosTools({ ai, appPackages, attention, diagnostics, homepage, run
     homepage,
     installed,
     runtimeUrls,
+    seenBy: (client) => (packageId) => ai.levelFor(client, packageId) !== 'off',
   };
   return {
     call: async (name, args, call = {}) => TOOLS[name].run(context, args && typeof args === 'object' ? args : {}, call),

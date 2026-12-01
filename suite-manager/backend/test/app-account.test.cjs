@@ -174,3 +174,30 @@ test('an app from before accounts is never held and is asked for no sign-in', as
   assert.equal(h.calls.find(([kind]) => kind === 'apply')[1].awaitingAccount, undefined);
   await assert.rejects(h.service.claimPackageAccount('paperless-ngx', { password: PASSWORD }), { code: 'APP_ACCOUNT_NOT_DECLARED' });
 });
+
+test('the account contract refuses a password longer than the app agent accepts', () => {
+  const { ACCOUNT_VALUE_MAX_LENGTH, accountInputProblem, accountOf } = require('../../../shared/app-account-contract.cjs');
+  const account = accountOf(JSON.parse(fs.readFileSync(path.join(repoApps, 'paperless-ngx', 'manifest.json'), 'utf8')));
+  assert.equal(accountInputProblem(account, { password: 'x'.repeat(ACCOUNT_VALUE_MAX_LENGTH), username: 'owner' }), null);
+  assert.equal(accountInputProblem(account, { password: 'x'.repeat(ACCOUNT_VALUE_MAX_LENGTH + 1), username: 'owner' }).field, 'password');
+});
+
+test('an env var that reads a secret MOS does not hold is left out of the projection', () => {
+  const { materializeRuntimeCompose } = require('../src/apps/app-package-internals.cjs');
+  const compose = { services: [{ environment: { ADMIN_PASSWORD: '${secret.adminPassword}', SECRET_KEY: '${secret.secretKey}' }, id: 'app' }] };
+  const held = [{ key: 'secretKey', rawValue: 'held-value', secret: true, secretRef: 'secretKey' }];
+  assert.deepEqual(materializeRuntimeCompose(compose, held).services[0].environment, { SECRET_KEY: 'held-value' });
+});
+
+test('Stirling PDF asks an existing install for nothing, and a new install still needs a sign-in name', () => {
+  const { compareAppPackages } = require('../src/apps/app-update-comparison.cjs');
+  const { accountInputProblem, accountOf } = require('../../../shared/app-account-contract.cjs');
+  const { readAppPackageManifest } = require('../src/apps/package-manifest.cjs');
+  const packageDir = path.join(repoApps, 'stirling-pdf');
+  const current = readAppPackageManifest(packageDir);
+  // 0.2.7, the version 0.23.1 shipped, had neither a setup field nor an account.
+  const { account, setup, ...before } = current.manifest;
+  const comparison = compareAppPackages({ candidate: current, installed: { ...current, folders: [], manifest: { ...before, version: '0.2.7' } }, minimumMosMet: true, platformVersion: '99.0.0' });
+  assert.deepEqual(comparison.changes.filter((change) => change.classification === 'operator-action-required'), []);
+  assert.equal(accountInputProblem(accountOf(current.manifest), { password: 'long-enough-password', username: '' }).field, 'username');
+});

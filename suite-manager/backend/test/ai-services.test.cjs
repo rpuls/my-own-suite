@@ -64,8 +64,14 @@ test('an address is home only when it is private and the suite runs on the owner
 });
 
 test('the form is warned about addresses that cannot work inside an app', () => {
-  for (const loopback of ['http://localhost:11434/v1', 'http://127.0.0.1:1234/v1', 'http://[::1]:8080/v1', 'http://ollama.localhost/v1']) {
+  for (const loopback of [
+    'http://localhost:11434/v1', 'http://127.0.0.1:1234/v1', 'http://[::1]:8080/v1', 'http://ollama.localhost/v1',
+    'http://0.0.0.0:11434/v1', 'http://0:11434/v1', 'http://[::]:11434/v1', 'http://[::ffff:127.0.0.1]:11434/v1', 'http://[::ffff:0.0.0.0]:11434/v1', 'http://localhost.:11434/v1',
+  ]) {
     assert.deepEqual(addressAdvice(loopback), { advice: 'loopback', trimmed: null }, loopback);
+  }
+  for (const reachable of ['http://192.168.1.20:11434/v1', 'http://[::ffff:192.168.1.20]:11434/v1', 'http://[fd00::1]:11434/v1']) {
+    assert.notEqual(addressAdvice(reachable).advice, 'loopback', reachable);
   }
   assert.deepEqual(addressAdvice('http://pc:1234/v1/chat/completions'), { advice: 'endpoint', trimmed: 'http://pc:1234/v1' });
   assert.deepEqual(addressAdvice('http://pc:1234/v1/embeddings'), { advice: 'endpoint', trimmed: 'http://pc:1234/v1' });
@@ -301,4 +307,31 @@ test('the provider client sends the key, and turns each failure into a sentence 
   assert.equal(calls.at(-1).url, 'http://pc:1234/v1/embeddings');
   assert.deepEqual(JSON.parse(calls.at(-1).options.body), { input: 'ok', model: 'e' });
   await assert.rejects(embed({ ...connection, model: 'e' }, { fetchImpl: answering(200, {}) }), { code: 'AI_SERVICE_REFUSED' });
+});
+
+async function redirectingServer(t) {
+  const http = require('node:http');
+  const reached = [];
+  const server = http.createServer((request, response) => {
+    reached.push(request.url);
+    if (request.url.startsWith('/elsewhere')) return response.end('{"jsonrpc":"2.0","id":1,"result":{"data":[{"id":"m"}]}}');
+    response.writeHead(307, { Location: '/elsewhere' });
+    response.end();
+  });
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+  t.after(() => new Promise((resolve) => server.close(resolve)));
+  return { base: `http://127.0.0.1:${server.address().port}`, reached };
+}
+
+test('an AI service that answers with a redirect is an error, not followed', async (t) => {
+  const { base, reached } = await redirectingServer(t);
+  await assert.rejects(listModels({ baseUrl: `${base}/v1` }), AiServiceError);
+  assert.deepEqual(reached, ['/v1/models']);
+});
+
+test('an app MCP server that answers with a redirect is an error, not followed', async (t) => {
+  const { McpUpstreamError, callMcp } = require('../src/ai/mcp-upstream.cjs');
+  const { base, reached } = await redirectingServer(t);
+  await assert.rejects(callMcp({ method: 'tools/list', url: `${base}/mcp` }), McpUpstreamError);
+  assert.deepEqual(reached, ['/mcp']);
 });

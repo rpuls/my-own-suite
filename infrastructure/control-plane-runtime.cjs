@@ -639,8 +639,19 @@ WantedBy=multi-user.target
 `;
 }
 
+// The Homepage styling is the platform's, so every update and every restore writes the running release's copy.
+function writeHomepagePlatformFiles({ mosRoot, stateRoot }) {
+  for (const name of ['custom.css', 'custom.js']) {
+    const target = path.join(stateRoot, 'homepage/config', name);
+    fs.mkdirSync(path.dirname(target), { recursive: true });
+    fs.writeFileSync(target, fs.readFileSync(path.join(mosRoot, 'infrastructure/homepage', name), 'utf8').replace(/\r\n/g, '\n'), 'utf8');
+    fs.chmodSync(target, 0o644);
+  }
+}
+
 module.exports = {
   APP_STATUS_ROOT,
+  writeHomepagePlatformFiles,
   STORAGE_ATTACH_IDENTIFIER,
   STORAGE_ATTACH_UNIT,
   STORAGE_FILESYSTEMS,

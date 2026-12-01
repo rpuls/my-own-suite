@@ -1,4 +1,5 @@
 const assert = require('node:assert/strict');
+const fs = require('node:fs');
 const fsp = require('node:fs/promises');
 const os = require('node:os');
 const path = require('node:path');
@@ -2263,9 +2264,11 @@ test('public URL reconciliation keeps Homepage regeneration separate from per-ap
     });
   }
 
-  const result = await service.reconcilePublicUrls(homepageService, requestContext());
+  const queues = [];
+  const result = await service.reconcilePublicUrls(homepageService, requestContext(), { onApp: (queue) => queues.push(queue) });
 
   assert.equal(result.status, 'partial');
+  assert.deepEqual(queues.map((queue) => queue.map((entry) => entry.state)), [['rebuilding', 'waiting'], ['done', 'rebuilding'], ['done', 'failed']]);
   assert.deepEqual(homepageCalls.at(-1).map((entry) => entry.id).sort(), ['stirling-pdf', 'vaultwarden']
     .map((packageId) => store.getAppInstanceByPackageId(packageId).id).sort());
   assert.equal(result.runtime.find((item) => item.packageId === 'stirling-pdf').status, 'applied');
@@ -2646,4 +2649,80 @@ test('moving the suite re-resolves what a connected app imports from its provide
   assert.deepEqual(result.integrations.map((item) => item.status), ['active']);
   assert.equal(store.getAppIntegrations()[0].status, 'active');
   store.close();
+});
+
+// Stirling PDF as a release that kept a password, updated to the package that retires it.
+async function retiringPasswordUpdate(root, agentChanges = {}) {
+  const installedDir = path.join(root, 'apps', 'stirling-pdf');
+  await fsp.cp(path.join(v2AppsDir, 'stirling-pdf'), installedDir, { recursive: true });
+  await fsp.rm(path.join(installedDir, 'privacy-review.json'), { force: true });
+  const manifest = JSON.parse(await fsp.readFile(path.join(installedDir, 'manifest.json'), 'utf8'));
+  const password = { generated: { bytes: 16, encoding: 'base64url', kind: 'random' }, id: 'adminPassword', label: 'Admin password', required: true, secret: true, type: 'password' };
+  await fsp.writeFile(path.join(installedDir, 'manifest.json'), `${JSON.stringify({ ...manifest, setup: { ...manifest.setup, fields: [...manifest.setup.fields, password] } }, null, 2)}\n`);
+  const candidateDir = path.join(root, 'candidate');
+  await fsp.cp(path.join(v2AppsDir, 'stirling-pdf'), candidateDir, { recursive: true });
+  await fsp.rm(path.join(candidateDir, 'privacy-review.json'), { force: true });
+  await fsp.writeFile(path.join(candidateDir, 'manifest.json'), `${JSON.stringify({ ...manifest, update: { ...manifest.update, retired: [{ note: 'Your sign-in stays as it is.', setup: 'adminPassword' }] }, version: CANDIDATE_VERSION }, null, 2)}\n`);
+  const candidatePackage = readAppPackageManifest(candidateDir);
+  const candidateDigest = digestAppPackage(candidateDir);
+  const source = { kind: 'official-git', path: 'apps/stirling-pdf', repository: 'https://github.com/rpuls/my-own-suite', revision: 'c'.repeat(40), trust: 'mos-reviewed' };
+  const agent = {
+    async activatePackageUpdate() { return { status: 'candidate-healthy' }; },
+    async buildPackageUpdate() { return { status: 'built' }; },
+    async promotePackageUpdate() {
+      await fsp.rm(installedDir, { force: true, recursive: true });
+      await fsp.cp(candidateDir, installedDir, { recursive: true });
+      return { snapshotPath: installedDir, status: 'snapshot-promoted' };
+    },
+    async rollbackPackageUpdate() { return { status: 'installed-restored' }; },
+    async snapshotPackage() { return { snapshotPath: installedDir }; },
+    async stagePackageUpdate() { return { snapshotPath: '/state/candidate', status: 'staged' }; },
+    async status() { return agentStatus(); },
+    ...agentChanges,
+  };
+  const store = new SuiteManagerStore(path.join(root, 'state'));
+  const service = new AppPackageService({
+    agent,
+    appsDir: path.join(root, 'apps'),
+    catalogService: { advisoriesFor: () => [], platformVersion: PLATFORM_VERSION, async downloadCandidate() { return { ...candidatePackage, cleanup() {}, packageDigest: candidateDigest, source }; }, updateFor: () => null },
+    store,
+  });
+  await service.installPackage('stirling-pdf', STIRLING_SETUP);
+  const instance = store.getAppInstanceByPackageId('stirling-pdf');
+  store.upsertAppConfigRows({ at: new Date().toISOString(), rows: [{ instanceId: instance.id, key: 'integrationOfficeUrl', source: 'system', valueJson: '"kept"' }] });
+  const secretFile = path.join(service.secretDir, instance.id, 'adminPassword.secret');
+  const keys = () => store.getAppConfig(instance.id).map((row) => row.key).sort();
+  const update = async () => service.stagePackageUpdate('stirling-pdf', { confirmationToken: (await service.preparePackageUpdate('stirling-pdf')).confirmationToken }, requestContext().publicUrlFor('stirling-pdf'));
+  return { instance, keys, secretFile, service, store, update };
+}
+
+test('an update that retires a stored password deletes its config row and secret file and keeps integration values', async () => {
+  const app = await retiringPasswordUpdate(await tempStateDir());
+  assert.ok(fs.existsSync(app.secretFile));
+  assert.equal((await app.update()).operation.status, 'succeeded');
+  assert.deepEqual(app.keys(), ['adminUsername', 'integrationOfficeUrl']);
+  assert.equal(fs.existsSync(app.secretFile), false);
+  app.store.close();
+});
+
+test('a rolled-back update keeps the stored password it would have retired', async () => {
+  const app = await retiringPasswordUpdate(await tempStateDir(), { async activatePackageUpdate() { throw new Error('candidate did not start'); } });
+  await assert.rejects(() => app.update());
+  assert.ok(app.keys().includes('adminPassword'));
+  assert.ok(fs.existsSync(app.secretFile));
+  app.store.close();
+});
+
+test('an update finished by startup recovery deletes the stored password it retires', async () => {
+  const app = await retiringPasswordUpdate(await tempStateDir());
+  const realComplete = app.store.completeAppUpdate.bind(app.store);
+  app.store.completeAppUpdate = () => { throw new Error('suite manager terminated'); };
+  await assert.rejects(() => app.update());
+  app.store.completeAppUpdate = realComplete;
+  assert.ok(app.keys().includes('adminPassword'));
+  const [recovery] = await app.service.recoverInterruptedUpdates();
+  assert.equal(recovery.status, 'committed');
+  assert.deepEqual(app.keys(), ['adminUsername', 'integrationOfficeUrl']);
+  assert.equal(fs.existsSync(app.secretFile), false);
+  app.store.close();
 });

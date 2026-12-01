@@ -208,11 +208,17 @@ function validateRetiredSemantics(manifest, errors) {
 // An older MOS ignores the field and would run the app without its folders,
 // so unlike other additions the minimum version is enforced, not just advised.
 const STORAGE_MINIMUM_MOS_VERSION = '0.23.0';
+// Likewise, an older MOS would mount a written folder read-only and the app would fail.
+const WRITTEN_FOLDER_MINIMUM_MOS_VERSION = '0.25.0';
 
 function validateStorageSemantics(manifest, errors) {
   if (!isRecord(manifest.storage) || !Array.isArray(manifest.storage.folders)) return;
   if (typeof manifest.minimumMosVersion === 'string' && compareSemver(manifest.minimumMosVersion, STORAGE_MINIMUM_MOS_VERSION) < 0) {
     errors.push(`storage requires minimumMosVersion ${STORAGE_MINIMUM_MOS_VERSION} or later.`);
+  }
+  const writes = manifest.storage.folders.some((folder) => isRecord(folder) && folder.access === 'write');
+  if (writes && typeof manifest.minimumMosVersion === 'string' && compareSemver(manifest.minimumMosVersion, WRITTEN_FOLDER_MINIMUM_MOS_VERSION) < 0) {
+    errors.push(`a storage folder with access "write" requires minimumMosVersion ${WRITTEN_FOLDER_MINIMUM_MOS_VERSION} or later.`);
   }
   const services = isRecord(manifest.resources?.services) ? manifest.resources.services : {};
   const names = new Set();

@@ -58,7 +58,7 @@ function SourceRow({ busy, onRefresh, onRemove, source }: {
   return <PanelItem quiet={source.status !== 'active'}>
     <div className="suite-source-row">
       <div className="suite-source-main">
-        <strong>{appSourceLabel(source.repository)}</strong>
+        <strong>{appSourceLabel(source.repository)}{source.ref ? <span className="suite-meta"> · {source.ref}</span> : null}</strong>
         <span className="suite-meta">
           {count === null ? 'No apps read from this source yet' : `${count} ${count === 1 ? 'app' : 'apps'}`}
           {' · '}

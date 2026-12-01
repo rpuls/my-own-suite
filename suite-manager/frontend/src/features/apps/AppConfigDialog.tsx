@@ -25,7 +25,7 @@ import { useState } from 'react';
 import { AdvancedPanel, Checkbox, Dialog, Notice, Row, RowAction, RowInput, RowSwitch, RowTrailing, RowValue, Rows, TextArea } from '../../components/ui';
 import { DriveChoice, driveChoiceLabel, folderList, useDriveChoice } from './DriveChoice';
 import { rowLine } from '../storage/model';
-import { ProgressSteps, setStep, type ProgressStep } from './ProgressSteps';
+import { ProgressSteps, setStep, type ProgressStep } from '../../components/ProgressSteps';
 import { accountProblem, type AccountRules } from './model';
 import { SetAppPasswordDialog } from './SetAppPasswordDialog';
 import type { AppStorage } from './types';

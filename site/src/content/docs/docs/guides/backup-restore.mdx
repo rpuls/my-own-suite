@@ -5,7 +5,7 @@ description: Whole-suite backups, by hand or on a schedule, to a drive plugged i
 
 import { Steps } from '@astrojs/starlight/components'
 
-MOS backs up the whole suite, by hand or on a schedule, to a drive plugged into the server or to storage online: an S3-compatible bucket at a provider of your choice. The practical destination depends on where that server lives.
+MOS backs up the whole suite, by hand or on a schedule, to a drive plugged into the server, to a shared folder on your network, such as one on a NAS, or to storage online: an S3-compatible bucket at a provider of your choice. The practical destination depends on where that server lives.
 
 If you are deciding how many copies to keep and where, read [Keeping copies](/docs/guides/keeping-copies/) first. This page is the mechanics.
 
@@ -122,7 +122,7 @@ This is what the recovery key is for: the server is gone — fire, theft, a dead
 
 1. Install MOS on the replacement server — the current release, whatever the backup was written by — and create an owner account on it so you can sign in. It can be a throwaway account; the restore replaces it with the one from the backup.
 
-2. Plug in the drive. For storage online, connect it in **Settings → Storage → Add storage** with the same endpoint, bucket and folder. Your provider's console holds your access key, and a new key for the same storage works too.
+2. Plug in the drive. For storage online, connect it in **Settings → Storage → Add storage** with the same endpoint, bucket and folder. Your provider's console holds your access key, and a new key for the same storage works too. For a shared folder, add it again the same way with the same address, folder and user: its connection is in no backup, and your recovery kit names the server, share and user to use.
 
 3. Open **Suite Manager → Backup & Restore**. The backups appear under **Backups from another server**, apart from this server's own. Choose **Enter recovery key** and type the key from your kit. Capitals, spaces and dashes do not matter, and a slip is reported as a typo rather than as a wrong key.
 
