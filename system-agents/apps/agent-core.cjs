@@ -109,7 +109,8 @@ function assertServiceFolders(folders) {
     throw new AppRuntimeError('INVALID_APP_RUNTIME_REQUEST', 'Service folders must be a list of one to sixteen folders.');
   }
   for (const folder of folders) {
-    if (!exactKeys(folder, ['drive', 'name', 'path'])
+    if (!exactKeys(folder, ['access', 'drive', 'name', 'path'])
+        || !['read', 'write'].includes(folder.access)
         || !FOLDER_DRIVE_PATTERN.test(String(folder.drive))
         || !FOLDER_NAME_PATTERN.test(String(folder.name))
         || !CONTAINER_PATH_PATTERN.test(String(folder.path))) {

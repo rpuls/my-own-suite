@@ -3,6 +3,7 @@ const fs = require('node:fs');
 const net = require('node:net');
 const os = require('node:os');
 const path = require('node:path');
+const { FOLDER_WRITERS_GID } = require('../../shared/storage-contract.cjs');
 const { StorageError } = require('./storage-error.cjs');
 
 // Shared folders on the network, reached over SMB and mounted where a drive would
@@ -16,9 +17,9 @@ const SMB_PORT = 445;
 const PROBE_TIMEOUT_MS = 2_000;
 const PROBE_TTL_MS = 5_000;
 // SMB 3 or later only. Soft, with a short echo, so a NAS that goes away turns
-// into errors within seconds rather than a process stuck on it. Files read as
-// a drive's do: readable by any container user, written only by MOS.
-const SHARE_MOUNT_OPTIONS = 'vers=3,soft,echo_interval=10,uid=0,gid=0,file_mode=0644,dir_mode=0755,nodev,nosuid,noexec';
+// into errors within seconds rather than a process stuck on it. Owned as a
+// drive's files are: written by MOS and by a service that writes to its folder.
+const SHARE_MOUNT_OPTIONS = `vers=3,soft,echo_interval=10,uid=0,gid=${FOLDER_WRITERS_GID},file_mode=0664,dir_mode=0775,nodev,nosuid,noexec`;
 const MOUNT_TIMEOUT_MS = 30_000;
 
 function shareMountPath(id, root) {
@@ -223,6 +224,7 @@ class NetworkShares {
       transport: 'network',
       usable: state === 'ready',
       usableForBackups: state === 'ready',
+      writers: record.writers || [],
     };
   }
 

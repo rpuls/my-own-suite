@@ -381,13 +381,17 @@
                 "type": "string",
                 "pattern": "^/[^:,\\u0000]+$",
                 "description": "Absolute path inside the container where the folder appears. No colon or comma."
+              },
+              "access": {
+                "enum": ["read", "write"],
+                "description": "read (the default): mounted read-only, and the owner fills the folder. write: mounted read-write, and the service may create, change and delete files in it as any user, through a group MOS adds to that service alone. A package with a write folder requires minimumMosVersion 0.25.0, and the app stays stopped while its drive can only be read."
               }
             }
           },
           "description": "The folders, all kept together on one drive."
         }
       },
-      "description": "Folders the app reads from a drive the owner picks at install. MOS creates them as MOS-files/apps/<id>/<name> on that drive and mounts them read-only into the named service; the owner fills the drive from any computer. They are not app volumes: they are not backed up, and uninstalling the app leaves them on the drive. The app never learns where they live. Requires minimumMosVersion 0.23.0."
+      "description": "Folders the app reads, or writes, on a drive or shared folder the owner picks at install. MOS creates them as MOS-files/apps/<id>/<name> there and mounts each into the named service, read-only unless the folder's access is write; the owner reads and fills them from any computer. They are not app volumes: they are not backed up, and uninstalling the app leaves them where they are. The app never learns where they live. Requires minimumMosVersion 0.23.0."
     },
     "routes": {
       "type": "array",

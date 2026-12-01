@@ -33,6 +33,7 @@ The **baseline** is generation 1 as locked in MOS 0.17.0: every package must set
 | [`catalog.aiFeatures`](#the-ai-service-namespace) | 0.24.0 | One sentence on what the app does with that AI service, shown beside its switch and on the site. |
 | [`account`](#the-first-administrator-account) | 0.24.0 | A command the package ships that makes the owner the app's administrator, with the address held until it has run. |
 | [`update.retired`](#what-a-version-stops-holding-updateretired) | 0.24.0 | The setup fields and volumes a version stops declaring, each with a sentence for the owner. Replaces `update.breakingChanges`, which is ignored. |
+| [`storage.folders[].access`](#folders-on-the-owners-drive-storage) | 0.25.0 | `write` lets the app create, change and delete files in its folder on the drive. |
 
 ## A complete minimal manifest
 
@@ -233,13 +234,14 @@ What the app needs from the server it is installed on. Suite Manager checks each
 
 ## Folders on the owner's drive (`storage`)
 
-Folders an app reads from a drive the owner picks, such as a media server's films. A `required` drive is picked in the install dialog; an optional one stays out of install and is added later in the app's settings. MOS creates each one as `MOS-files/apps/<id>/<name>` on that drive and mounts it **read-only** at `path` in the named service. The owner fills the folders from any computer: the drive is the way in. The app never learns where a folder lives, only its own path.
+Folders an app reads from, or saves to, on a drive or shared folder the owner picks, such as a media server's films or a recorder's takes. A `required` drive is picked in the install dialog; an optional one stays out of install and is added later in the app's settings. MOS creates each one as `MOS-files/apps/<id>/<name>` on that drive and mounts it at `path` in the named service, **read-only** unless the folder's `access` is `write`. The owner reaches the folders from any computer: the drive is the way in. The app never learns where a folder lives, only its own path.
 
 | Field | Required | Meaning |
 | --- | --- | --- |
 | `folders[].name` | yes | The folder's name as the owner sees it on the drive, such as `Movies`: letters, digits, spaces, `_` and `-`. Unique within the package, ignoring case, because most drives ignore it. |
 | `folders[].service` | yes | The service the folder is mounted into. |
 | `folders[].path` | yes | Absolute path inside that service's container, without `:` or `,`. Must not be one of its volume paths. |
+| `folders[].access` | no | `read` (the default) mounts the folder read-only, for files the owner puts there. `write` mounts it read-write, for files the app makes: recordings, exports, downloads. The service may then create, rename and delete files in that folder as any user, root or not. |
 | `required` | no | `true` when the app is no use without the folders. Suite Manager then disables **Install** with "Requires an extra storage device" until a drive formatted as exFAT, NTFS or FAT32 is plugged in. Omitted or `false` lets the owner install without a drive, and the folders are simply not mounted. |
 | `label` | no | What the drive choice is called where the owner picks it, such as `External photo library`. Defaults to "Drive for its files". |
 | `description` | no | One or two sentences under that choice while no drive is picked, saying what a drive adds in the owner's terms. Worth writing for an optional drive: the owner meets it in the app's settings with nothing else to explain it. |
@@ -254,11 +256,23 @@ Folders an app reads from a drive the owner picks, such as a media server's film
 }
 ```
 
-These folders are not app volumes: the suite backup does not include them, and uninstalling the app leaves them on the drive. A drive that is not plugged in keeps the app from starting rather than letting it start against an empty folder. The manifest only says where the folders appear; making the app *use* them, for example by creating a library through its own API at first start, is the package's job, typically in `entrypoint.sh`. Packages from added sources may not declare `storage`.
+These folders are not app volumes: the suite backup does not include them, and uninstalling the app leaves them on the drive, written files included. A drive that is not plugged in keeps the app from starting rather than letting it start against an empty folder. The manifest only says where the folders appear; making the app *use* them, for example by creating a library through its own API at first start, is the package's job, typically in `entrypoint.sh`. Packages from added sources may declare `storage` too: the folders are the only host paths they get, and MOS places them.
 
 Folders only grow across package versions. A version may add folders, but never drop or rename one a published version declared: the owner's files stay in the old folder, and a version that stops declaring it stops mounting it, so the library looks empty after the update. To rename a folder, add the new one, keep the old one, and tell owners in the release note that they can move their files across. The official catalog refuses a version that drops a folder.
 
-`storage` was added in MOS 0.23.0, and unlike other additions the minimum is enforced: a package using it must declare `minimumMosVersion` 0.23.0 or later, because an older MOS would run the app without its folders.
+A written folder works on every drive and shared folder an app can be given, although exFAT, NTFS, FAT32 and SMB keep no owner per file. MOS opens them owned by root and by one group, writable by that group, and adds only a service with a `write` folder to the group. A service with only `read` folders stays outside it and keeps its read-only mounts. Files the app makes are therefore readable by every container user and writable by the group, and `chown` and `chmod` on them fail or change nothing, so an app should not rely on them. While the drive can only be read, because it needs a check or the NAS gives MOS read-only access, an app with a `write` folder stays stopped and says why at its address, and starts again by itself once the drive can be written to. Its readers keep running.
+
+```json
+"storage": {
+  "required": true,
+  "label": "Where takes are saved",
+  "folders": [
+    { "name": "Footage", "service": "studio", "path": "/footage", "access": "write" }
+  ]
+}
+```
+
+`storage` was added in MOS 0.23.0, and unlike other additions the minimum is enforced: a package using it must declare `minimumMosVersion` 0.23.0 or later, because an older MOS would run the app without its folders. `access` follows the same rule from 0.25.0: a package with a `write` folder must declare `minimumMosVersion` 0.25.0 or later, because an older MOS would mount the folder read-only.
 
 ## Other top-level fields
 
@@ -420,7 +434,7 @@ npm run apps:manifest:check                # every apps/<app>/
 npm run apps:manifest:check -- path/to/pkg # specific folder(s)
 ```
 
-Or validate structure alone against `apps/manifest.schema.json` with any JSON Schema validator. Semantic rules the schema cannot express (and the checker enforces): template references resolve against declared fields and namespaces; `routes[].service` and the `health` hostname name declared services; declared package files exist and none is inside `e2e/`; screenshots are declared in `packageFiles`; secret fields carry no defaults; volume names are unique per package; `storage` folders name a declared service, are unique ignoring case, and never take a volume's path.
+Or validate structure alone against `apps/manifest.schema.json` with any JSON Schema validator. Semantic rules the schema cannot express (and the checker enforces): template references resolve against declared fields and namespaces; `routes[].service` and the `health` hostname name declared services; declared package files exist and none is inside `e2e/`; screenshots are declared in `packageFiles`; secret fields carry no defaults; volume names are unique per package; `storage` folders name a declared service, are unique ignoring case, never take a volume's path, and a `write` folder needs `minimumMosVersion` 0.25.0.
 
 ## Amendment policy
 

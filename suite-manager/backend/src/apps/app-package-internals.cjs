@@ -16,6 +16,7 @@ const { CodedError } = require('../../../../shared/coded-error.cjs');
 const {
   SUPPORTED_ARCHITECTURES,
   effectiveRouteHost,
+  folderAccess,
   reviewOutbound,
   stableJson,
 } = require('./package-contracts.cjs');
@@ -201,7 +202,7 @@ function serviceFolders(manifest, serviceId, placed) {
   const driveByName = new Map(placed.map((folder) => [folder.name, folder.driveId]));
   const folders = (Array.isArray(manifest.storage?.folders) ? manifest.storage.folders : [])
     .filter((folder) => folder.service === serviceId && driveByName.has(folder.name))
-    .map((folder) => ({ drive: driveByName.get(folder.name), name: folder.name, path: folder.path }));
+    .map((folder) => ({ access: folderAccess(folder), drive: driveByName.get(folder.name), name: folder.name, path: folder.path }));
   return folders.length ? { folders } : {};
 }
 

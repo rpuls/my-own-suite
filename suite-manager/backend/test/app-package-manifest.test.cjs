@@ -645,7 +645,7 @@ test('storage folders are checked against their service and reach the summary wi
   assert.deepEqual(validateAppPackageManifest(withStorage({ folders: [movies], required: true })), []);
   assert.deepEqual(publicPackageSummary(withStorage({ folders: [movies], label: 'Drive for your films', required: true })).storage, {
     description: null,
-    folders: [{ name: 'Movies', service: 'example-app' }],
+    folders: [{ access: 'read', name: 'Movies', service: 'example-app' }],
     label: 'Drive for your films',
     required: true,
   });
@@ -666,6 +666,18 @@ test('storage folders are checked against their service and reach the summary wi
   assert.ok(validateAppPackageManifest(withStorage({ folders: [{ ...movies, path: '/media/../etc' }] })).length);
   assert.ok(validateAppPackageManifest(withStorage({ folders: [{ ...movies, name: '../escape' }] })).length);
   assert.ok(validateAppPackageManifest(withStorage({ folders: [] })).length);
+});
+
+test('a written folder needs the MOS that mounts it read-write, and reaches the summary as written', () => {
+  const footage = { access: 'write', name: 'Footage', path: '/footage', service: 'example-app' };
+  const withFolder = (folder, minimumMosVersion) => validManifest({ minimumMosVersion, storage: { folders: [folder] } });
+  assert.deepEqual(validateAppPackageManifest(withFolder(footage, '0.25.0')), []);
+  assert.deepEqual(validateAppPackageManifest(withFolder(footage, '0.24.0')), [
+    'a storage folder with access "write" requires minimumMosVersion 0.25.0 or later.',
+  ]);
+  assert.deepEqual(validateAppPackageManifest(withFolder({ ...footage, access: 'read' }, '0.23.0')), []);
+  assert.ok(validateAppPackageManifest(withFolder({ ...footage, access: 'append' }, '0.25.0')).length);
+  assert.deepEqual(publicPackageSummary(withFolder(footage, '0.25.0')).storage.folders, [{ access: 'write', name: 'Footage', service: 'example-app' }]);
 });
 
 test('manifest validation rejects package paths that escape the app folder', () => {

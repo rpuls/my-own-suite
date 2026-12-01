@@ -10,7 +10,7 @@ const { collectPackageFiles, digestAppPackage, parseNamespacedPackageId, verifyS
 const { describeDuration, describeFailure, indent, maskValues, runCommand, tailOutput } = require('../lib/command-output.cjs');
 const { BUILD_TIMINGS_FILENAME, recordBuildTiming } = require('../lib/app-build-timings.cjs');
 const { STORAGE_ATTACH_IDENTIFIER } = require('../../infrastructure/control-plane-runtime.cjs');
-const { STORAGE_REGISTRY_FILENAME } = require('../../shared/storage-contract.cjs');
+const { FOLDER_WRITERS_GID, STORAGE_REGISTRY_FILENAME } = require('../../shared/storage-contract.cjs');
 const { COMMAND_TIMEOUT_MS, accountOf, aiTokenCommandsOf, parseAccountAnswer, parseAiTokenAnswer } = require('../../shared/app-account-contract.cjs');
 const { CodedError } = require('../../shared/coded-error.cjs');
 const { PausedPages, pausedByDrives } = require('./paused-pages.cjs');
@@ -429,13 +429,17 @@ class SystemAppAdapter {
     return this.reattachDrive(driveId);
   }
 
+  // A drive that opened read-only keeps its writers stopped; they start on the
+  // next attach that opens it read-write, from a check, a replug or Use it again.
   async reattachDrive(driveId) {
-    await this.storage.attach(driveId);
+    const { readOnly } = await this.storage.attach(driveId);
     if (!this.storage.isRemembered(driveId)) return { attached: true, restarted: 0 };
-    const containers = await this.driveContainers(driveId);
+    const held = readOnly ? await this.driveContainers(driveId, { writers: true }) : [];
+    const containers = (await this.driveContainers(driveId)).filter((id) => !held.includes(id));
+    if (held.length) await this.execute(this.dockerBinary, ['stop', ...held], { timeoutMs: 180_000 });
     if (containers.length) await this.execute(this.dockerBinary, ['restart', ...containers], { timeoutMs: 180_000 });
     await this.syncPausedPages();
-    return { attached: true, restarted: containers.length };
+    return { attached: true, held: held.length, restarted: containers.length };
   }
 
   // What each paused app's own address says. Never fatal: the page is a courtesy,
@@ -460,9 +464,10 @@ class SystemAppAdapter {
   }
 
   // Only the services given folders carry the drive's label, so an app's other
-  // containers keep running while its drive is away.
-  async driveContainers(driveId) {
-    const output = await this.executeCapture(this.dockerBinary, ['ps', '--all', '--quiet', '--filter', `label=${STORAGE_DRIVE_LABEL}.${driveId}`], { timeoutMs: 30_000 });
+  // containers keep running while its drive is away. A writer's label says `write`.
+  async driveContainers(driveId, { writers = false } = {}) {
+    const label = `${STORAGE_DRIVE_LABEL}.${driveId}${writers ? '=write' : ''}`;
+    const output = await this.executeCapture(this.dockerBinary, ['ps', '--all', '--quiet', '--filter', `label=${label}`], { timeoutMs: 30_000 });
     return String(output || '').split(/\s+/u).filter(Boolean);
   }
 
@@ -524,15 +529,18 @@ class SystemAppAdapter {
   async checkDrive(driveId) {
     const containers = await this.driveContainers(driveId);
     if (containers.length) await this.execute(this.dockerBinary, ['stop', ...containers], { timeoutMs: 180_000 });
+    let held = [];
     try {
       await this.storage.check(driveId);
       await this.logDriveEvent(`drive ${driveId} checked; open read-write again`);
     } catch (error) {
+      held = await this.driveContainers(driveId, { writers: true });
       await this.logDriveEvent(`drive ${driveId}: check did not help: ${error.message}`);
       throw error;
     } finally {
       // Without a mounted drive their binds have no source and they refuse to start.
-      if (containers.length) await this.execute(this.dockerBinary, ['start', ...containers], { timeoutMs: 180_000 }).catch(() => {});
+      const starting = containers.filter((id) => !held.includes(id));
+      if (starting.length) await this.execute(this.dockerBinary, ['start', ...starting], { timeoutMs: 180_000 }).catch(() => {});
       await this.syncPausedPages();
     }
     return { restarted: containers.length };
@@ -549,9 +557,12 @@ class SystemAppAdapter {
   // A bind made with --mount refuses a missing source instead of creating it, so
   // a folder can never silently land on the system disk. The drive claims follow
   // what this apply mounts, so a rolled-back drive change lets go of its drive.
+  // Only a folder the package declares written is bound read-write, and only its
+  // service joins the group that may write to a drive.
   async containerMountArgs(packageId, services) {
     const byService = new Map();
     const mountedDrives = new Set();
+    const writtenDrives = new Set();
     for (const service of services) {
       const args = [];
       for (const volume of service.volumes || []) {
@@ -565,16 +576,18 @@ class SystemAppAdapter {
           if (error instanceof StorageError) failure.message = error.message;
           throw failure;
         });
-        for (const bind of binds) args.push('--mount', `type=bind,source=${bind.source},target=${bind.target},readonly`);
-        const drives = new Set(binds.map((bind) => bind.drive));
-        for (const drive of drives) {
-          args.push('--label', `${STORAGE_DRIVE_LABEL}.${drive}=true`);
+        for (const bind of binds) args.push('--mount', `type=bind,source=${bind.source},target=${bind.target}${bind.access === 'write' ? '' : ',readonly'}`);
+        const written = new Set(binds.filter((bind) => bind.access === 'write').map((bind) => bind.drive));
+        if (written.size) args.push('--group-add', String(FOLDER_WRITERS_GID));
+        for (const drive of new Set(binds.map((bind) => bind.drive))) {
+          args.push('--label', `${STORAGE_DRIVE_LABEL}.${drive}=${written.has(drive) ? 'write' : 'true'}`);
           mountedDrives.add(drive);
+          if (written.has(drive)) writtenDrives.add(drive);
         }
       }
       byService.set(service.id, args);
     }
-    this.storage.release(packageId, [...mountedDrives]);
+    this.storage.release(packageId, [...mountedDrives], [...writtenDrives]);
     return byService;
   }
 

@@ -13,12 +13,23 @@ export function driveChoiceLabel(storage: AppStorage) {
   return storage.label || 'Drive for its files';
 }
 
-// What one service reads from a drive, for the app page's list of services.
+export function writesToDrive(storage: Pick<AppStorage, 'folders'>) {
+  return storage.folders.some((folder) => folder.access === 'write');
+}
+
+function namedFolders(folders: AppStorage['folders']) {
+  return folders.length > 1 ? `${folderList(folders)} folders` : `a ${folderList(folders)} folder`;
+}
+
+// What one service reads from and saves to a drive, for the app page's list of services.
 export function driveFoldersLine(storage: AppStorage, serviceId: string) {
   const folders = storage.folders.filter((folder) => folder.service === serviceId);
-  const several = folders.length > 1;
-  const named = several ? `${folderList(folders)} folders` : `a ${folderList(folders)} folder`;
-  return `${storage.required ? 'Reads' : 'Can read'} ${named} on a drive you pick, without changing ${several ? 'them' : 'it'}. ${several ? 'They are' : 'It is'} not backed up.`;
+  const written = folders.filter((folder) => folder.access === 'write');
+  const read = folders.filter((folder) => folder.access !== 'write');
+  const lines = [];
+  if (written.length) lines.push(`Saves files to ${namedFolders(written)} on a drive you pick. They are not backed up, and they stay there if you uninstall the app.`);
+  if (read.length) lines.push(`${storage.required ? 'Reads' : 'Can read'} ${namedFolders(read)} on a drive you pick, without changing ${read.length > 1 ? 'them' : 'it'}. ${read.length > 1 ? 'They are' : 'It is'} not backed up.`);
+  return lines.join(' ');
 }
 
 export function folderList(folders: Array<{ name: string }>) {
@@ -64,6 +75,8 @@ export function DriveChoice({ appName, backupsKnown, busy, drive, entries, names
   const [adding, setAdding] = useState(false);
   const folders = folderList(storage.folders);
   const several = storage.folders.length > 1;
+  const writes = writesToDrive(storage);
+  const made = several ? `a ${storage.folders.map((folder) => folder.name).join(' and a ')} folder` : `a ${folders} folder`;
   return <>
     <StoragePicker
       addHint="Plug in a drive, or connect storage online"
@@ -76,14 +89,16 @@ export function DriveChoice({ appName, backupsKnown, busy, drive, entries, names
       </> : null}
       label={driveChoiceLabel(storage)}
       names={names}
-      none={storage.required ? null : { facts: storage.description || `${appName} works without a drive. Pick one to also show what is in a ${folders} folder on it.`, label: 'No drive' }}
+      none={storage.required ? null : { facts: storage.description || (writes ? `${appName} works without a drive. Pick one to let it save files in a ${folders} folder on it.` : `${appName} works without a drive. Pick one to also show what is in a ${folders} folder on it.`), label: 'No drive' }}
       onAdd={() => setAdding(true)}
       onChange={onChange}
       question={`Where should ${appName} keep its files?`}
       storage={entries}
       value={drive}
     >
-      <p className="suite-meta">{appName} makes {several ? `a ${storage.folders.map((folder) => folder.name).join(' and a ')} folder` : `a ${folders} folder`} there. You fill {several ? 'them' : 'it'} from any computer. Files on the drive are not part of MOS backups.</p>
+      {writes
+        ? <p className="suite-meta">{appName} makes {made} there and saves its files in {several ? 'them' : 'it'}. The files are yours to open from any computer. They are not part of MOS backups, and they stay on the drive if you uninstall {appName}.</p>
+        : <p className="suite-meta">{appName} makes {made} there. You fill {several ? 'them' : 'it'} from any computer. Files on the drive are not part of MOS backups.</p>}
     </StoragePicker>
     {adding ? <AddStorageDialog onClose={() => { setAdding(false); void onReload(); }} onConnected={() => { setAdding(false); void onReload(); }} /> : null}
   </>;

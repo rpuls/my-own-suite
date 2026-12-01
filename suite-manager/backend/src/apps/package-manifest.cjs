@@ -16,6 +16,7 @@ const { readAiToolsFile } = require('./ai-tools-file.cjs');
 const { validateManifestStructure } = require('./manifest-schema.cjs');
 const { declaredHostRequirements } = require('./host-requirements.cjs');
 const { APP_ID_PATTERN, validateManifestSemantics } = require('./manifest-semantics.cjs');
+const { folderAccess } = require('./package-contracts.cjs');
 
 const MANIFEST_FILENAME = 'manifest.json';
 const SUPPORTED_RESOURCE_LEVELS = new Set(['low', 'medium', 'high']);
@@ -252,7 +253,7 @@ function publicStorage(storage) {
   if (!isRecord(storage) || !Array.isArray(storage.folders)) return null;
   return {
     description: hasText(storage.description) ? storage.description : null,
-    folders: storage.folders.filter((folder) => hasText(folder?.name)).map((folder) => ({ name: folder.name, service: folder.service || '' })),
+    folders: storage.folders.filter((folder) => hasText(folder?.name)).map((folder) => ({ access: folderAccess(folder), name: folder.name, service: folder.service || '' })),
     label: hasText(storage.label) ? storage.label : null,
     required: storage.required === true,
   };

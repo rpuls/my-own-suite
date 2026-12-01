@@ -77,7 +77,7 @@ export type UnmetRequirement = { id: string; reason: string };
 
 // Folders an app reads from a drive the owner picks; `required` apps cannot be
 // installed without one.
-export type AppStorage = { description: string | null; folders: Array<{ name: string; service: string }>; label: string | null; required: boolean };
+export type AppStorage = { description: string | null; folders: Array<{ access: 'read' | 'write'; name: string; service: string }>; label: string | null; required: boolean };
 
 // One job on one drive, read back with the storage list; `format` is an install stick's.
 export type DriveStep = ProgressStep & { id: 'check' | 'eject' | 'format' | 'use' };

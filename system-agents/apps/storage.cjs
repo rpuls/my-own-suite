@@ -1,7 +1,7 @@
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
-const { APP_FOLDER_FILESYSTEMS, ARCHIVE_DIR_PATTERN, BACKUPS_DIR, BACKUP_FILESYSTEMS, FILES_DIR, FORMATTED_DRIVE_LABEL, STORAGE_MOUNT_ROOT } = require('../../shared/storage-contract.cjs');
+const { APP_FOLDER_FILESYSTEMS, ARCHIVE_DIR_PATTERN, BACKUPS_DIR, BACKUP_FILESYSTEMS, FILES_DIR, FOLDER_WRITERS_GID, FORMATTED_DRIVE_LABEL, STORAGE_MOUNT_ROOT } = require('../../shared/storage-contract.cjs');
 const { LSBLK_ARGS, directorySize, holdsSystem, isWholeDiskFilesystem } = require('../lib/block-devices.cjs');
 const { StorageRegistry, isRememberedDrive, publicBucket } = require('../lib/storage-registry.cjs');
 const { NetworkShares, isShareId } = require('./shares.cjs');
@@ -14,9 +14,9 @@ const { StorageError } = require('./storage-error.cjs');
 const STORAGE_DRIVE_LABEL = 'mos.storage-drive';
 // lsblk's filesystem name, and the kernel driver that mounts it.
 const KERNEL_DRIVERS = new Map([['exfat', 'exfat'], ['ntfs', 'ntfs3'], ['vfat', 'vfat'], ['ext4', 'ext4']]);
-// Files 0644 and folders 0755 owned by root: readable by any container user,
-// written only by MOS. A later writer app gets a group here, not a chmod.
-const MOUNT_OPTIONS = 'uid=0,gid=0,fmask=0133,dmask=0022,noatime,nodev,nosuid,noexec';
+// Files 0664 and folders 0775 owned by root and the writers' group: readable by any
+// container user, written by MOS and by a service that writes to its folder.
+const MOUNT_OPTIONS = `uid=0,gid=${FOLDER_WRITERS_GID},fmask=0113,dmask=0002,noatime,nodev,nosuid,noexec`;
 // ext4 keeps its own owners and modes, so it takes only the safety options.
 const LINUX_MOUNT_OPTIONS = 'noatime,nodev,nosuid,noexec';
 const UUID_PATTERN = /^[A-Za-z0-9-]{4,64}$/u;
@@ -25,6 +25,7 @@ const UUID_PATTERN = /^[A-Za-z0-9-]{4,64}$/u;
 // in exactly the state where writing can corrupt it.
 const NTFS_NEEDS_CHECK = /volume is dirty|failed to replay log file/u;
 const READ_ONLY_REASON = 'Your apps can read this drive, but nothing can be saved to it until it is checked. It was unplugged or lost power without being ejected.';
+const WRITER_HELD_REASON = 'This app saves files to its drive, which can only be read right now, so it stays stopped. It starts by itself once the drive can be written again.';
 const WINDOWS_CHECK = 'Plug it into a Windows computer, open the drive\'s Properties, choose Tools and then Check, and eject it before plugging it back in here.';
 const CHECK_FAILED_REASON = `The quick check could not repair this drive, so your apps can still only read it. ${WINDOWS_CHECK}`;
 const UNREADABLE_REASON = `This drive could not be opened, even to read it. ${WINDOWS_CHECK}`;
@@ -154,6 +155,7 @@ function awayDrive(id, claim) {
     transport: claim.transport || null,
     usable: false,
     usableForBackups: false,
+    writers: claim.writers || [],
   };
 }
 
@@ -222,6 +224,7 @@ class AppStorage {
         transport: drive.transport,
         usable: drive.holdsAppFoldersFormat && open,
         usableForBackups: drive.holdsBackupsFormat && open,
+        writers: claim?.writers || [],
       });
     }
     for (const [id, claim] of Object.entries(claims)) {
@@ -435,8 +438,9 @@ class AppStorage {
     for (const [driveId, onDrive] of byDrive) {
       const candidate = await this.connectedDrive(driveId);
       if (!candidate.holdsAppFoldersFormat) throw new StorageError(candidate.reason);
-      const { drive, target } = await this.attach(driveId);
+      const { drive, readOnly, target } = await this.attach(driveId);
       this.claim(driveId, packageId, drive);
+      if (readOnly && onDrive.some((folder) => folder.access === 'write')) throw new StorageError(WRITER_HELD_REASON);
       let created = false;
       for (const folder of onDrive) {
         const source = appFolderPath(driveId, packageId, folder.name, this.mountRoot);
@@ -445,7 +449,7 @@ class AppStorage {
         } catch (error) {
           throw error.code === 'EROFS' ? new StorageError(READ_ONLY_REASON) : error;
         }
-        binds.push({ drive: driveId, source, target: folder.path });
+        binds.push({ access: folder.access, drive: driveId, source, target: folder.path });
       }
       // ntfs3 marks a drive dirty at its first write and clean again when flushed, so
       // the folders just made never leave a drive unplugged later needing a check.
@@ -491,13 +495,19 @@ class AppStorage {
   }
 
   // An app lets go of every drive it no longer mounts; its folders stay on them, and
-  // each drive is kept open so they are still there to see after a restart.
-  release(packageId, keptDrives = []) {
+  // each drive is kept open so they are still there to see after a restart. It is
+  // a writer of exactly the drives it now writes to.
+  release(packageId, keptDrives = [], writtenDrives = []) {
     const letGo = (driveId, claim) => !keptDrives.includes(driveId) && claim.apps?.includes(packageId);
+    const writerChanged = (driveId, claim) => Boolean(claim.writers?.includes(packageId)) !== writtenDrives.includes(driveId);
     const claims = ({ drives, shares }) => [...Object.entries(drives), ...Object.entries(shares)];
-    if (!claims(this.registry.read()).some(([driveId, claim]) => letGo(driveId, claim))) return;
+    if (!claims(this.registry.read()).some(([driveId, claim]) => letGo(driveId, claim) || writerChanged(driveId, claim))) return;
     this.registry.update((record) => {
       for (const [driveId, claim] of claims(record)) {
+        if (writerChanged(driveId, claim)) {
+          const others = (claim.writers || []).filter((app) => app !== packageId);
+          claim.writers = writtenDrives.includes(driveId) ? [...others, packageId].sort() : others;
+        }
         if (!letGo(driveId, claim)) continue;
         claim.apps = claim.apps.filter((app) => app !== packageId);
         claim.keepOpen = true;
@@ -564,6 +574,7 @@ module.exports = {
   STORAGE_DRIVE_LABEL,
   STORAGE_MOUNT_ROOT,
   StorageError,
+  WRITER_HELD_REASON,
   appFolderPath,
   driveMountPath,
   storageCandidates,

@@ -32,6 +32,7 @@ function pausedSentence({ appName, driveName, kind, state }) {
   if (state === 'unreachable') return `Its ${driveName} is not answering. ${appName} returns on its own when it does.`;
   if (state === 'ejected') return `Its ${driveName} was ejected. Plug the drive back in, or open Suite Manager to use it again without replugging.`;
   if (state === 'away') return `Its ${driveName} is not connected. Plug the drive back in and ${appName} returns on its own.`;
+  if (state === 'read-only') return `${appName} saves files to its ${driveName}, which can only be read right now. Open Suite Manager to see why; ${appName} returns on its own once it can save there again.`;
   return `Its ${driveName} could not be opened. Open Suite Manager to see why.`;
 }
 
@@ -101,11 +102,12 @@ class PausedPages {
 }
 
 // Apps a drive is keeping out: its folders are there only while it is open.
+// A drive that can only be read pauses just the apps that write to it.
 function pausedByDrives(drives) {
   const paused = new Map();
   for (const drive of drives) {
-    if (!['away', 'ejected', 'failed', 'unreachable'].includes(drive.state)) continue;
-    for (const app of drive.apps || []) paused.set(app, { driveName: drive.name || drive.label, kind: drive.kind || 'drive', state: drive.state });
+    const apps = ['away', 'ejected', 'failed', 'unreachable'].includes(drive.state) ? drive.apps : drive.state === 'read-only' ? drive.writers : [];
+    for (const app of apps || []) paused.set(app, { driveName: drive.name || drive.label, kind: drive.kind || 'drive', state: drive.state });
   }
   return paused;
 }

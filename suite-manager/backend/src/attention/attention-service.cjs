@@ -20,6 +20,11 @@ const DRIVE_TROUBLE = {
   unreachable: 'cannot be reached',
 };
 
+// An app that saves to a drive that can only be read is kept stopped, not just limited.
+function heldWriter(entry, appId) {
+  return entry.state === 'read-only' && (entry.writers || []).includes(appId);
+}
+
 // `inDiagnostics: false` marks a check the diagnostics summary already reports in
 // its own, more technical words.
 const CHECKS = [
@@ -55,7 +60,7 @@ const CHECKS = [
     find: ({ apps, storage }) => (storage || []).filter((entry) => DRIVE_TROUBLE[entry.state] && entry.apps?.length).flatMap((entry) => entry.apps
       .map((id) => (apps || []).find((app) => app.id === id))
       .filter(Boolean)
-      .map((app) => ({ app: app.id, detail: `because ${entry.name} ${DRIVE_TROUBLE[entry.state]}.`, key: `${app.id}:${entry.id}`, text: `${app.name} cannot open its files` }))),
+      .map((app) => ({ app: app.id, detail: `because ${entry.name} ${DRIVE_TROUBLE[entry.state]}.`, key: `${app.id}:${entry.id}`, text: heldWriter(entry, app.id) ? `${app.name} is stopped` : `${app.name} cannot open its files` }))),
   },
   {
     id: 'storage',

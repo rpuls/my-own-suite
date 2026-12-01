@@ -12,6 +12,13 @@ Suite Manager shows these entries on its update screen, and `npm run release:che
 
 ### Added
 
+- **Apps can save their files on a drive or shared folder you pick.** An app such as a recorder or a download manager can now keep what it makes in its own folder there, instead of on the server's own disk. The install form and the app's page say when an app saves files to the drive. Those files are yours: they are not in MOS backups, you can open them from any computer, and they stay on the drive if you uninstall the app. While the drive can only be read, because it needs a check or the NAS lets MOS read but not save, that app stays stopped and says why, and starts again by itself once it can save there. Apps that only read their folder keep running. Apps from added sources can now keep folders on a drive too.
+  - **Compatibility:** a package marks a folder `"access": "write"` under `storage.folders` and must set `minimumMosVersion` to `0.25.0`. Drives and shares are now mounted owned by root and group 61000 and writable by that group, which only services with a written folder join; a drive or share open during the update keeps its old options until it is ejected and plugged back in, or the server restarts. This needs app agent contract 16.
+
+## [0.24.0] - 2026-12-01
+
+### Added
+
 - **The start page shows how your suite is doing.** One tile each for apps, AI assistants, updates, backups and storage, with a checkmark when all is well. When something stopped working by itself, such as an app that stopped, the drive an app keeps its files on, ChatGPT's tunnel, a failed update or backup, or a restart Ubuntu asked for, its tile names it and links to where it is fixed; a problem that can heal by itself is shown only once it has lasted two minutes. Settings marks the section concerned with a dot, and the diagnostics file lists the same findings.
 - **A shared folder on your NAS or another computer can be storage, like a drive.** In Settings → Storage, choose **Add storage**, then **A shared folder on your network**, and enter its address and a user for MOS. MOS tests the folder first, then lets apps keep files there, back up to it and browse it. When the NAS is off, Storage says so, and MOS reconnects by itself once it answers again.
   - **Compatibility:** the platform installs `cifs-utils` and connects with SMB 3 only. Shares are mounted under `/media/mos-storage/share-<id>`, and their connection, password included, is kept in the root-only `storage.json`, which is not backed up. The app agent gains `POST /v1/storage/shares` and `/v1/storage/shares/test`.

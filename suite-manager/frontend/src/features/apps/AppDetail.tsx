@@ -195,7 +195,7 @@ export function AppDetail({
   // An app reading a drive that did not open looks healthy everywhere else.
   const placedFolders = app.instance?.folders || [];
   const { storage: serverStorage } = useStorage(placedFolders.length > 0);
-  const driveNotice = placedFolders.length ? appDriveNotice(app.name, serverStorage?.find((item) => item.id === placedFolders[0]!.driveId), folderList(placedFolders)) : null;
+  const driveNotice = placedFolders.length ? appDriveNotice(app, serverStorage?.find((item) => item.id === placedFolders[0]!.driveId), folderList(placedFolders)) : null;
   const ready = runtimeApplied(app);
   const incomplete = installIncomplete(app);
   // A resume keeps the Homepage choice the interrupted install was made with.
