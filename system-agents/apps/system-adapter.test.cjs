@@ -284,32 +284,34 @@ test('system adapter builds, runs, health-checks, writes routes, and reloads Cad
 
   assert.deepEqual(result.steps, ['built', 'started', 'healthy', 'route-written', 'caddy-reloaded']);
   assert.deepEqual(commands.find((command) => command.file === 'health').args, ['http://127.0.0.1:18123/health', 'example-tool:3000']);
-  // build, container rm, package network create, volume inspect, labeled volume create, run.
-  assert.deepEqual(commands.map((command) => command.file), ['docker', 'docker', 'docker', 'docker', 'docker', 'docker', 'health', 'caddy', '/usr/bin/systemctl']);
+  // build, container rm, network inspect, network create, volume inspect, labeled volume create, run.
+  assert.deepEqual(commands.map((command) => command.file), ['docker', 'docker', 'docker', 'docker', 'docker', 'docker', 'docker', 'health', 'caddy', '/usr/bin/systemctl']);
   assert.equal(commands[0].cwd, packageDir);
   assert.ok(commands[0].args.includes('mos.package-version=0.1.0'));
   assert.ok(commands[0].args.includes(`mos.package-digest=${packageDigest}`));
   assert.ok(commands[0].args.includes('mos.source-revision=0123456789abcdef0123456789abcdef01234567'));
   // A package with a single service gets its own network like any other, so no
   // app is left on the default bridge where every other app there can reach it.
-  assert.deepEqual(commands[2].args, ['network', 'create', 'mos-app-example-tool']);
-  assert.deepEqual(commands[4].args.slice(0, 2), ['volume', 'create']);
-  assert.equal(commands[4].args.at(-1), 'mos-app-example-tool-configs');
-  assert.ok(commands[4].args.includes('mos.owned=true'));
-  assert.ok(commands[4].args.includes(`mos.instance=${instanceId}`));
-  assert.deepEqual(commands[5].args.slice(0, 6), ['run', '--detach', '--name', 'mos-app-example-tool', '--restart', 'unless-stopped']);
-  assert.ok(commands[5].args.join(' ').includes('--network mos-app-example-tool --network-alias example-tool'));
-  assert.ok(commands[5].args.join(' ').includes('--publish 127.0.0.1:18123:3000'));
+  assert.deepEqual(commands[2].args.slice(0, 2), ['network', 'inspect']);
+  assert.deepEqual(commands[3].args.slice(0, 3), ['network', 'create', '--subnet']);
+  assert.equal(commands[3].args.at(-1), 'mos-app-example-tool');
+  assert.deepEqual(commands[5].args.slice(0, 2), ['volume', 'create']);
+  assert.equal(commands[5].args.at(-1), 'mos-app-example-tool-configs');
+  assert.ok(commands[5].args.includes('mos.owned=true'));
+  assert.ok(commands[5].args.includes(`mos.instance=${instanceId}`));
+  assert.deepEqual(commands[6].args.slice(0, 6), ['run', '--detach', '--name', 'mos-app-example-tool', '--restart', 'unless-stopped']);
+  assert.ok(commands[6].args.join(' ').includes('--network mos-app-example-tool --network-alias example-tool'));
+  assert.ok(commands[6].args.join(' ').includes('--publish 127.0.0.1:18123:3000'));
   // An app that logs on a loop must not be able to fill the root disk and take
   // the whole suite down; asserted by content rather than position so the next
   // flag added to the run does not break this.
-  assert.ok(commands[5].args.join(' ').includes('--log-opt max-size=10m'));
-  assert.ok(commands[5].args.join(' ').includes('--log-opt max-file=3'));
-  assert.ok(commands[5].args.includes('SERVER_HOST=http://example-tool.mos.home/'));
-  assert.ok(commands[5].args.includes('mos.package-version=0.1.0'));
-  assert.ok(commands[5].args.includes(`mos.package-digest=${packageDigest}`));
-  assert.ok(commands[5].args.includes('mos.source-revision=0123456789abcdef0123456789abcdef01234567'));
-  assert.ok(commands[5].args.includes('mos-app-example-tool-configs:/configs'));
+  assert.ok(commands[6].args.join(' ').includes('--log-opt max-size=10m'));
+  assert.ok(commands[6].args.join(' ').includes('--log-opt max-file=3'));
+  assert.ok(commands[6].args.includes('SERVER_HOST=http://example-tool.mos.home/'));
+  assert.ok(commands[6].args.includes('mos.package-version=0.1.0'));
+  assert.ok(commands[6].args.includes(`mos.package-digest=${packageDigest}`));
+  assert.ok(commands[6].args.includes('mos.source-revision=0123456789abcdef0123456789abcdef01234567'));
+  assert.ok(commands[6].args.includes('mos-app-example-tool-configs:/configs'));
   assert.match(await fsp.readFile(routesPath, 'utf8'), /mos-app-route:start example-tool/u);
   assert.match(await fsp.readFile(routesPath, 'utf8'), /reverse_proxy http:\/\/127\.0\.0\.1:18123/u);
 });
@@ -363,7 +365,7 @@ test('system adapter applies runtime for an external app under its namespaced id
   const result = await adapter.applyAppService(request);
 
   assert.deepEqual(result.steps, ['built', 'started', 'healthy', 'route-written', 'caddy-reloaded']);
-  assert.deepEqual(commands[3].args.slice(0, 4), ['run', '--detach', '--name', `mos-app-${packageId}`]);
+  assert.deepEqual(commands[4].args.slice(0, 4), ['run', '--detach', '--name', `mos-app-${packageId}`]);
   assert.match(await fsp.readFile(routesPath, 'utf8'), new RegExp(`mos-app-route:start ${packageId}`, 'u'));
 
   // The identity check still refuses a snapshot that is not the package the
@@ -558,7 +560,7 @@ test('system adapter runs multi-service packages on a private package network', 
   });
 
   const dockerRuns = commands.filter((command) => command.file === 'docker' && command.args[0] === 'run');
-  assert.equal(commands.some((command) => command.file === 'docker' && command.args.join(' ') === 'network create mos-app-seafile'), true);
+  assert.equal(commands.some((command) => command.file === 'docker' && command.args[1] === 'create' && command.args.at(-1) === 'mos-app-seafile'), true);
   assert.equal(dockerRuns.length, 2);
   assert.ok(dockerRuns[0].args.includes('--network-alias'));
   assert.equal(dockerRuns[0].args.includes('--publish'), false);
@@ -1022,7 +1024,7 @@ test('system adapter joins a plugin to the network the main app already holds', 
   // network when they started, and re-attaching a running app would drop the
   // network out from under it for as long as the reconnect takes.
   assert.deepEqual(commands.map((command) => command.args), [
-    ['network', 'create', 'mos-app-seafile'],
+    ['network', 'inspect', '--format', '{{.Name}}', 'mos-app-seafile'],
     ['network', 'inspect', '--format', '{{range .Containers}}{{.Name}} {{end}}', 'mos-app-seafile'],
     ['network', 'connect', '--alias', 'onlyoffice', 'mos-app-seafile', 'mos-app-onlyoffice'],
   ]);
@@ -1046,7 +1048,7 @@ test('system adapter joins a single-service plugin to the main app network', asy
 
   assert.deepEqual(result.steps, ['network-connected']);
   assert.deepEqual(commands.map((command) => command.args), [
-    ['network', 'create', 'mos-app-paperless-ngx'],
+    ['network', 'inspect', '--format', '{{.Name}}', 'mos-app-paperless-ngx'],
     ['network', 'inspect', '--format', '{{range .Containers}}{{.Name}} {{end}}', 'mos-app-paperless-ngx'],
     ['network', 'connect', '--alias', 'x-6b3c113c-epson2paperless', '--alias', 'epson2paperless', 'mos-app-paperless-ngx', 'mos-app-x-6b3c113c-epson2paperless'],
   ]);
@@ -1068,12 +1070,54 @@ test('system adapter attaches the main app when it is not on its own network yet
   });
 
   assert.deepEqual(commands.map((command) => command.args), [
-    ['network', 'create', 'mos-app-paperless-ngx'],
+    ['network', 'inspect', '--format', '{{.Name}}', 'mos-app-paperless-ngx'],
     ['network', 'inspect', '--format', '{{range .Containers}}{{.Name}} {{end}}', 'mos-app-paperless-ngx'],
     ['network', 'connect', '--alias', 'paperless-ngx', '--alias', 'paperless', 'mos-app-paperless-ngx', 'mos-app-paperless-ngx-paperless'],
     ['network', 'connect', '--alias', 'paperless-ngx', '--alias', 'broker', 'mos-app-paperless-ngx', 'mos-app-paperless-ngx-broker'],
     ['network', 'connect', '--alias', 'x-6b3c113c-epson2paperless', '--alias', 'epson2paperless', 'mos-app-paperless-ngx', 'mos-app-x-6b3c113c-epson2paperless'],
   ]);
+});
+
+function networkAdapter({ exists = false, refuse }) {
+  const creates = [];
+  const adapter = new SystemAppAdapter({
+    dockerBinary: 'docker',
+    async execute(file, args) {
+      creates.push(args);
+      const answer = refuse(args, creates.length);
+      if (answer) throw Object.assign(new Error('COMMAND_FAILED'), { output: answer });
+    },
+    async executeCapture() {
+      if (!exists) throw new Error('COMMAND_FAILED');
+      return 'mos-app-memos';
+    },
+  });
+  return { adapter, creates };
+}
+
+test('an app network moves past a subnet another network already holds', async () => {
+  const { adapter, creates } = networkAdapter({ refuse: (_, attempt) => (attempt === 1 ? 'Error response from daemon: Pool overlaps with other one on this address space' : '') });
+
+  await adapter.ensurePackageNetwork('mos-app-memos');
+
+  assert.equal(creates.length, 2);
+  assert.notEqual(creates[0][3], creates[1][3]);
+  assert.match(creates[1][3], /^172\.16\.\d+\.0\/24$/u);
+});
+
+test('an app network Docker cannot create fails the install with Docker\'s reason', async () => {
+  const { adapter, creates } = networkAdapter({ refuse: () => 'Cannot connect to the Docker daemon at unix:///var/run/docker.sock' });
+
+  await assert.rejects(() => adapter.ensurePackageNetwork('mos-app-memos'), (error) => /Cannot connect/u.test(error.output));
+  assert.equal(creates.length, 1);
+});
+
+test('an existing app network is kept as it is', async () => {
+  const { adapter, creates } = networkAdapter({ exists: true, refuse: () => '' });
+
+  await adapter.ensurePackageNetwork('mos-app-memos');
+
+  assert.deepEqual(creates, []);
 });
 
 // Ownership from birth: volumes are created explicitly with MOS labels before

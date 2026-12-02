@@ -17,6 +17,8 @@ Suite Manager shows these entries on its update screen, and `npm run release:che
 
 ### Fixed
 
+- **A server can run far more than about thirty apps.** Each app's private network now takes a small address range of its own, so new installs no longer fail with "This app did not start" once Docker's short list of network ranges runs out. When an app's network still cannot be created, the install now says why.
+  - **Compatibility:** new app networks are `/24` subnets from `172.16.0.0/16`, skipping any range the server's own network uses. Networks of apps already installed keep their addresses.
 - **Apps from added sources show their screenshots, and a source added from a branch link stays on that branch.** MOS keeps the screenshots a package ships from the copy it already downloads, so your browser still never contacts the source itself. Settings shows the branch an added source follows. Every added source is read again once after the update.
 
 ## [0.24.0] - 2026-12-01

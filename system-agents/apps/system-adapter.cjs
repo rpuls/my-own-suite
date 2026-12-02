@@ -3,6 +3,7 @@ const fs = require('node:fs');
 const fsp = require('node:fs/promises');
 const http = require('node:http');
 const https = require('node:https');
+const os = require('node:os');
 const path = require('node:path');
 const { packageImageTag } = require('./agent-core.cjs');
 const { appVolumeLabels, appVolumeName, OWNERSHIP_LABELS } = require('../../infrastructure/persistent-state.cjs');
@@ -32,6 +33,10 @@ const DOCKER_BINARY = process.env.MOS_DOCKER_BINARY || '/usr/bin/docker';
 // diagnose a crash loop and small enough that fifty containers cannot fill a
 // modest disk.
 const CONTAINER_LOG_ARGS = ['--log-opt', 'max-size=10m', '--log-opt', 'max-file=3'];
+// Left to choose, Docker gives each network a /16 or /20 from a list of about 31,
+// so a server ran out at roughly thirty apps. A /24 from 172.16/16, which
+// Docker's default pools leave out, fits 256.
+const PACKAGE_SUBNETS = Array.from({ length: 256 }, (_, index) => `172.16.${index}.0/24`);
 // A running app is waited for, because a first start or an update can run every database
 // migration it has (Paperless-ngx needed 99 s on a CI runner); only one that hangs waits it out.
 const HEALTH_TIMEOUT_MS = 15 * 60_000;
@@ -187,6 +192,24 @@ async function applyAgentGroup(root, gid) {
 
 function exec(file, args, options = {}) {
   return runCommand(file, args, options);
+}
+
+function parseCidr(cidr) {
+  const [address, bits] = cidr.split('/');
+  const size = 2 ** (32 - Number(bits));
+  const value = address.split('.').reduce((total, octet) => total * 256 + Number(octet), 0);
+  const start = value - (value % size);
+  return { end: start + size - 1, start };
+}
+
+function rangesOverlap(left, right) {
+  return left.start <= right.end && right.start <= left.end;
+}
+
+function hostIpv4Ranges() {
+  return Object.values(os.networkInterfaces()).flat()
+    .filter((entry) => entry && entry.family === 'IPv4' && !entry.internal && entry.cidr)
+    .map((entry) => parseCidr(entry.cidr));
 }
 
 async function atomicWrite(target, content, mode = 0o644) {
@@ -692,6 +715,27 @@ class SystemAppAdapter {
     return `mos-app-${packageId}`;
   }
 
+  // Docker refuses a subnet another network holds, so that refusal moves on to the
+  // next one. The host's own ranges are skipped first: Docker does not check them,
+  // and a network over the LAN would cut the server off from it.
+  async ensurePackageNetwork(networkName) {
+    const exists = await this.executeCapture(this.dockerBinary, ['network', 'inspect', '--format', '{{.Name}}', networkName], { timeoutMs: 30000 }).then(() => true, () => false);
+    if (exists) return;
+    const hostRanges = hostIpv4Ranges();
+    for (const subnet of PACKAGE_SUBNETS) {
+      if (hostRanges.some((range) => rangesOverlap(range, parseCidr(subnet)))) continue;
+      try {
+        await this.execute(this.dockerBinary, ['network', 'create', '--subnet', subnet, networkName], { timeoutMs: 30000 });
+        return;
+      } catch (error) {
+        const output = String(error?.output || error?.message || '');
+        if (/already exists/iu.test(output)) return;
+        if (!/pool overlaps/iu.test(output)) throw error;
+      }
+    }
+    throw new Error(`Every address range MOS gives app networks is taken, so ${networkName} could not be created.`);
+  }
+
   async snapshotAppPackage({ instanceId, packageDigest, packageId }) {
     const source = path.join(this.appsRoot, packageId);
     const instanceRoot = path.join(this.appPackageRoot, instanceId);
@@ -855,7 +899,7 @@ class SystemAppAdapter {
   async startPackageContainers({ instanceId, packageDigest, packageId, packageVersion, services, sourceRevision }) {
     const serviceCount = services.length;
     const networkName = this.networkName(packageId);
-    await this.execute(this.dockerBinary, ['network', 'create', networkName], { timeoutMs: 30000 }).catch(() => {});
+    await this.ensurePackageNetwork(networkName);
     await this.ensureAppVolumes({ instanceId, packageId, services });
     const mounts = await this.containerMountArgs(packageId, services);
     for (const service of services) {
@@ -1186,7 +1230,8 @@ class SystemAppAdapter {
       activity = STAGE_ACTIVITY.run;
       await this.removePackageContainers({ packageId, serviceIds: services.map((service) => service.id), serviceCount });
       const networkName = this.networkName(packageId);
-      await this.execute(this.dockerBinary, ['network', 'create', networkName], { timeoutMs: 30000 }).catch(() => {});
+      activity = `docker network create for ${networkName}`;
+      await this.ensurePackageNetwork(networkName);
 
       await this.ensureAppVolumes({ instanceId, packageId, services });
       for (const service of services) {
@@ -1381,7 +1426,7 @@ class SystemAppAdapter {
     ];
     let activity = `docker network create for ${networkName}`;
     try {
-      await this.execute(this.dockerBinary, ['network', 'create', networkName], { timeoutMs: 30000 }).catch(() => {});
+      await this.ensurePackageNetwork(networkName);
       activity = `docker network inspect for ${networkName}`;
       const attached = await this.networkMembers(networkName);
       for (const [packageId, serviceId, serviceCount] of members) {
