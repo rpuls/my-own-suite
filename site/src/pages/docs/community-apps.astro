@@ -18,6 +18,9 @@ const newEntryTemplate = `---
 title: Your App
 description: One or two plain sentences on what it does for the person running it.
 repo: https://github.com/you/your-app
+# Optional: remove the # to link your site or a live demo.
+# website: https://your-app.example
+# demo: https://demo.your-app.example
 ---
 `
 const addYourAppUrl = `https://github.com/rpuls/my-own-suite/new/main/site/src/content/community-apps?filename=your-app.md&value=${encodeURIComponent(newEntryTemplate)}`
@@ -56,6 +59,13 @@ const addYourAppUrl = `https://github.com/rpuls/my-own-suite/new/main/site/src/c
       {apps.map((app) => (
         <li class="community-app" id={app.id}>
           <a class="community-app-title" href={`#${app.id}`}>{app.data.title}</a>: {app.data.description}
+          {(app.data.website || app.data.demo) && (
+            <span class="community-app-links">
+              {app.data.website && <a href={app.data.website}>Website</a>}
+              {app.data.website && app.data.demo && ' · '}
+              {app.data.demo && <a href={app.data.demo}>Live demo</a>}
+            </span>
+          )}
           <span class="community-app-install">
             Paste <code>{app.data.repo}</code>
             {app.data.package && (

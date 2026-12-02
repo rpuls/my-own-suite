@@ -270,6 +270,12 @@ starlight-toc nav a[aria-current='true'] {
   text-decoration: none;
 }
 
+.community-app-links {
+  display: block;
+  font-size: var(--sl-text-sm);
+  font-weight: 600;
+}
+
 .community-app-install {
   display: block;
   font-size: var(--sl-text-sm);
