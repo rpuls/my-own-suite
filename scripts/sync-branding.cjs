@@ -9,6 +9,7 @@ const canonicalMarkPath = path.join(canonicalDir, 'my-own-suite-mark.png');
 const canonicalMarkSvgPath = path.join(canonicalDir, 'my-own-suite-mark.svg');
 const canonicalFaviconsDir = path.join(canonicalDir, 'favicons');
 const canonicalFontsDir = path.join(canonicalDir, 'fonts');
+const canonicalBadgesDir = path.join(canonicalDir, 'badges');
 const canonicalStylesPath = path.join(canonicalDir, 'styles', 'mos.css');
 const wallpaperTemplatePath = path.join(canonicalDir, 'mos-wallpaper.template.svg');
 const wallpaperPath = path.join(canonicalDir, 'mos-wallpaper.svg');
@@ -243,6 +244,7 @@ function syncBranding() {
   syncDirectory(canonicalFaviconsDir, destinations.sitePublicBrand);
   syncDirectory(canonicalFaviconsDir, destinations.suitePublicBrand);
   syncDirectory(canonicalFontsDir, path.join(destinations.sitePublicBrand, 'fonts'));
+  syncDirectory(canonicalBadgesDir, path.join(destinations.sitePublicBrand, 'badges'));
   syncDirectory(canonicalFontsDir, path.join(destinations.suitePublicBrand, 'fonts'));
 
   writeGeneratedCss(canonicalStylesPath, destinations.siteGeneratedCss);
