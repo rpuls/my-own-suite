@@ -362,6 +362,8 @@ export function AppsScreen({ owner }: { owner: Owner }) {
     {error ? <Notice title="Apps unavailable" variant="error"><p>{error}</p></Notice> : null}
     {loading && !externalUrl ? <p className="suite-meta">Loading app catalog...</p> : null}
 
+    {/* site/src/components/InstallOnMos.astro animates this paste → results → Add this source flow for
+        the public community apps page; change its labels and steps with this section so the two never drift. */}
     {externalUrl ? <div className="suite-app-catalog-sections">
       <section className="suite-app-catalog-section">
         <div className="suite-app-section-heading">

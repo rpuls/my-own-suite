@@ -14,6 +14,7 @@ function ExternalAppIcon({ card, large = false }: { card: ExternalCard; large?: 
   </span>;
 }
 
+// Drawn again in site/src/components/InstallOnMos.astro, the public install walkthrough: keep the two alike.
 export function ExternalAppCard({ card, onOpen }: { card: ExternalCard; onOpen: () => void }) {
   const broken = card.packageErrors.length > 0;
   return <article className="suite-app-card is-external">
