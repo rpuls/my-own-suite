@@ -86,7 +86,11 @@ export default defineConfig({
         },
         {
           label: 'Apps',
-          items: [{ label: 'App catalog', link: '/docs/apps/' }, ...appSidebarLinks]
+          items: [
+            { label: 'App catalog', link: '/docs/apps/' },
+            { label: 'Community apps', link: '/docs/community-apps/' },
+            ...appSidebarLinks
+          ]
         },
         {
           label: 'Under the hood',

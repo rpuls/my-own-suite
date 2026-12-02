@@ -249,6 +249,56 @@ starlight-toc nav a[aria-current='true'] {
   font-weight: 600;
 }
 
+/* --- Community apps list ------------------------------------------- */
+
+.sl-markdown-content .community-app + .community-app {
+  margin-top: 0.75rem;
+}
+
+.community-app {
+  scroll-margin-top: calc(var(--sl-nav-height) + 1rem);
+}
+
+.community-app:target {
+  background: var(--mos-color-accent-soft);
+  border-radius: var(--mos-radius-sm, 6px);
+}
+
+.community-app-title {
+  font-weight: 700;
+  color: var(--sl-color-white);
+  text-decoration: none;
+}
+
+.community-app-install {
+  display: block;
+  font-size: var(--sl-text-sm);
+  color: var(--sl-color-gray-2);
+  overflow-wrap: anywhere;
+}
+
+.community-app-how {
+  margin-top: 0.35rem;
+  padding: 0.3rem 0.75rem;
+  border: 1px solid var(--mos-color-accent-border);
+  border-radius: 999px;
+  background: var(--mos-color-accent-soft);
+  color: var(--sl-color-white);
+  font: inherit;
+  font-size: var(--sl-text-sm);
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.community-app-how:hover {
+  border-color: var(--mos-color-accent);
+}
+
+.community-badge-snippet {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
 /* The public license page renders the canonical root LICENSE verbatim.
    Keep long legal lines readable on small screens without restyling code
    samples across the rest of the documentation. */

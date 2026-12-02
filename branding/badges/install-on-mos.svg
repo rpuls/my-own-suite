@@ -1,0 +1,28 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="171" height="20" role="img" aria-label="Install on My Own Suite">
+  <title>Install on My Own Suite</title>
+  <linearGradient id="shine" x2="0" y2="100%">
+    <stop offset="0" stop-color="#bbb" stop-opacity=".1"/>
+    <stop offset="1" stop-opacity=".1"/>
+  </linearGradient>
+  <clipPath id="round">
+    <rect width="171" height="20" rx="3" fill="#fff"/>
+  </clipPath>
+  <g clip-path="url(#round)">
+    <rect width="66" height="20" fill="#061526"/>
+    <rect x="66" width="105" height="20" fill="#28bc84"/>
+    <rect width="171" height="20" fill="url(#shine)"/>
+  </g>
+  <g font-family="Verdana,Geneva,DejaVu Sans,sans-serif" font-size="11" text-rendering="geometricPrecision">
+    <text x="6" y="14" fill="#eef4ff" textLength="54" lengthAdjust="spacingAndGlyphs">install on</text>
+    <text x="87" y="14" fill="#062016" font-weight="bold" textLength="78" lengthAdjust="spacingAndGlyphs">My Own Suite</text>
+  </g>
+  <g transform="translate(71 4) scale(.12)" fill="none">
+    <path d="M50 36V24M50 64V76M36 50H24M64 50H76M36 36L26 26M64 36L74 26M36 64L26 74M64 64L74 74" stroke="#062016" stroke-width="8" stroke-linecap="round"/>
+    <g fill="#062016">
+      <circle cx="18" cy="18" r="13"/><circle cx="50" cy="16" r="13"/><circle cx="82" cy="18" r="13"/>
+      <circle cx="16" cy="50" r="13"/><circle cx="84" cy="50" r="13"/>
+      <circle cx="18" cy="82" r="13"/><circle cx="50" cy="84" r="13"/><circle cx="82" cy="82" r="13"/>
+    </g>
+    <rect x="37" y="37" width="26" height="26" rx="3" stroke="#062016" stroke-width="8"/>
+  </g>
+</svg>

@@ -39,6 +39,8 @@ When two installed apps can work together, the Apps screen offers a **connect** 
 
 If the catalog doesn't have what you want, paste a GitHub repository URL into the Apps search. MOS fetches it, checks it, and shows you what it publishes before anything is installed — each app, and what it's asking for: which web addresses, which storage, which other apps it wants to reach, all in plain language.
 
+[Community apps](/docs/community-apps/) lists open-source apps that already publish a package this way.
+
 A repository can publish **one app or a whole catalog of them**. That second shape is the useful one for anything niche: someone can curate a collection of lesser-known apps for people who want them, and you can keep a private collection of your own small services in a single repository instead of one repository per service.
 
 ### You found an app on GitHub. Now what?

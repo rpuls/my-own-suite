@@ -1,0 +1,100 @@
+---
+import StarlightPage from '@astrojs/starlight/components/StarlightPage.astro'
+import { getCollection } from 'astro:content'
+import InstallOnMos from '../../components/InstallOnMos.astro'
+
+const ANCHOR = /^[a-z0-9]+(-[a-z0-9]+)*$/
+const apps = (await getCollection('communityApps')).sort((a, b) => a.data.title.localeCompare(b.data.title))
+for (const app of apps) {
+  if (!ANCHOR.test(app.id)) throw new Error(`community-apps/${app.id}.md: name the file in lowercase words joined by dashes`)
+}
+
+const repositoryName = (repo: string) => new URL(repo).pathname.split('/').slice(1, 3).join('/')
+
+const badgeUrl = 'https://myownsuite.org/brand/badges/install-on-mos.svg'
+const badgeSnippet = `[![Install on My Own Suite](${badgeUrl})](https://myownsuite.org/docs/community-apps/#your-app)`
+const contributingUrl = 'https://github.com/rpuls/my-own-suite/blob/main/CONTRIBUTING.md#list-your-app-on-myownsuiteorg'
+const newEntryTemplate = `---
+title: Your App
+description: One or two plain sentences on what it does for the person running it.
+repo: https://github.com/you/your-app
+---
+`
+const addYourAppUrl = `https://github.com/rpuls/my-own-suite/new/main/site/src/content/community-apps?filename=your-app.md&value=${encodeURIComponent(newEntryTemplate)}`
+---
+
+<StarlightPage
+  frontmatter={{
+    title: 'Community apps',
+    description:
+      'Open-source apps that install on My Own Suite straight from their own GitHub repository, and how to get your own open-source app listed.'
+  }}
+  headings={[
+    { depth: 2, slug: 'apps', text: 'Apps' },
+    { depth: 2, slug: 'get-listed', text: 'How to get your app listed here' },
+    { depth: 3, slug: 'does-your-app-qualify', text: 'Does your app qualify?' },
+    { depth: 3, slug: 'how-to-submit', text: 'How to submit' }
+  ]}
+>
+  <p>
+    These open-source apps publish their own MOS package. To install one, copy its repository
+    address and paste it into the Apps search in Suite Manager. MOS shows what the app asks for
+    before anything is installed. New to this? Follow the <a href="/docs/guides/apps/#bringing-your-own-apps">step-by-step guide</a>.
+  </p>
+  <p>
+    Community apps are not part of the <a href="/docs/apps/">official catalog</a>. MOS labels them
+    External · Unverified, runs them with fewer permissions than catalog apps, and has not given them
+    the privacy assessment every catalog app gets. A listing means the package installed when it was
+    reviewed, not that MOS vouches for the app. <a href="/docs/guides/apps/#what-mos-does-and-doesnt-vouch-for">What that means for you</a>.
+  </p>
+
+  <h2 id="apps">Apps</h2>
+  {apps.length === 0 ? (
+    <p>No apps are listed yet. Yours could be the first.</p>
+  ) : (
+    <ul class="community-app-list">
+      {apps.map((app) => (
+        <li class="community-app" id={app.id}>
+          <a class="community-app-title" href={`#${app.id}`}>{app.data.title}</a>: {app.data.description}
+          <span class="community-app-install">
+            Paste <code>{app.data.repo}</code>
+            {app.data.package && (
+              <> · from the <a href={app.data.repo} rel="noopener">{repositoryName(app.data.repo)}</a> collection</>
+            )}
+          </span>
+          <button class="community-app-how" type="button" data-install-app={app.id}>How to install on MOS</button>
+        </li>
+      ))}
+    </ul>
+    <p>
+      Some apps come from a collection: one repository that publishes several apps. Pasting a collection's
+      address shows every app in it, and you pick the one to install.
+    </p>
+  )}
+
+  <h2 id="get-listed">How to get your app listed here</h2>
+  <p>
+    If you build an open-source app that people run on their own servers, this page is a place for MOS
+    owners to find it. Listing is free and takes one pull request. It is also optional: any repository
+    with a MOS package installs from its URL whether it is listed here or not.
+  </p>
+
+  <h3 id="does-your-app-qualify">Does your app qualify?</h3>
+  <ul>
+    <li>It is open source, under a license the <a href="https://opensource.org/licenses" rel="noopener">Open Source Initiative</a> approves.</li>
+    <li>Its public GitHub repository carries a MOS package in <code>.mos/</code> that installs on the current MOS release. The <a href="https://github.com/rpuls/MOS-external-app-example" rel="noopener">example repository</a> shows the format, and the MOS plugin for Claude Code writes a package for you.</li>
+    <li>After installing, it works with the setup MOS shows. Nobody has to open a terminal on their server.</li>
+    <li>It is your app, or you package it with its maintainers' blessing.</li>
+  </ul>
+
+  <h3 id="how-to-submit">How to submit</h3>
+  <ol>
+    <li>Test your package: paste your repository URL into the Apps search on a MOS server, install it, and use it.</li>
+    <li><a href={addYourAppUrl} rel="noopener">Add your app</a>: GitHub opens a new file in <code>site/src/content/community-apps/</code> with the three fields to fill in. Name the file after your app in lowercase words joined by dashes. <a href={contributingUrl} rel="noopener">The details are in CONTRIBUTING.md</a>.</li>
+    <li>Open the pull request. Once it is merged, your app appears on this page, and you get a badge for your README that links straight to it:</li>
+  </ol>
+  <p><img src="/brand/badges/install-on-mos.svg" alt="Install on My Own Suite" width="171" height="20" /></p>
+  <pre class="community-badge-snippet"><code>{badgeSnippet}</code></pre>
+  <p>Replace <code>your-app</code> with your file's name.</p>
+  <InstallOnMos apps={apps.map((app) => ({ id: app.id, ...app.data }))} />
+</StarlightPage>

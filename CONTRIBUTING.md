@@ -29,7 +29,38 @@ Please scrub secrets before pasting: API tokens, passwords, and the one-time own
 
 **App packages.** Adding an app to the catalog means writing a package under `apps/<app>/` — a manifest, a Dockerfile pinned to an image digest, and a README. Every catalog app also needs a completed privacy posture review before it ships. Read [`apps/README.md`](./apps/README.md) first, and open an issue to discuss the app before building the package.
 
+**Your own open-source app.** You do not need the catalog to reach MOS owners: put a MOS package in your own repository and list it on the community apps page. See [List your app on myownsuite.org](#list-your-app-on-myownsuiteorg).
+
 **Code.** Suite Manager (control plane), the host agents, and the installers are all open. Start with an issue so nobody duplicates work.
+
+## List your app on myownsuite.org
+
+The [community apps page](https://myownsuite.org/docs/community-apps/) lists open-source apps that publish their own MOS package, so owners can find them and install them by pasting the repository address into Suite Manager. Getting listed takes one pull request.
+
+**Before you submit,** check that your app qualifies (the page lists the rules) and that the package installs: paste your repository URL into the Apps search on a MOS server, install it, and use it. The [example repository](https://github.com/rpuls/MOS-external-app-example) documents the package format.
+
+**Add one file** at `site/src/content/community-apps/<your-app>.md`, named in lowercase words joined by dashes. The name becomes your app's link on the page, `myownsuite.org/docs/community-apps/#<your-app>`.
+
+```markdown
+---
+title: Your App
+description: One or two plain sentences on what it does for the person running it.
+repo: https://github.com/you/your-app
+---
+```
+
+- `title`: your app's name, up to 60 characters.
+- `description`: what it does for the person running it, 20 to 300 characters, without marketing language.
+- `repo`: the public GitHub repository that holds the `.mos/` package. Add `/tree/<branch>` only if the package is not on the default branch.
+- `package`: only for a collection, a repository that publishes several apps from `.mos/<id>/`. Set it to the app's folder name. Each app in a collection gets its own file.
+
+Open the pull request against `main`, so your listing goes live as soon as it is merged. The "Add your app" link on the page does all of this in GitHub's editor. The site build refuses a file with a missing or malformed field.
+
+**After the merge,** put the badge in your README. It links owners straight to your entry:
+
+```markdown
+[![Install on My Own Suite](https://myownsuite.org/brand/badges/install-on-mos.svg)](https://myownsuite.org/docs/community-apps/#your-app)
+```
 
 ## Working in this repository
 
