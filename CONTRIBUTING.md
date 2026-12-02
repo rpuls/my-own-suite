@@ -46,6 +46,8 @@ The [community apps page](https://myownsuite.org/docs/community-apps/) lists ope
 title: Your App
 description: One or two plain sentences on what it does for the person running it.
 repo: https://github.com/you/your-app
+website: https://your-app.example
+demo: https://demo.your-app.example
 ---
 ```
 
@@ -53,6 +55,7 @@ repo: https://github.com/you/your-app
 - `description`: what it does for the person running it, 20 to 300 characters, without marketing language.
 - `repo`: the public GitHub repository that holds the `.mos/` package. Add `/tree/<branch>` only if the package is not on the default branch.
 - `package`: only for a collection, a repository that publishes several apps from `.mos/<id>/`. Set it to the app's folder name. Each app in a collection gets its own file.
+- `website` and `demo`: optional. Your project's own site and a live demo people can try, both `https://`. The page links to them under your app's description. If MOS is useful to your project, a link back from your site helps other people find it too.
 
 Open the pull request against `main`, so your listing goes live as soon as it is merged. The "Add your app" link on the page does all of this in GitHub's editor. The site build refuses a file with a missing or malformed field.
 
