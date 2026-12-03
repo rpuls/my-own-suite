@@ -151,6 +151,10 @@ const { renderBootstrapPlan } = require('../../scripts/installers/bootstrap-cont
 //
 // Moved 2026-11-30, all four: the apt line gained cifs-utils and exfatprogs, which the
 // reconciler already installed, and two units LimitCORE=0. No `echo` line changed.
+//
+// Moved again the same day, all four: Dependabot repinned the caddy:2.11.9-builder image
+// digest, which the installer's `docker image rm` line names. That one line; no
+// `echo` line changed.
 
 function digest(value) {
   return crypto.createHash('sha256').update(value, 'utf8').digest('hex');
@@ -158,19 +162,19 @@ function digest(value) {
 
 const lockedRenderings = [
   {
-    digest: '7ae1b86c31cf2b7c0cfef96ba06dc69addf1835e81b947558ef7bb1188630e95',
+    digest: '41865bda81876fdbc5fa86c5f1977ab425b8e64984de9fb92f39cfcb95b7dfe6',
     input: { frontDoor: 'public-vps', publicIpv4: '203.0.113.10' },
     name: 'the public VPS one-line installer',
     output: 'sshBootstrap',
   },
   {
-    digest: 'f103052c74836cc37dda4011879a0145b03229fd8c2e5534a9ade3feb3f8afc5',
+    digest: 'ef53121abf3b775ef5d0d6cb8addb26769b58615da843b7880d00b5954c177ba',
     input: { frontDoor: 'public-vps', publicIpv4: '203.0.113.10' },
     name: 'the public VPS cloud-init payload',
     output: 'cloudInit',
   },
   {
-    digest: '0ceb1aff704d48fa853e4111f21ea65aea394350cef64bc583fea9297c9c11f4',
+    digest: 'b7e407fd59c6beba8996514432e39b68adeb6275726b5a2a9fbae9f49e8c6d5d',
     input: { frontDoor: 'cloud-init', publicIpv4: '203.0.113.10' },
     name: 'the cloud-init front door',
     output: 'cloudInit',
@@ -182,7 +186,7 @@ const lockedRenderings = [
     // and for its install id; nothing the installer prints changed either time.
     // All four moved for the drive coldplug at the end of the bootstrap, and for the
     // unavailable page's light theme; neither prints anything.
-    digest: '853bbc33189213ebca2384c3a0a7254d722c8cdb4b59a5aa7fef21e57d7db1fb',
+    digest: 'a33ee0af4930be5c8baf68a829f279bc67c080d4725acece3161fece449f84fb',
     input: {},
     name: 'the default SSH bootstrap',
     output: 'sshBootstrap',
