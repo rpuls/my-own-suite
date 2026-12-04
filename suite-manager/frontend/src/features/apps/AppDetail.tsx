@@ -148,6 +148,7 @@ export function AppDetail({
   onInstall,
   onLifecycle,
   onConnect,
+  onRevokeStorage,
   onGuideStatus,
   onSelect,
   onUpdated,
@@ -164,6 +165,7 @@ export function AppDetail({
   onInstall: (app: AppPackageSummary, options?: { account?: { password: string }; config?: Record<string, string>; drive?: string | null; showOnHomepage?: boolean }) => void;
   onLifecycle: (app: AppPackageSummary, action: 'enable' | 'restart' | 'stop' | 'uninstall') => void;
   onConnect: (connection: NonNullable<AppPackageSummary['compatibility']>['connections'][number]) => void;
+  onRevokeStorage: (id: string) => void;
   onGuideStatus: (app: AppPackageSummary, status: 'viewed' | 'completed' | 'skipped') => void;
   onSelect: (app: AppPackageSummary) => void;
   onUpdated: () => Promise<void>;
@@ -582,10 +584,12 @@ export function AppDetail({
                 <div className="suite-app-connection-copy">
                   <strong>{connection.title}</strong>
                   <small>{connection.provider.name} - {status}</small>
+                  {connection.storage ? <small>{connection.storage.description}</small> : null}
                 </div>
                 <button className="mos-btn mos-btn-primary" disabled={!connection.ready || busy || installing} onClick={() => onConnect(connection)} type="button">
                   {busy ? 'Connecting...' : connection.ready ? connection.actionLabel : 'Unavailable'}
                 </button>
+                {connection.storage?.grantId ? <button className="mos-btn mos-btn-secondary" disabled={Boolean(connectingId) || installing} onClick={() => onRevokeStorage(connection.storage!.grantId!)} type="button">Stop sharing</button> : null}
               </article>;
             })}
           </div>

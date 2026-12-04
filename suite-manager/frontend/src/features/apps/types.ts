@@ -109,6 +109,7 @@ export type AppPackageSummary = {
       relationship: { id: string; lastErrorCode: string | null; status: string; updatedAt: string } | null;
       slotId: string;
       title: string;
+      storage?: {grantId: string | null; description: string};
     }>;
     missingUsefulPeers: Array<{ message: string; type: string }>;
   };

@@ -16,6 +16,7 @@ const { COMMAND_TIMEOUT_MS, accountOf, aiTokenCommandsOf, parseAccountAnswer, pa
 const { CodedError } = require('../../shared/coded-error.cjs');
 const { PausedPages, pausedByDrives } = require('./paused-pages.cjs');
 const { AppStorage, STORAGE_DRIVE_LABEL, StorageError } = require('./storage.cjs');
+const { SharedStorage } = require('./shared-storage.cjs');
 
 const APPS_ROOT = process.env.MOS_APPS_ROOT || path.resolve(process.cwd(), 'apps');
 const APP_PACKAGE_ROOT = process.env.MOS_APP_PACKAGE_ROOT || '/var/lib/mos/app-packages';
@@ -408,6 +409,7 @@ class SystemAppAdapter {
     probeAddress: probe = probeAddress,
     routesPath = APP_ROUTES_PATH,
     runtimeDir,
+    sharedMountRoot = '/run/mos-shared-storage',
     storage,
     waitForReady = waitForHttp,
   } = {}) {
@@ -439,6 +441,14 @@ class SystemAppAdapter {
       runtimeDir,
     });
     this.waitForReady = waitForReady;
+    this.sharedMountRoot = sharedMountRoot;
+    this.sharedStorage = new SharedStorage({
+      registryPath: path.join(path.dirname(appPackageRoot), 'shared-storage-grants.json'),
+      storage: this.storage,
+      snapshotFor: async ({instanceId, packageId, packageDigest}) => verifySnapshotIdentity(path.join(this.appPackageRoot, instanceId, 'installed'), {packageId, expectedDigest: packageDigest}),
+      stopConsumer: (identity, serviceIds) => this.stopAppService({...identity, serviceIds}),
+      removeMount: id => this.removeSharedMount(id),
+    });
   }
 
   // A drive that appeared: mounted again if an app keeps folders on it, and the
@@ -582,12 +592,38 @@ class SystemAppAdapter {
   // what this apply mounts, so a rolled-back drive change lets go of its drive.
   // Only a folder the package declares written is bound read-write, and only its
   // service joins the group that may write to a drive.
-  async containerMountArgs(packageId, services) {
+  async removeSharedMount(id) {
+    if (!/^[a-f0-9]{64}$/u.test(id)) throw new Error('INVALID_STORAGE_GRANT');
+    const target = path.join(this.sharedMountRoot, id);
+    const mounted = await this.execute('mountpoint', ['--quiet', target], {timeoutMs: 10000}).then(() => true, () => false);
+    if (mounted) await this.execute('umount', [target], {timeoutMs: 10000});
+    await fsp.rmdir(target).catch(error => { if (!['ENOENT', 'ENOTEMPTY'].includes(error.code)) throw error; });
+  }
+
+  async stageSharedMount(mount) {
+    const target = path.join(this.sharedMountRoot, mount.id);
+    await fsp.mkdir(this.sharedMountRoot, {recursive: true, mode: 0o700});
+    const root = await fsp.lstat(this.sharedMountRoot);
+    if (!root.isDirectory() || root.uid !== process.getuid() || (root.mode & 0o022)) throw new Error('UNSAFE_STORAGE_MOUNT_ROOT');
+    const found = await fsp.stat(target).catch(() => null);
+    const source = await fsp.stat(mount.source);
+    if (found && found.dev === source.dev && found.ino === source.ino) return target;
+    await this.removeSharedMount(mount.id);
+    await fsp.mkdir(target, {mode: 0o700});
+    await this.execute('mount', ['--no-canonicalize', '--bind', mount.source, target], {timeoutMs: 10000});
+    return target;
+  }
+
+  async containerMountArgs(packageId, services, identity = null) {
     const byService = new Map();
+    const shared = identity ? await this.sharedStorage.mounts(identity, services.map(service => service.id)) : [];
+    byService.release = () => shared.release?.();
     const mountedDrives = new Set();
     const writtenDrives = new Set();
+    try {
     for (const service of services) {
       const args = [];
+      const serviceDrives = new Map();
       for (const volume of service.volumes || []) {
         const separator = String(volume).indexOf(':');
         if (separator > 0) args.push('--volume', `${appVolumeName(packageId, String(volume).slice(0, separator))}:${String(volume).slice(separator + 1)}`);
@@ -603,15 +639,28 @@ class SystemAppAdapter {
         const written = new Set(binds.filter((bind) => bind.access === 'write').map((bind) => bind.drive));
         if (written.size) args.push('--group-add', String(FOLDER_WRITERS_GID));
         for (const drive of new Set(binds.map((bind) => bind.drive))) {
-          args.push('--label', `${STORAGE_DRIVE_LABEL}.${drive}=${written.has(drive) ? 'write' : 'true'}`);
+          serviceDrives.set(drive, written.has(drive));
           mountedDrives.add(drive);
           if (written.has(drive)) writtenDrives.add(drive);
         }
       }
       byService.set(service.id, args);
+      for (const mount of shared.filter(mount => mount.service === service.id)) {
+        const source = await this.stageSharedMount(mount);
+        args.push('--mount', `type=bind,source=${source},target=${mount.path}${mount.access === 'write' ? '' : ',readonly'}`);
+        args.push('--group-add', String(mount.group));
+        serviceDrives.set(mount.driveId, serviceDrives.get(mount.driveId) || mount.access === 'write');
+        mountedDrives.add(mount.driveId);
+        if (mount.access === 'write') writtenDrives.add(mount.driveId);
+      }
+      for (const [driveId, write] of serviceDrives) args.push('--label', `${STORAGE_DRIVE_LABEL}.${driveId}=${write ? 'write' : 'true'}`);
     }
     this.storage.release(packageId, [...mountedDrives], [...writtenDrives]);
     return byService;
+    } catch (error) {
+      byService.release();
+      throw error;
+    }
   }
 
   waitUntilHealthy(runtime) {
@@ -901,7 +950,8 @@ class SystemAppAdapter {
     const networkName = this.networkName(packageId);
     await this.ensurePackageNetwork(networkName);
     await this.ensureAppVolumes({ instanceId, packageId, services });
-    const mounts = await this.containerMountArgs(packageId, services);
+    const mounts = await this.containerMountArgs(packageId, services, {packageId, instanceId, packageDigest});
+    try {
     for (const service of services) {
       await this.execute(this.dockerBinary, [
         'run', '--detach', '--name', this.containerName(packageId, service.id, serviceCount), '--restart', 'unless-stopped',
@@ -920,6 +970,7 @@ class SystemAppAdapter {
         throw error instanceof AppApplyError ? error : new AppApplyError('run', describeFailure(error, `docker run for service "${service.id}"`));
       });
     }
+    } finally { mounts.release(); }
   }
 
   // What the agent can say about why a step failed, for a failure's details.
@@ -1212,6 +1263,7 @@ class SystemAppAdapter {
     const startedAt = this.now();
     let buildSeconds = null;
     let built = false;
+    let mounts;
 
     try {
       verifySnapshotIdentity(packageDir, { errorMessage: 'PACKAGE_SNAPSHOT_MISMATCH', expectedDigest: packageDigest, packageId });
@@ -1224,7 +1276,7 @@ class SystemAppAdapter {
 
       stage = 'storage';
       activity = STAGE_ACTIVITY.storage;
-      const mounts = await this.containerMountArgs(packageId, services);
+      mounts = await this.containerMountArgs(packageId, services, {packageId, instanceId, packageDigest});
 
       stage = 'run';
       activity = STAGE_ACTIVITY.run;
@@ -1299,7 +1351,7 @@ class SystemAppAdapter {
         await this.execute('/usr/bin/systemctl', ['reload', 'caddy.service'], { timeoutMs: 10000 }).catch(() => {});
       }
       throw failure;
-    }
+    } finally { mounts?.release(); }
   }
 
   openRoutesPath(instanceId) {
@@ -1518,6 +1570,7 @@ class SystemAppAdapter {
       }
       await this.removePackageNetwork(packageId);
       this.storage.release(packageId);
+      for (const grant of this.sharedStorage.list().filter(grant => grant.consumer.instanceId === instanceId)) await this.sharedStorage.revoke(grant.id);
       for (const volume of volumes) {
         const volumeName = appVolumeName(packageId, volume);
         const exists = await this.execute(this.dockerBinary, ['volume', 'inspect', volumeName], { timeoutMs: 30000 }).then(() => true, () => false);

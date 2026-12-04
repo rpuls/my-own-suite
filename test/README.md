@@ -20,6 +20,8 @@ Local E2E covers owner setup, Customize navigation, invalid YAML, allowlisted ed
 
 ## Lab E2E: steps, paths and app modules
 
+The fork's isolated storage proof runs with `sudo env MOS_SHARED_POC_IMAGE=<digest-pinned-image> node test/e2e/shared-storage-poc.cjs`. Use only a disposable Linux Docker host with `mkfs.ntfs` and `losetup`. The image must provide `/bin/sh`, `/bin/sleep`, `cat`, `stat`, `ln` and `mv`. The proof formats only a new 512 MiB image under `.tmp`, verifies actual multi-container hardlinks, file visibility, write restrictions, restart/recreation and revocation, then removes its own containers, mounts and image. It uses native storage and snapshot verification code without a production bypass. It does not replace the running MOS build or establish full host-reboot/backup-restore readiness.
+
 The lab suite runs against a real, already-running MOS install, normally the Hyper-V lab. It never creates or destroys the VM. Start or reset the lab yourself first and wait for Suite Manager readiness. After a host PC restart, run `npm run smoke:hyperv:refresh` (Administrator terminal) first: the Default Switch subnet changes on every host boot, so the lab is unreachable until the guest IP and hosts entries are refreshed (details in `scripts/README.md`).
 
 A run is a **path**: a sequence of **steps**, each a core module in `test/e2e/modules/` or an app's own module in `apps/<id>/e2e/`. Named paths are shorthand for common sequences, and steps can be added to them or used alone:

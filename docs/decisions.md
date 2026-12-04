@@ -4,6 +4,14 @@ This file records architectural decisions that should survive beyond a single is
 
 For documentation ownership rules, see [docs/README.md](./README.md).
 
+## 2026-12-04: The Fork Proves Explicit Shared Storage Grants At The App Agent Boundary
+
+Decision: the fork's proof of concept uses provisional `shared-storage` capabilities to connect an exported MOS-managed folder or subtree to a consumer's declared service, mount path and access mode. The agent verifies both installed snapshots and records the owner's grant independently of the provider snapshot. Existing consumers keep their files after provider uninstall; a changed consumer digest requires a new approval. Revocation stops the consumer before unmounting its grant, and grants are included in authoritative backup state. Storage sharing grants no network connectivity.
+
+The agent opens each source directory without following symlinks, pins that directory until it has bound it at a root-protected staging mount, and gives Docker the stable staging path. These mounts live outside the app agent's systemd runtime directory, so an agent restart cannot clean up a live shared-data mount. Write approval prepares only the selected directory's group and mode; newly created subdirectories inherit the writer group. This extends the preceding private-folder rule rather than claiming existing files already have suitable permissions.
+
+This is a fork PoC, not a released contract. Full user-facing access management, a host reboot drill and a complete backup/restore drill remain release gates. No upstream PR or feedback request precedes the proof.
+
 ## 2026-12-01: An App May Write To Its Own Folder, Through One Group MOS Gives Only Writers
 
 Decision: A `storage` folder carries an `access` of `read` (the default) or `write` (manifest addition, MOS 0.25.0, enforced as the minimum). A `write` folder is bound read-write; every other folder stays a read-only bind. Drives and shares are mounted owned by root and by group 61000 (`FOLDER_WRITERS_GID`), group-writable (`fmask=0113,dmask=0002` on exFAT, NTFS and FAT32, `file_mode=0664,dir_mode=0775` on SMB), and only a service with a `write` folder runs with `--group-add 61000`. Containers are never run as root for this, and no file is ever chowned. An app with a `write` folder is held while its drive can only be read: the attach stops it instead of restarting it, a failed check leaves it stopped, an apply refuses to start it, its address shows the paused page, and the next attach that opens the drive read-write starts it. Packages from added sources may now declare `storage`, written folders included.

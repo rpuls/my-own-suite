@@ -262,6 +262,7 @@ function publicStorage(storage) {
 function publicCapabilityExports(exports) {
   if (!isRecord(exports)) return [];
   return Object.entries(exports).map(([id, capability]) => ({
+    ...(capability.type === 'shared-storage' ? {storage: {folder: capability.folder, subpath: capability.subpath || '', access: capability.access}} : {}),
     id,
     interfaceVersion: Number.isInteger(capability.interfaceVersion) ? capability.interfaceVersion : null,
     protocol: typeof capability.protocol === 'string' ? capability.protocol : '',
@@ -273,6 +274,7 @@ function publicCapabilityExports(exports) {
 function publicIntegrationSlots(integrations) {
   if (!isRecord(integrations)) return [];
   return Object.entries(integrations).map(([id, integration]) => ({
+    ...(integration.apply?.kind === 'shared-storage' ? {storage: {access: integration.apply.access}} : {}),
     accepts: Array.isArray(integration.accepts) ? integration.accepts.map((matcher) => ({
       interfaceVersion: Number.isInteger(matcher?.interfaceVersion) ? matcher.interfaceVersion : null,
       protocol: typeof matcher?.protocol === 'string' ? matcher.protocol : '',
