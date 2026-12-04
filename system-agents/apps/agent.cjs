@@ -71,6 +71,7 @@ adapter.sweepInterruptedPromotions()
   .then((repaired) => { if (repaired) process.stdout.write(`[mos-app-agent] repaired ${repaired} interrupted snapshot promotion(s)\n`); })
   .catch(() => {})
   .then(() => adapter.syncPausedPages())
+  .then(() => adapter.restoreSharedStorage({restart: true}).catch(() => {}))
   .then(() => void files.sweepAll())
   .then(() => serveOnSocket(server, { name: 'mos-app-agent', socketPath }))
   .then(() => {

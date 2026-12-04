@@ -23,6 +23,9 @@ test('storage declarations cannot escalate access, select host paths or overlap 
   const writer = structuredClone(consumerManifest);
   writer.integrations.files.apply.access = 'write';
   assert.throws(() => declarations(readonly, 'files', writer, 'files'), /not offered/);
+  const incompatible = structuredClone(consumerManifest);
+  incompatible.integrations.files.accepts[0].protocol = 'different-resource-kind';
+  assert.throws(() => declarations(providerManifest, 'files', incompatible, 'files'), /not compatible/);
   for (const invalid of ['../etc', '/etc', 'a/../etc', 'a//b', 'a\\b', 'a,b', 'a/./b']) assert.throws(() => subpathParts(invalid));
   const overlap = structuredClone(consumerManifest);
   overlap.resources.services.web.volumes = ['private:/data/private'];
@@ -69,7 +72,16 @@ test('approved mounts persist without a provider snapshot, bind the consumer dig
   assert.equal(shared.list()[0].source, undefined);
   manifests.delete(provider.instanceId);
   const restarted = new SharedStorage(options);
-  await assert.rejects(restarted.mounts({...consumer, packageDigest: `sha256:${'c'.repeat(64)}`}, ['web']), /changed since/);
+  const updated = {...consumer, packageDigest: `sha256:${'c'.repeat(64)}`};
+  const updatedMounts = await restarted.mounts(updated, ['web']);
+  updatedMounts.release();
+  assert.equal(restarted.list()[0].consumer.packageDigest, updated.packageDigest);
+  const expanded = structuredClone(consumerManifest);
+  expanded.integrations.files.apply.access = 'write';
+  manifests.set(consumer.instanceId, expanded);
+  await assert.rejects(restarted.mounts(updated, ['web']), /changed its file access|no longer matches/);
+  assert.throws(() => restarted.checkCandidate(updated, expanded), /Disconnect/);
+  manifests.set(consumer.instanceId, consumerManifest);
   const mounted = await restarted.mounts(consumer, ['web']);
   assert.equal(mounted[0].access, 'read');
   assert.equal(fs.realpathSync(mounted[0].source), source);

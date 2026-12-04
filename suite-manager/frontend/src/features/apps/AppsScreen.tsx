@@ -321,13 +321,16 @@ export function AppsScreen({ owner }: { owner: Owner }) {
 
   async function revokeStorage(id: string) {
     if (connectingId || installingId) return;
-    setConnectingId(`revoke:${id}`);
+    setConnectingId(`${selectedId}:revoke:${id}`);
     setInstallError('');
+    setInstallSteps([{id: 'runtime', label: 'Stopping sharing', detail: 'Stopping this app and removing its file access.', status: 'running'}]);
     try {
       await postJson('/suite-manager/api/storage/shared/revoke', {id}, 'Unable to stop sharing files.');
+      setInstallSteps(steps => setStep(steps, 'runtime', 'complete'));
       await load();
     } catch (caught) {
       setInstallError(caught instanceof Error ? caught.message : 'Unable to stop sharing files.');
+      setInstallSteps(steps => setStep(steps, 'runtime', 'failed'));
     } finally { setConnectingId(''); }
   }
 

@@ -445,7 +445,14 @@ class SystemAppAdapter {
     this.sharedStorage = new SharedStorage({
       registryPath: path.join(path.dirname(appPackageRoot), 'shared-storage-grants.json'),
       storage: this.storage,
-      snapshotFor: async ({instanceId, packageId, packageDigest}) => verifySnapshotIdentity(path.join(this.appPackageRoot, instanceId, 'installed'), {packageId, expectedDigest: packageDigest}),
+      snapshotFor: async ({instanceId, packageId, packageDigest}) => {
+        let failure;
+        for (const snapshot of ['installed', 'candidate']) {
+          try { return verifySnapshotIdentity(path.join(this.appPackageRoot, instanceId, snapshot), {packageId, expectedDigest: packageDigest}); }
+          catch (error) { failure = error; }
+        }
+        throw failure;
+      },
       stopConsumer: (identity, serviceIds) => this.stopAppService({...identity, serviceIds}),
       removeMount: id => this.removeSharedMount(id),
     });
@@ -467,6 +474,7 @@ class SystemAppAdapter {
   async reattachDrive(driveId) {
     const { readOnly } = await this.storage.attach(driveId);
     if (!this.storage.isRemembered(driveId)) return { attached: true, restarted: 0 };
+    await this.restoreSharedStorage({driveId, force: true});
     const held = readOnly ? await this.driveContainers(driveId, { writers: true }) : [];
     const containers = (await this.driveContainers(driveId)).filter((id) => !held.includes(id));
     if (held.length) await this.execute(this.dockerBinary, ['stop', ...held], { timeoutMs: 180_000 });
@@ -509,6 +517,7 @@ class SystemAppAdapter {
     const containers = await this.driveContainers(driveId);
     if (containers.length) await this.execute(this.dockerBinary, ['stop', ...containers], { timeoutMs: 180_000 });
     try {
+      for (const grant of this.sharedStorage.list().filter(grant => grant.driveId === driveId)) await this.removeSharedMount(grant.id);
       await this.storage.eject(driveId);
     } catch (error) {
       await this.reattachDrive(driveId).catch(() => {});
@@ -592,6 +601,38 @@ class SystemAppAdapter {
   // what this apply mounts, so a rolled-back drive change lets go of its drive.
   // Only a folder the package declares written is bound read-write, and only its
   // service joins the group that may write to a drive.
+  async restoreSharedStorage({driveId = null, restart = false, force = false} = {}) {
+    const grants = this.sharedStorage.list().filter(grant => grant.status === 'active' && (!driveId || grant.driveId === driveId));
+    const active = new Set(this.sharedStorage.list().filter(grant => grant.status === 'active').map(grant => grant.id));
+    const staged = await fsp.readdir(this.sharedMountRoot).catch(error => { if (error.code === 'ENOENT') return []; throw error; });
+    for (const id of staged) if (/^[a-f0-9]{64}$/u.test(id) && !active.has(id)) await this.removeSharedMount(id);
+    const consumers = new Map(grants.map(grant => [grant.consumer.instanceId, grant]));
+    const results = [];
+    for (const grant of consumers.values()) {
+      let mounts;
+      try {
+        if (this.storage.registry?.drive(grant.driveId)?.ejected) continue;
+        mounts = await this.sharedStorage.mounts(grant.consumer, grant.serviceIds);
+        for (const mount of mounts) {
+          if (force) await this.removeSharedMount(mount.id);
+          await this.stageSharedMount(mount);
+        }
+        if (restart) {
+          const output = await this.executeCapture(this.dockerBinary, ['ps', '--all', '--quiet', '--filter', `label=mos.package=${grant.consumer.packageId}`, '--filter', 'status=exited', '--filter', 'status=created'], {timeoutMs: 30000});
+          const containers = String(output).split(/\s+/u).filter(Boolean);
+          if (containers.length) await this.execute(this.dockerBinary, ['restart', ...containers], {timeoutMs: 180000});
+        }
+        results.push({instanceId: grant.consumer.instanceId, status: 'ready'});
+      } catch {
+        const output = await this.executeCapture(this.dockerBinary, ['ps', '--all', '--quiet', '--filter', `label=mos.package=${grant.consumer.packageId}`], {timeoutMs: 30000}).catch(() => '');
+        const containers = String(output).split(/\s+/u).filter(Boolean);
+        if (containers.length) await this.execute(this.dockerBinary, ['stop', ...containers], {timeoutMs: 180000}).catch(() => {});
+        results.push({instanceId: grant.consumer.instanceId, status: 'held'});
+      } finally { mounts?.release?.(); }
+    }
+    return results;
+  }
+
   async removeSharedMount(id) {
     if (!/^[a-f0-9]{64}$/u.test(id)) throw new Error('INVALID_STORAGE_GRANT');
     const target = path.join(this.sharedMountRoot, id);
@@ -927,7 +968,8 @@ class SystemAppAdapter {
     let activity = STAGE_ACTIVITY.build;
     try {
       verifySnapshotIdentity(installed, { errorMessage: 'INSTALLED_PACKAGE_CHANGED', expectedDigest: expectedInstalledDigest, packageId });
-      verifySnapshotIdentity(candidate, { errorMessage: 'CANDIDATE_PACKAGE_CHANGED', expectedDigest: candidateDigest, packageId });
+      const candidateManifest = verifySnapshotIdentity(candidate, { errorMessage: 'CANDIDATE_PACKAGE_CHANGED', expectedDigest: candidateDigest, packageId });
+      this.sharedStorage.checkCandidate({instanceId, packageId, packageDigest: candidateDigest}, candidateManifest);
       const labels = { package: packageId, 'package-version': packageVersion, 'package-digest': candidateDigest, 'source-revision': sourceRevision };
       for (const service of services) {
         await this.buildServiceImage(service, { cwd: candidate, labels }, (next) => { activity = next; });

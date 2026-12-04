@@ -99,6 +99,7 @@ export type AppPackageSummary = {
   catalogUpdate: CatalogUpdate | null;
   category: string | string[];
   compatibility?: {
+    storageGrants?: Array<{id: string; providerName: string; folderLabel: string; access: 'read' | 'write'}>;
     connectedBy: Array<{ id: string; name: string; status: string }>;
     connections: Array<{
       actionLabel: string;

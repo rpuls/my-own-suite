@@ -586,13 +586,21 @@ export function AppDetail({
                   <small>{connection.provider.name} - {status}</small>
                   {connection.storage ? <small>{connection.storage.description}</small> : null}
                 </div>
-                <button className="mos-btn mos-btn-primary" disabled={!connection.ready || busy || installing} onClick={() => onConnect(connection)} type="button">
+                <button className="mos-btn mos-btn-primary" disabled={!connection.ready || Boolean(connectingId) || installing} onClick={() => onConnect(connection)} type="button">
                   {busy ? 'Connecting...' : connection.ready ? connection.actionLabel : 'Unavailable'}
                 </button>
-                {connection.storage?.grantId ? <button className="mos-btn mos-btn-secondary" disabled={Boolean(connectingId) || installing} onClick={() => onRevokeStorage(connection.storage!.grantId!)} type="button">Stop sharing</button> : null}
               </article>;
             })}
           </div>
+        </section> : null}
+
+        {app.compatibility?.storageGrants?.length ? <section className="suite-app-section">
+          <h3>Shared files</h3>
+          <p>Stopping sharing also stops this app. Your files stay where they are.</p>
+          {app.compatibility.storageGrants.map(grant => <article className="suite-app-connection" key={grant.id}>
+            <div className="suite-app-connection-copy"><strong>{grant.folderLabel}</strong><small>{grant.access === 'write' ? 'Read and change' : 'Read only'} · {grant.providerName}</small></div>
+            <button className="mos-btn mos-btn-secondary" disabled={Boolean(connectingId) || installing} onClick={() => onRevokeStorage(grant.id)} type="button">Stop sharing</button>
+          </article>)}
         </section> : null}
 
         {app.instance ? <AiAppAccess packageId={app.id} /> : null}

@@ -48,7 +48,7 @@ const {
   writeSecretFile,
 } = require('./app-package-internals.cjs');
 const { AppOperationLimiter } = require('./app-operation-limits.cjs');
-const { declaredFolders, placeFolders } = require('./app-storage.cjs');
+const { declaredFolders, placeFolders, storageRequired } = require('./app-storage.cjs');
 const { AppUpdateService } = require('./app-update-service.cjs');
 const {
   compareSemver,
@@ -323,6 +323,7 @@ class AppPackageService {
     }
 
     const { manifest } = this.installedPackageFor(instance);
+    if (storageRequired(manifest) && !this.store.getAppInstanceFolders(instance.id).length) await this.placeFolders(manifest, null);
     // Derived here rather than taken from the caller. The caller only knows the
     // package id, and an app's web address comes from its projected route host;
     // deriving from the projection is what keeps appHost in agreement with the
@@ -563,13 +564,17 @@ class AppPackageService {
   }
 
   async connectSharedStorage({consumer, provider, providerCapabilityId, slotId, requestContext}) {
+    return this.limiter.runExclusive(consumer.packageId, () => this.limiter.runExclusive(provider.packageId, () => this.performConnectSharedStorage({consumer, provider, providerCapabilityId, slotId, requestContext})));
+  }
+
+  async performConnectSharedStorage({consumer, provider, providerCapabilityId, slotId, requestContext}) {
     const manifest = this.installedPackageFor(provider).manifest;
     const capability = manifest.exports?.[providerCapabilityId];
     const folder = this.store.getAppInstanceFolders(provider.id).find(item => item.name === capability?.folder);
     if (!folder) throw new AppPackageServiceError('APP_STORAGE_SHARING_REFUSED', 'Choose the sharing app\'s storage first.', 409);
     const identity = instance => ({packageId: instance.packageId, instanceId: instance.id, packageDigest: instance.packageDigest});
     const grant = await this.agent.connectSharedStorage({provider: identity(provider), consumer: identity(consumer), capabilityId: providerCapabilityId, slotId, driveId: folder.driveId});
-    const applied = await this.enablePackage(consumer.packageId, requestContextForPackage(consumer.packageId, requestContext));
+    const applied = await this.performEnablePackage(consumer.packageId, requestContextForPackage(consumer.packageId, requestContext));
     await this.refreshSharedStorageGrants();
     return {grant, instance: applied.instance};
   }
@@ -583,10 +588,12 @@ class AppPackageService {
     await this.refreshSharedStorageGrants();
     const grant = (this.sharedStorageGrants || []).find(item => item.id === id);
     if (!grant) throw new AppPackageServiceError('APP_STORAGE_SHARING_REFUSED', 'That file-sharing connection no longer exists.', 409);
-    await this.agent.revokeSharedStorage(id);
-    if (this.store.getAppInstanceByPackageId(grant.consumer.packageId)) await this.disablePackage(grant.consumer.packageId);
-    await this.refreshSharedStorageGrants();
-    return {status: 'revoked'};
+    return this.limiter.runExclusive(grant.consumer.packageId, async () => {
+      await this.agent.revokeSharedStorage(id);
+      if (this.store.getAppInstanceByPackageId(grant.consumer.packageId)) await this.performDisablePackage(grant.consumer.packageId);
+      await this.refreshSharedStorageGrants();
+      return {status: 'revoked'};
+    });
   }
 
   // What a connection takes from the provider for the consumer's service-env
@@ -1320,14 +1327,14 @@ class AppPackageService {
             const storage = slot.storage && exported.type === 'shared-storage' ? exported.storage : null;
             if (storage && slot.storage.access === 'write' && storage.access !== 'write') continue;
             const grant = storage ? (this.sharedStorageGrants || []).find(item => item.status === 'active' && item.consumer.instanceId === app.instance?.id && item.provider.instanceId === provider.instance?.id && item.slotId === slot.id && item.capabilityId === exported.id) : null;
-            const relationship = grant ? {id: grant.id, status: grant.consumer.packageDigest === app.instance?.packageDigest ? 'active' : 'degraded', lastErrorCode: null, updatedAt: ''} : integrations.find((item) => (
+            const relationship = grant ? {id: grant.id, status: (grant.consumerPolicyDigest && grant.consumerPolicyDigest === slot.storage?.policyDigest) || grant.consumer.packageDigest === this.store.getAppInstanceByPackageId(app.id)?.packageDigest ? 'active' : 'degraded', lastErrorCode: null, updatedAt: ''} : integrations.find((item) => (
               item.consumerInstanceId === app.instance?.id
               && item.providerInstanceId === provider.instance?.id
               && item.consumerIntegrationSlot === slot.id
               && item.providerCapabilityId === exported.id
             ));
             connections.push({
-              actionLabel: storage ? (grant ? 'Review file access' : 'Allow file access') : relationship?.status === 'active' ? 'Reconnect' : `Connect ${provider.name}`,
+              actionLabel: storage ? (grant ? 'Reconnect files' : 'Allow file access') : relationship?.status === 'active' ? 'Reconnect' : `Connect ${provider.name}`,
               ...(storage ? {storage: {grantId: grant?.id || null, description: `${slot.storage.access === 'write' ? 'Read and change' : 'Read only'}: ${[storage.folder, storage.subpath].filter(Boolean).join('/')} from ${provider.name}. Stopping sharing also stops ${app.name}.`}} : {}),
               capabilityId: exported.id,
               consumerPackageId: app.id,
@@ -1366,7 +1373,8 @@ class AppPackageService {
           })
           .filter(Boolean)
         : [];
-      return { ...app, compatibility: { connectedBy, connections, missingUsefulPeers } };
+      const storageGrants = (this.sharedStorageGrants || []).filter(grant => grant.status === 'active' && grant.consumer.instanceId === app.instance?.id).map(grant => ({id: grant.id, providerName: grant.providerName || 'Storage app', folderLabel: grant.folderLabel || 'Shared files', access: grant.access}));
+      return { ...app, compatibility: { connectedBy, connections, missingUsefulPeers, ...(storageGrants.length ? {storageGrants} : {}) } };
     });
   }
 
@@ -1461,6 +1469,19 @@ class AppPackageService {
   async installPackage(packageId, input = {}) {
     const current = this.store.getAppInstanceByPackageId(packageId);
     if (current) {
+      if (input.drive) {
+        const {manifest} = this.installedPackageFor(current);
+        const held = this.store.getAppInstanceFolders(current.id);
+        const added = await this.foldersForDrive(manifest, held, input.drive);
+        if (added.length) {
+          const at = this.now().toISOString();
+          const projections = renderInstanceProjections(manifest, this.store.getAppConfig(current.id), {folders: [...held, ...added], instanceId: current.id, packageId, integrations: this.store.getAppIntegrations(), ownerEnv: this.store.getAppEnv(current.id)});
+          this.store.transaction(() => {
+            this.store.insertAppInstanceFolders(current.id, added, at);
+            this.store.replaceAppProjections({at, instanceId: current.id, projections});
+          });
+        }
+      }
       return this.publicView(this.withGuideState(current));
     }
 

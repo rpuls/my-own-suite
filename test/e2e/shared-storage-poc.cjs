@@ -107,6 +107,14 @@ async function main() {
     checks.push('read-only-and-subtree-isolation');
     await exec(importerName, 'printf move > /data/downloads/rename.txt; before=$(stat -c %i /data/downloads/rename.txt); mv /data/downloads/rename.txt /data/media/renamed.txt; test "$before" = "$(stat -c %i /data/media/renamed.txt)"; test ! -e /data/downloads/rename.txt');
     checks.push('same-mount-rename');
+    await run('docker', ['restart', importerName]);
+    assert.equal((await exec(importerName, 'cat /data/media/movie.txt')).stdout, 'fixture');
+    checks.push('docker-restart-after-descriptor-close');
+    await agent.ejectDrive(driveId);
+    await agent.reattachDrive(driveId);
+    assert.equal((await exec(importerName, 'cat /data/media/movie.txt')).stdout, 'fixture');
+    await assert.rejects(exec(readerName, 'printf denied > /media/forbidden-after-reattach.txt'));
+    checks.push('drive-ejection-and-native-reattachment');
     fs.rmSync(path.join(instances, provider.instanceId), {recursive: true});
     await agent.stopAppService({packageId: importer.packageId, serviceIds: ['web']});
     const restarted = adapter();

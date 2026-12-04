@@ -4,6 +4,7 @@ const path = require('node:path');
 
 const { CodedError } = require('../../shared/coded-error.cjs');
 const { FOLDER_WRITERS_GID } = require('../../shared/storage-contract.cjs');
+const {storagePolicyDigest} = require('../../shared/storage-sharing.cjs');
 const { StorageRegistry } = require('../lib/storage-registry.cjs');
 const { appFolderPath } = require('./storage.cjs');
 
@@ -37,7 +38,7 @@ function declarations(provider, capabilityId, consumer, slotId) {
   if (apply.kind !== TYPE || !consumer.resources?.services?.[apply.service]
       || !/^\/[A-Za-z0-9][A-Za-z0-9_./-]*$/u.test(apply.path || '')
       || path.posix.normalize(apply.path) !== apply.path || apply.path.endsWith('/')) throw refused('The app has no valid mount for that connection.');
-  if (!slot.accepts?.some(item => item.type === TYPE && item.interfaceVersion === 1)) throw refused('These storage connections are not compatible.');
+  if (!slot.accepts?.some(item => item.type === TYPE && item.interfaceVersion === 1 && (!item.protocol || item.protocol === capability.protocol))) throw refused('These storage connections are not compatible.');
   const targets = consumer.resources.services[apply.service].volumes || [];
   const mounts = [...targets.map(value => value.split(':')[1]), ...(consumer.storage?.folders || []).filter(item => item.service === apply.service).map(item => item.path), ...Object.entries(consumer.integrations || {}).filter(([id, value]) => id !== slotId && value.apply?.kind === TYPE && value.apply.service === apply.service).map(([, value]) => value.apply.path)];
   if (mounts.some(target => target === apply.path || target.startsWith(apply.path + '/') || apply.path.startsWith(target + '/'))) throw refused('The shared mount overlaps another app mount.');
@@ -54,6 +55,15 @@ function sameIdentity(left, right) {
 }
 
 class GrantRegistry extends StorageRegistry {
+  update(change) {
+    const answer = super.update(change);
+    for (const target of [this.registryPath, path.dirname(this.registryPath)]) {
+      const descriptor = fs.openSync(target, fs.constants.O_RDONLY);
+      try { fs.fsyncSync(descriptor); } finally { fs.closeSync(descriptor); }
+    }
+    return answer;
+  }
+
   read() {
     let record;
     try { record = JSON.parse(fs.readFileSync(this.registryPath, 'utf8')); }
@@ -145,7 +155,7 @@ class SharedStorage {
     const pinned = pinDirectory(sourcePath, {create: true, writable: apply.access === 'write'});
     pinned.close();
     const id = crypto.createHash('sha256').update(`${consumer.instanceId}\n${slotId}`).digest('hex');
-    const grant = {id, provider, consumer, capabilityId, slotId, driveId, source: {packageId: provider.packageId, folder: folder.name, subpath: capability.subpath || ''}, service: apply.service, serviceIds: Object.keys(consumerManifest.resources.services), path: apply.path, access: apply.access, status: 'active'};
+    const grant = {id, provider, consumer, approvedPackageDigest: consumer.packageDigest, consumerPolicyDigest: storagePolicyDigest(consumerManifest.integrations[slotId]), providerName: providerManifest.name || 'Storage app', folderLabel: capability.title || [folder.name, capability.subpath].filter(Boolean).join('/'), capabilityId, slotId, driveId, source: {packageId: provider.packageId, folder: folder.name, subpath: capability.subpath || ''}, service: apply.service, serviceIds: Object.keys(consumerManifest.resources.services), path: apply.path, access: apply.access, status: 'active'};
     const prior = this.registry.read().grants[id];
     if (JSON.stringify(prior) !== JSON.stringify(grant)) {
       await this.stopConsumer(consumer, Object.keys(consumerManifest.resources.services));
@@ -177,9 +187,15 @@ class SharedStorage {
       if (!grants.length) { unlock(); return []; }
       const manifest = await this.snapshotFor(consumer);
       for (const grant of grants) {
-        if (!sameIdentity(grant.consumer, consumer)) throw refused('This app changed since its file access was approved. Connect it again to review access.');
+        if (!sameIdentity(grant.consumer, consumer) && (!grant.consumerPolicyDigest || grant.consumerPolicyDigest !== storagePolicyDigest(manifest.integrations?.[grant.slotId]))) throw refused('This app changed its file access. Disconnect its shared files before updating, then approve the new access.');
         const apply = manifest.integrations?.[grant.slotId]?.apply;
         if (apply?.kind !== TYPE || apply.service !== grant.service || apply.path !== grant.path || apply.access !== grant.access || !serviceIds.includes(grant.service)) throw refused('The approved mount no longer matches the installed app.');
+        if (!sameIdentity(grant.consumer, consumer)) {
+          this.registry.update(record => {
+            record.grants[grant.id].consumer = consumer;
+            record.grants[grant.id].serviceIds = Object.keys(manifest.resources.services);
+          });
+        }
         const {drive, readOnly} = await this.storage.attach(grant.driveId);
         if (readOnly && grant.access === 'write') throw refused('The shared drive is read-only, so this app stays stopped.');
         const source = appFolderPath(grant.driveId, grant.source.packageId, grant.source.folder, this.storage.mountRoot);
@@ -194,6 +210,12 @@ class SharedStorage {
       for (const mount of mounted) mount.close();
       unlock();
       throw error;
+    }
+  }
+
+  checkCandidate(consumer, manifest) {
+    for (const grant of Object.values(this.registry.read().grants).filter(grant => grant.status === 'active' && grant.consumer.instanceId === consumer.instanceId)) {
+      if (!grant.consumerPolicyDigest || grant.consumerPolicyDigest !== storagePolicyDigest(manifest.integrations?.[grant.slotId])) throw refused('Disconnect this app\'s shared files before updating its file access, then approve its new access.');
     }
   }
 }
