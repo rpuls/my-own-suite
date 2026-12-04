@@ -466,8 +466,8 @@ export function AppDetail({
             same one: an added source's app is not reviewed either way. */}
         {app.external ? <Notice title="Unverified external package" variant="warning">
           <p>{app.instance
-            ? 'You installed this app from a source you added, not the verified MOS catalog. MOS has not reviewed its code and cannot vouch for any privacy claims it makes. It runs with a restricted profile: only its own named storage and its own web addresses.'
-            : 'This app comes from a source you added, not the verified MOS catalog. MOS has not reviewed its code or checked any privacy claims. Installing it builds its Dockerfiles on your server, which runs commands the publisher wrote — with network access — before any of MOS’s runtime restrictions apply. Once running, it is restricted to its own named storage and its own web addresses.'}</p>
+            ? 'You installed this app from a source you added, not the verified MOS catalog. MOS has not reviewed its code and cannot vouch for any privacy claims it makes. Its file access is limited to its own storage and shared folders you approve.'
+            : 'This app comes from a source you added, not the verified MOS catalog. MOS has not reviewed its code or checked any privacy claims. Installing it builds its Dockerfiles on your server, which runs commands the publisher wrote — with network access — before any of MOS’s runtime restrictions apply. Once running, its file access is limited to its own storage and shared folders you approve.'}</p>
         </Notice> : null}
 
         {app.catalogUpdate?.status === 'update-available' && app.catalogUpdate.available ? <section className="suite-app-update-summary">

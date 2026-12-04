@@ -514,16 +514,22 @@ class SystemAppAdapter {
 
   // `unless-stopped` keeps them stopped across a restart until the drive returns.
   async ejectDrive(driveId) {
-    const containers = await this.driveContainers(driveId);
-    if (containers.length) await this.execute(this.dockerBinary, ['stop', ...containers], { timeoutMs: 180_000 });
+    const unlock = await this.sharedStorage.lock();
     try {
-      for (const grant of this.sharedStorage.list().filter(grant => grant.driveId === driveId)) await this.removeSharedMount(grant.id);
-      await this.storage.eject(driveId);
+      return await this.performEjectDrive(driveId);
     } catch (error) {
+      unlock();
       await this.reattachDrive(driveId).catch(() => {});
       await this.logDriveEvent(`drive ${driveId}: eject refused, apps put back: ${error.message}`);
       throw error;
-    }
+    } finally { unlock(); }
+  }
+
+  async performEjectDrive(driveId) {
+    const containers = await this.driveContainers(driveId);
+    if (containers.length) await this.execute(this.dockerBinary, ['stop', ...containers], { timeoutMs: 180_000 });
+    for (const grant of this.sharedStorage.list().filter(grant => grant.driveId === driveId)) await this.removeSharedMount(grant.id);
+    await this.storage.eject(driveId);
     await this.logDriveEvent(`drive ${driveId} ejected; stopped ${containers.length} container(s)`);
     await this.syncPausedPages();
     return { stopped: containers.length };
@@ -976,6 +982,7 @@ class SystemAppAdapter {
       }
       return { steps: ['installed-identity-verified', 'candidate-identity-verified', 'candidate-built'] };
     } catch (error) {
+      if (error?.code === 'APP_STORAGE_SHARING_REFUSED') throw error;
       const failure = new AppApplyError('build', describeFailure(error, activity));
       failure.code = ['INSTALLED_PACKAGE_CHANGED', 'CANDIDATE_PACKAGE_CHANGED'].includes(error?.message) ? 'APP_UPDATE_IDENTITY_CHANGED' : failure.code;
       failure.statusCode = failure.code === 'APP_UPDATE_IDENTITY_CHANGED' ? 409 : failure.statusCode;

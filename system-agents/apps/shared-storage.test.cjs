@@ -52,6 +52,8 @@ test('approved mounts persist without a provider snapshot, bind the consumer dig
   fs.mkdirSync(source, {recursive: true});
   const manifests = new Map([[provider.instanceId, providerManifest], [consumer.instanceId, consumerManifest]]);
   const stopped = [];
+  let failCleanup = false;
+  let cleanupAttempts = 0;
   const options = {
     registryPath: path.join(root, 'grants.json'),
     storage: {
@@ -62,6 +64,10 @@ test('approved mounts persist without a provider snapshot, bind the consumer dig
     },
     snapshotFor: async identity => { if (!manifests.has(identity.instanceId)) throw Error('missing snapshot'); return manifests.get(identity.instanceId); },
     stopConsumer: async identity => stopped.push(identity.instanceId),
+    removeMount: async () => {
+      cleanupAttempts++;
+      if (failCleanup) { failCleanup = false; throw Error('temporary unmount failure'); }
+    },
   };
   const shared = new SharedStorage(options);
   await assert.rejects(shared.connect({provider, consumer, capabilityId: 'files', slotId: 'files', driveId: 'ABCD-1234', hostPath: '/etc'}), /Only declared/);
@@ -93,6 +99,11 @@ test('approved mounts persist without a provider snapshot, bind the consumer dig
   await revocation;
   assert.deepEqual(await restarted.mounts(consumer, ['web']), []);
   assert.ok(fs.existsSync(source));
+  failCleanup = true;
+  const beforeRetry = cleanupAttempts;
+  await assert.rejects(restarted.revoke(grant.id), /temporary unmount failure/);
+  await restarted.revoke(grant.id);
+  assert.equal(cleanupAttempts, beforeRetry + 2, 'revoked grants still retry a failed mount cleanup');
   await assert.rejects(shared.connect({provider, consumer, capabilityId: 'files', slotId: 'files', driveId: 'ABCD-1234'}), /missing snapshot/);
 });
 

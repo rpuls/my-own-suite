@@ -10,7 +10,7 @@ Decision: the fork's proof of concept uses provisional `shared-storage` capabili
 
 The agent opens each source directory without following symlinks, pins that directory until it has bound it at a root-protected staging mount, and gives Docker the stable staging path. These mounts live outside the app agent's systemd runtime directory, so an agent restart cannot clean up a live shared-data mount. Write approval prepares only the selected directory's group and mode; newly created subdirectories inherit the writer group. This extends the preceding private-folder rule rather than claiming existing files already have suitable permissions.
 
-This is a fork PoC, not a released contract. Full user-facing access management, a host reboot drill and a complete backup/restore drill remain release gates. No upstream PR or feedback request precedes the proof.
+This remains a fork PoC, not a released contract. The native owner controls and NTFS lab qualification cover approval/revocation, independent package updates, provider uninstall, actual agent and host restarts, drive reattachment, and a complete native backup/restore. The restored approvals and hardlinks were verified; bulk files created after the checkpoint remained untouched. Other storage backends still need equivalent qualification before a release claims them. See `test/README.md` for the proof's scope.
 
 ## 2026-12-01: An App May Write To Its Own Folder, Through One Group MOS Gives Only Writers
 

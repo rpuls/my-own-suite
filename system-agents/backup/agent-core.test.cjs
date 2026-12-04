@@ -365,6 +365,32 @@ function archiveNamesOf(w) {
 }
 function snapshotFileOf(w, snapshotId) { return path.join(repositoryOf(w), 'snapshots', `${snapshotId}.json`); }
 
+test('restoring shared file authority replaces later approvals and clears approvals absent from an older backup', async () => {
+  const w = await world();
+  await w.installApp(STIRLING);
+  const core = w.core();
+  const grantsPath = path.join(w.paths.stateRoot, 'shared-storage-grants.json');
+  const older = w.createJob('backup', {destinationId: w.driveId});
+  await core.backup(older);
+  assert.equal(readJson(older).status, 'succeeded');
+
+  const approved = {version: 1, grants: {approved: {status: 'active', access: 'read'}}};
+  writeJson(grantsPath, approved);
+  const newer = w.createJob('backup', {destinationId: w.driveId});
+  await core.backup(newer);
+  assert.equal(readJson(newer).status, 'succeeded');
+  writeJson(grantsPath, {version: 1, grants: {later: {status: 'active', access: 'write'}}});
+  const restoreNewer = w.createJob('restore', {backupPath: restorePointOf(newer)});
+  await core.restore(restoreNewer);
+  assert.equal(readJson(restoreNewer).status, 'succeeded');
+  assert.deepEqual(readJson(grantsPath), approved);
+
+  const restoreOlder = w.createJob('restore', {backupPath: restorePointOf(older)});
+  await core.restore(restoreOlder);
+  assert.equal(readJson(restoreOlder).status, 'succeeded');
+  assert.equal(fs.existsSync(grantsPath), false, 'a backup without grants cannot retain newer access');
+});
+
 // Editing a restore point means re-stating its digest, exactly as an attacker
 // or a corruption would have to.
 function rewriteRestorePoint(manifestPath, mutate) {

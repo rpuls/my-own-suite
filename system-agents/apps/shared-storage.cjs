@@ -122,17 +122,17 @@ class SharedStorage {
     this.snapshotFor = snapshotFor;
     this.stopConsumer = stopConsumer;
     this.removeMount = removeMount;
-    this.pending = new Map();
+    this.pending = Promise.resolve();
   }
 
-  async lock(instanceId) {
-    const prior = this.pending.get(instanceId) || Promise.resolve();
+  async lock() {
+    const prior = this.pending;
     let done;
     const held = new Promise(resolve => { done = resolve; });
-    const queued = prior.then(() => held);
-    this.pending.set(instanceId, queued);
+    this.pending = prior.then(() => held);
     await prior;
-    return () => { done(); if (this.pending.get(instanceId) === queued) this.pending.delete(instanceId); };
+    let released = false;
+    return () => { if (!released) { released = true; done(); } };
   }
 
   list() {
@@ -145,7 +145,7 @@ class SharedStorage {
     validateIdentity(provider);
     validateIdentity(consumer);
     if (!ID.test(capabilityId) || !ID.test(slotId) || provider.instanceId === consumer.instanceId) throw refused('Choose a storage connection between two installed apps.');
-    const unlock = await this.lock(consumer.instanceId);
+    const unlock = await this.lock();
     try {
     const providerManifest = await this.snapshotFor(provider);
     const consumerManifest = await this.snapshotFor(consumer);
@@ -168,10 +168,15 @@ class SharedStorage {
 
   async revoke(id) {
     if (!/^[a-f0-9]{64}$/u.test(id || '')) throw refused('The storage connection id is not valid.');
-    const grant = this.registry.read().grants[id];
-    if (!grant || grant.status === 'revoked') return {status: 'revoked'};
-    const unlock = await this.lock(grant.consumer.instanceId);
+    const observed = this.registry.read().grants[id];
+    if (!observed) return {status: 'revoked'};
+    const unlock = await this.lock();
     try {
+    const grant = this.registry.read().grants[id];
+    if (grant.status === 'revoked') {
+      await this.removeMount(id);
+      return {status: 'revoked'};
+    }
     await this.stopConsumer(grant.consumer, grant.serviceIds);
     this.registry.update(record => { record.grants[id].status = 'revoked'; });
     await this.removeMount(id);
@@ -180,7 +185,7 @@ class SharedStorage {
   }
 
   async mounts(consumer, serviceIds) {
-    const unlock = await this.lock(consumer.instanceId);
+    const unlock = await this.lock();
     const mounted = [];
     try {
       const grants = Object.values(this.registry.read().grants).filter(grant => grant.consumer.instanceId === consumer.instanceId && grant.status === 'active');
