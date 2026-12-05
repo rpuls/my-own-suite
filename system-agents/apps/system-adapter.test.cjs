@@ -603,6 +603,12 @@ test('system adapter builds an identity-bound update candidate without touching 
   assert.equal(commands[0].cwd, candidate);
   assert.equal(commands[0].args[0], 'build');
   assert.equal(commands.some((command) => command.args.includes('rm') || command.args.includes('run')), false);
+  adapter.sharedStorage.checkCandidate = () => { throw Object.assign(new Error('Disconnect shared files before changing access.'), {code: 'APP_STORAGE_SHARING_REFUSED', statusCode: 409}); };
+  await assert.rejects(adapter.buildAppPackageUpdate({
+    candidateDigest: digestAppPackage(candidate), expectedInstalledDigest: digestAppPackage(installed),
+    instanceId, packageId: 'example-tool', packageVersion: '0.2.0', services: [], sourceRevision: 'b'.repeat(40),
+  }), error => error.code === 'APP_STORAGE_SHARING_REFUSED' && error.statusCode === 409 && /Disconnect/.test(error.message));
+  assert.equal(commands.length, 1, 'a refused permission change must not build or change runtime');
 });
 
 test('a missing base image is downloaded before the build and outside its time limit', async () => {
@@ -1610,6 +1616,20 @@ test('an eject that cannot close the drive puts its apps back as they were', asy
   await assert.rejects(adapter.ejectDrive('1A2B-3C4D'), /still using this drive/u);
   assert.deepEqual(commands(), ['stop c1', 'restart c1']);
   assert.match(logged()[0], /eject refused, apps put back: Something on the server is still using this drive\./u);
+});
+
+test('drive ejection waits until an in-progress shared mount has finished starting its container', async () => {
+  let ejected = false;
+  const {adapter, commands} = driveAdapter({eject: async () => { ejected = true; }});
+  const releaseMount = await adapter.sharedStorage.lock();
+  const ejecting = adapter.ejectDrive('1A2B-3C4D');
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(ejected, false);
+  assert.deepEqual(commands(), []);
+  releaseMount();
+  await ejecting;
+  assert.equal(ejected, true);
+  assert.deepEqual(commands(), ['stop c1']);
 });
 
 test('Check drive starts the stopped containers again whether or not the check repaired it', async () => {

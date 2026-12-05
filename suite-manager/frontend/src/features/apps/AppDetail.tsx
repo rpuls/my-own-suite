@@ -148,6 +148,7 @@ export function AppDetail({
   onInstall,
   onLifecycle,
   onConnect,
+  onRevokeStorage,
   onGuideStatus,
   onSelect,
   onUpdated,
@@ -164,6 +165,7 @@ export function AppDetail({
   onInstall: (app: AppPackageSummary, options?: { account?: { password: string }; config?: Record<string, string>; drive?: string | null; showOnHomepage?: boolean }) => void;
   onLifecycle: (app: AppPackageSummary, action: 'enable' | 'restart' | 'stop' | 'uninstall') => void;
   onConnect: (connection: NonNullable<AppPackageSummary['compatibility']>['connections'][number]) => void;
+  onRevokeStorage: (id: string) => void;
   onGuideStatus: (app: AppPackageSummary, status: 'viewed' | 'completed' | 'skipped') => void;
   onSelect: (app: AppPackageSummary) => void;
   onUpdated: () => Promise<void>;
@@ -464,8 +466,8 @@ export function AppDetail({
             same one: an added source's app is not reviewed either way. */}
         {app.external ? <Notice title="Unverified external package" variant="warning">
           <p>{app.instance
-            ? 'You installed this app from a source you added, not the verified MOS catalog. MOS has not reviewed its code and cannot vouch for any privacy claims it makes. It runs with a restricted profile: only its own named storage and its own web addresses.'
-            : 'This app comes from a source you added, not the verified MOS catalog. MOS has not reviewed its code or checked any privacy claims. Installing it builds its Dockerfiles on your server, which runs commands the publisher wrote — with network access — before any of MOS’s runtime restrictions apply. Once running, it is restricted to its own named storage and its own web addresses.'}</p>
+            ? 'You installed this app from a source you added, not the verified MOS catalog. MOS has not reviewed its code and cannot vouch for any privacy claims it makes. Its file access is limited to its own storage and shared folders you approve.'
+            : 'This app comes from a source you added, not the verified MOS catalog. MOS has not reviewed its code or checked any privacy claims. Installing it builds its Dockerfiles on your server, which runs commands the publisher wrote — with network access — before any of MOS’s runtime restrictions apply. Once running, its file access is limited to its own storage and shared folders you approve.'}</p>
         </Notice> : null}
 
         {app.catalogUpdate?.status === 'update-available' && app.catalogUpdate.available ? <section className="suite-app-update-summary">
@@ -582,13 +584,23 @@ export function AppDetail({
                 <div className="suite-app-connection-copy">
                   <strong>{connection.title}</strong>
                   <small>{connection.provider.name} - {status}</small>
+                  {connection.storage ? <small>{connection.storage.description}</small> : null}
                 </div>
-                <button className="mos-btn mos-btn-primary" disabled={!connection.ready || busy || installing} onClick={() => onConnect(connection)} type="button">
+                <button className="mos-btn mos-btn-primary" disabled={!connection.ready || Boolean(connectingId) || installing} onClick={() => onConnect(connection)} type="button">
                   {busy ? 'Connecting...' : connection.ready ? connection.actionLabel : 'Unavailable'}
                 </button>
               </article>;
             })}
           </div>
+        </section> : null}
+
+        {app.compatibility?.storageGrants?.length ? <section className="suite-app-section">
+          <h3>Shared files</h3>
+          <p>Stopping sharing also stops this app. Your files stay where they are.</p>
+          {app.compatibility.storageGrants.map(grant => <article className="suite-app-connection" key={grant.id}>
+            <div className="suite-app-connection-copy"><strong>{grant.folderLabel}</strong><small>{grant.access === 'write' ? 'Read and change' : 'Read only'} · {grant.providerName}</small></div>
+            <button className="mos-btn mos-btn-secondary" disabled={Boolean(connectingId) || installing} onClick={() => onRevokeStorage(grant.id)} type="button">Stop sharing</button>
+          </article>)}
         </section> : null}
 
         {app.instance ? <AiAppAccess packageId={app.id} /> : null}

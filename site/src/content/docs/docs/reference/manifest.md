@@ -422,9 +422,17 @@ The **kind** is the reviewed promise about what a tool does, and it decides when
 
 How Suite Manager offers, limits and records these tools: [How MOS works with AI](/docs/reference/ai/#the-mcp-server-ai-assistants). A package update that starts offering tools asks the owner's consent like any other new permission. Because `exports` is provisional, offering tools needs no `minimumMosVersion` bump. An export that declares `auth.token` is different: its commands run through the app agent's `POST /v1/apps/ai-token`, which app agent contract 15 brings, so such a package needs a MOS that ships it.
 
+## Shared storage (fork proof of concept)
+
+This fork adds a provisional `shared-storage` capability at interface version 1. It is not yet a released MOS contract. Packages using it declare `minimumMosVersion` at least `0.25.0`; older releases must refuse them.
+
+A provider export names one of its existing `storage.folders` by `folder`, optional relative directory `subpath`, and maximum `access` (`read` or `write`). A write export requires the original folder to be writable. A consumer integration accepts `shared-storage` version 1 and declares `apply: {kind: "shared-storage", service: "web", path: "/data", access: "read"}`. MOS verifies both snapshots and the requested access at the privileged boundary. A package never supplies a host path. Mounts overlapping the service's private volumes or drive folders are refused.
+
+The owner connects the declared capabilities through the existing connection endpoint and manages access in the app's Shared files section. File access is separate from network access. Revocation stops the consumer first. Existing grants remain usable after the provider snapshot is removed. Updates retain approval only when the consumer's declared file-access policy is unchanged; changing that policy requires disconnecting the files before updating and approving the new access afterwards. Shared grant metadata is backed up; the shared files remain outside ordinary app-configuration backups. The fork has been qualified on NTFS through native install, update, reboot, reattachment and backup/restore tests. Other storage backends still need equivalent qualification before release.
+
 ## What stays out — permanently
 
-These are refused by design, not omissions to work around: host paths and bind mounts a package chooses itself (the only host folders an app gets are its own `storage` folders, which MOS places), cross-package shared volumes and folders, host networking, device passthrough, privileged containers, the Docker socket, raw Caddy/proxy directives, arbitrary scripts in guides, and OIDC/LDAP/SSO wiring (MOS is deliberately single-owner). If your app cannot be expressed without one of these, that is a platform conversation — open an issue rather than bending the package.
+These are refused by design, not omissions to work around: host paths and bind mounts a package chooses itself, undeclared or unapproved cross-package file access, host networking, device passthrough, privileged containers, the Docker socket, raw Caddy/proxy directives, arbitrary scripts in guides, and OIDC/LDAP/SSO wiring (MOS is deliberately single-owner). MOS places private storage folders and resolves explicitly approved shared-storage grants itself. If your app cannot be expressed without a refused capability, that is a platform conversation — open an issue rather than bending the package.
 
 ## Validating a package
 

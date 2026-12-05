@@ -31,8 +31,16 @@ function shareInput(input) {
   };
 }
 
-function storageRoutes({ appAgent, backupAgent, driveJobs, storage }) {
+function storageRoutes({ appAgent, appPackages, backupAgent, driveJobs, storage }) {
   return [
+    {
+      method: 'GET', path: '/storage/shared', signIn: VIEW,
+      handler: async ({response}) => jsonResponse(response, 200, {grants: await appAgent.sharedStorage()}),
+    },
+    {
+      method: 'POST', path: '/storage/shared/revoke', signIn: MANAGE, bodyLimit: 1024,
+      handler: async ({body, response}) => jsonResponse(response, 200, await appPackages.revokeSharedStorage((await body()).id)),
+    },
     {
       method: 'GET',
       path: '/storage',

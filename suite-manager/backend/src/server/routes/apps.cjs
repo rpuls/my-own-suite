@@ -21,7 +21,7 @@ function catalogRoutes({ appPackages, appUrls, catalogService, externalSourceSer
       path: '/apps/packages',
       signIn: REVIEW,
       handler: async ({ response }) => {
-        const [host, down] = await Promise.all([appPackages.hostFacts(), appPackages.containersDown()]);
+        const [host, down] = await Promise.all([appPackages.hostFacts(), appPackages.containersDown(), appPackages.refreshSharedStorageGrants?.()]);
         jsonResponse(response, 200, {
           catalog: catalogService.status(),
           packages: appPackages.listPackages(host).map((app) => ({

@@ -75,6 +75,9 @@ class AppAgentClient {
   promotePackageUpdate(input) { return this.request('POST', '/v1/apps/update/promote', input); }
   stop(input) { return this.request('POST', '/v1/apps/stop', input); }
   remove(input) { return this.request('POST', '/v1/apps/remove', input); }
+  sharedStorage() { return this.request('GET', '/v1/storage/shared'); }
+  connectSharedStorage(input) { return this.request('POST', '/v1/storage/shared/connect', input); }
+  revokeSharedStorage(id) { return this.request('POST', '/v1/storage/shared/revoke', {id}); }
 }
 
 module.exports = { APP_AGENT_ADDRESS_TIMEOUT_MS, APP_AGENT_APPLY_TIMEOUT_MS, APP_AGENT_TIMEOUT_MS, APP_AGENT_UPDATE_BUILD_TIMEOUT_MS, AppAgentClient };

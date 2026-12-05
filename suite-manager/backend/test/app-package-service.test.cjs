@@ -918,6 +918,25 @@ test('an app whose source offers exactly what it already runs has nothing to upd
   store.close();
 });
 
+test('the normal install job records an external app drive selection once, after its source snapshot was staged', async () => {
+  const root = await tempStateDir();
+  const store = new SuiteManagerStore(path.join(root, 'state'));
+  const candidate = await externalCandidate(root, {minimumMosVersion: '0.25.0', storage: {required: true, folders: [{name: 'Media', service: 'notes', path: '/files', access: 'write'}]}});
+  const agent = {...externalAgent(root), async storageInventory() { return {drives: [{id: '1A2B-3C4D', connected: true, usable: true, holdsAppFoldersFormat: true}]}; }};
+  const service = new AppPackageService({agent, appsDir: v2AppsDir, store});
+  await service.installExternalPackage({candidate});
+  const id = candidate.namespacedPackageId;
+  await assert.rejects(service.applyPackageRuntime(id), error => error.code === 'APP_STORAGE_DRIVE_REQUIRED');
+  await service.installPackage(id, {drive: '1A2B-3C4D'});
+  await service.installPackage(id, {drive: '1A2B-3C4D'});
+  const installed = store.getAppInstanceByPackageId(id);
+  assert.deepEqual(store.getAppInstanceFolders(installed.id), [{name: 'Media', driveId: '1A2B-3C4D', locationKind: 'drive'}]);
+  const compose = store.getAppProjections(installed.id).find(projection => projection.kind === 'compose');
+  assert.equal(compose.content.services[0].folders[0].drive, '1A2B-3C4D');
+  await assert.rejects(service.installPackage(id, {drive: 'OTHER-DRIVE'}), error => error.code === 'APP_STORAGE_ALREADY_PLACED');
+  store.close();
+});
+
 test('an app cannot run two update transactions at once', async () => {
   const root = await tempStateDir();
   const store = new SuiteManagerStore(path.join(root, 'state'));

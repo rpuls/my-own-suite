@@ -170,7 +170,10 @@ test('constructor resolves stateRoot to parent for non-suite-manager state dirs'
 test('the inventory names exactly the files and directories of the state table', () => {
   const service = new BackupInventoryService({ stateDir: path.join(TEMP_ROOT, 'suite-manager'), store: {} });
   const ids = service.managedState().map((entry) => entry.id);
-  assert.deepEqual(ids, ['suite-manager-state', 'app-package-snapshots', 'homepage-config', 'easy-door-id', 'suite-address', 'caddy-Caddyfile', 'caddy-mos-homepage-routes.caddy', 'caddy-mos-app-routes.caddy', 'https-provider-secret', 'ai-tunnel', 'owner-claim-secret', 'app-candidate-cache', 'file-upload-staging']);
+  assert.deepEqual(ids, ['suite-manager-state', 'app-package-snapshots', 'shared-storage-grants', 'homepage-config', 'easy-door-id', 'suite-address', 'caddy-Caddyfile', 'caddy-mos-homepage-routes.caddy', 'caddy-mos-app-routes.caddy', 'https-provider-secret', 'ai-tunnel', 'owner-claim-secret', 'app-candidate-cache', 'file-upload-staging']);
+  const shared = service.managedState().find(entry => entry.id === 'shared-storage-grants');
+  assert.equal(shared.backedUp, true);
+  assert.equal(shared.class, 'authoritative-persistent');
   assert.equal(service.managedState().find((entry) => entry.id === 'https-provider-secret').path, '/etc/mos/secrets/caddy-cloudflare.env');
 });
 

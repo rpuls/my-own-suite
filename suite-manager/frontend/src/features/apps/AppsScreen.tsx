@@ -319,6 +319,21 @@ export function AppsScreen({ owner }: { owner: Owner }) {
     }
   }
 
+  async function revokeStorage(id: string) {
+    if (connectingId || installingId) return;
+    setConnectingId(`${selectedId}:revoke:${id}`);
+    setInstallError('');
+    setInstallSteps([{id: 'runtime', label: 'Stopping sharing', detail: 'Stopping this app and removing its file access.', status: 'running'}]);
+    try {
+      await postJson('/suite-manager/api/storage/shared/revoke', {id}, 'Unable to stop sharing files.');
+      setInstallSteps(steps => setStep(steps, 'runtime', 'complete'));
+      await load();
+    } catch (caught) {
+      setInstallError(caught instanceof Error ? caught.message : 'Unable to stop sharing files.');
+      setInstallSteps(steps => setStep(steps, 'runtime', 'failed'));
+    } finally { setConnectingId(''); }
+  }
+
   async function updateGuideStatus(app: AppPackageSummary, status: 'viewed' | 'completed' | 'skipped') {
     if (!app.instance || guideUpdatingId) return;
     setGuideUpdatingId(app.id);
@@ -425,7 +440,7 @@ export function AppsScreen({ owner }: { owner: Owner }) {
       source={externalResolved.source}
     /> : null}
 
-    {selected ? <AppDetail app={selected} connectingId={connectingId} guideUpdating={guideUpdatingId === selected.id} installing={installingId === selected.id || connectingId.startsWith(`${selected.id}:`) || selected.installJob?.status === 'running'} installError={installError || installJobError(selected)} installSteps={installJobSteps(selected).length ? installJobSteps(selected) : installingId === selected.id || connectingId.startsWith(`${selected.id}:`) || installError ? installSteps : []} onClose={() => { setSelectedId(''); setInstallError(''); setInstallSteps([]); }} onConnect={(connection) => void connectPackages(connection)} onGuideStatus={(target, status) => void updateGuideStatus(target, status)} onInstall={(target, options) => void performInstall(target, options)} onLifecycle={(target, action) => void performLifecycle(target, action)} onSelect={(target) => { setSelectedId(target.id); setInstallError(''); setInstallSteps([]); }} onUpdated={() => load()} owner={owner} packages={packages} /> : null}
+    {selected ? <AppDetail app={selected} connectingId={connectingId} guideUpdating={guideUpdatingId === selected.id} installing={installingId === selected.id || connectingId.startsWith(`${selected.id}:`) || selected.installJob?.status === 'running'} installError={installError || installJobError(selected)} installSteps={installJobSteps(selected).length ? installJobSteps(selected) : installingId === selected.id || connectingId.startsWith(`${selected.id}:`) || installError ? installSteps : []} onClose={() => { setSelectedId(''); setInstallError(''); setInstallSteps([]); }} onConnect={(connection) => void connectPackages(connection)} onRevokeStorage={(id) => void revokeStorage(id)} onGuideStatus={(target, status) => void updateGuideStatus(target, status)} onInstall={(target, options) => void performInstall(target, options)} onLifecycle={(target, action) => void performLifecycle(target, action)} onSelect={(target) => { setSelectedId(target.id); setInstallError(''); setInstallSteps([]); }} onUpdated={() => load()} owner={owner} packages={packages} /> : null}
   </section>;
 }
 

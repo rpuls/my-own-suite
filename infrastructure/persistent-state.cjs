@@ -141,6 +141,14 @@ function managedStateTargets({ caddyDir = '/etc/caddy', easyDoorIdFile = easyDoo
     {
       backedUp: true,
       class: 'authoritative-persistent',
+      id: 'shared-storage-grants',
+      kind: 'file',
+      path: `${stateRoot}/shared-storage-grants.json`,
+      stagePath: 'var-lib-mos/shared-storage-grants.json',
+    },
+    {
+      backedUp: true,
+      class: 'authoritative-persistent',
       id: 'homepage-config',
       kind: 'directory',
       path: `${stateRoot}/homepage/config`,

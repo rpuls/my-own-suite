@@ -543,6 +543,13 @@ function validateExportsSemantics(manifest, errors) {
       continue;
     }
     if (!hasText(capability.type)) errors.push(`${prefix}.type is required.`);
+    if (capability.type === 'shared-storage') {
+      const folder = (Array.isArray(manifest.storage?.folders) ? manifest.storage.folders : []).find(item => item.name === capability.folder);
+      if (compareSemver(manifest.minimumMosVersion, '0.25.0') < 0) errors.push(`${prefix} needs minimumMosVersion 0.25.0.`);
+      if (!folder || capability.interfaceVersion !== 1 || !['read', 'write'].includes(capability.access)) errors.push(`${prefix} must declare a folder, interfaceVersion 1 and read or write access.`);
+      if (capability.access === 'write' && folder?.access !== 'write') errors.push(`${prefix} cannot export write access to a read-only folder.`);
+      if (capability.subpath !== undefined && (typeof capability.subpath !== 'string' || (capability.subpath !== '' && !/^[A-Za-z0-9_-]+(?:\/[A-Za-z0-9_-]+)*$/u.test(capability.subpath)))) errors.push(`${prefix}.subpath must name directories beneath the exported folder.`);
+    }
     if (capability.type === MCP_EXPORT_TYPE) validateMcpExport(manifest, capability, prefix, errors);
     if (capability.interfaceVersion !== undefined && !Number.isInteger(capability.interfaceVersion)) {
       errors.push(`${prefix}.interfaceVersion must be a whole number when present.`);
@@ -625,6 +632,13 @@ function validateIntegrationsSemantics(manifest, errors) {
       continue;
     }
     const apply = integration.apply;
+    if (apply.kind === 'shared-storage') {
+      if (compareSemver(manifest.minimumMosVersion, '0.25.0') < 0) errors.push(`${prefix} needs minimumMosVersion 0.25.0.`);
+      if (!serviceIdsOf(manifest).has(apply.service) || !['read', 'write'].includes(apply.access)
+          || !/^\/[A-Za-z0-9][A-Za-z0-9_./-]*$/u.test(apply.path || '') || path.posix.normalize(apply.path) !== apply.path || apply.path.endsWith('/')) errors.push(`${prefix}.apply must declare a service, canonical mount path and read or write access.`);
+      if (!Array.isArray(integration.accepts) || !integration.accepts.some(item => item?.type === 'shared-storage' && item.interfaceVersion === 1)) errors.push(`${prefix} must accept shared-storage interfaceVersion 1.`);
+      continue;
+    }
     if (!SUPPORTED_INTEGRATION_APPLY_KINDS.has(apply.kind)) errors.push(`${prefix}.apply.kind must be one of: ${[...SUPPORTED_INTEGRATION_APPLY_KINDS].join(', ')}.`);
     if (!hasText(apply.target) || !configTargets[apply.target]) {
       errors.push(`${prefix}.apply.target must reference a declared config target.`);

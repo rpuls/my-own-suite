@@ -8,6 +8,7 @@
 // never fatal, and projections copy known fields only, so an unknown field can
 // never leak into a runtime projection either.
 const fs = require('node:fs');
+const {storagePolicyDigest} = require('../../../../shared/storage-sharing.cjs');
 const path = require('node:path');
 
 const { CodedError } = require('../../../../shared/coded-error.cjs');
@@ -262,6 +263,7 @@ function publicStorage(storage) {
 function publicCapabilityExports(exports) {
   if (!isRecord(exports)) return [];
   return Object.entries(exports).map(([id, capability]) => ({
+    ...(capability.type === 'shared-storage' ? {storage: {folder: capability.folder, subpath: capability.subpath || '', access: capability.access}} : {}),
     id,
     interfaceVersion: Number.isInteger(capability.interfaceVersion) ? capability.interfaceVersion : null,
     protocol: typeof capability.protocol === 'string' ? capability.protocol : '',
@@ -273,6 +275,7 @@ function publicCapabilityExports(exports) {
 function publicIntegrationSlots(integrations) {
   if (!isRecord(integrations)) return [];
   return Object.entries(integrations).map(([id, integration]) => ({
+    ...(integration.apply?.kind === 'shared-storage' ? {storage: {access: integration.apply.access, policyDigest: storagePolicyDigest(integration)}} : {}),
     accepts: Array.isArray(integration.accepts) ? integration.accepts.map((matcher) => ({
       interfaceVersion: Number.isInteger(matcher?.interfaceVersion) ? matcher.interfaceVersion : null,
       protocol: typeof matcher?.protocol === 'string' ? matcher.protocol : '',

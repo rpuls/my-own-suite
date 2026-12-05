@@ -799,7 +799,10 @@ function describeRequestedPermissions(manifest, { external = false } = {}) {
     if (folder?.name) permissions.add(`${folderAccess(folder) === 'write' ? 'folder-write' : 'folder'}:${folder.name}`);
   }
   if (isPlainRecord(manifest?.integrations)) {
-    for (const key of Object.keys(manifest.integrations)) permissions.add(`integration:${key}`);
+    for (const [key, slot] of Object.entries(manifest.integrations)) {
+      permissions.add(`integration:${key}`);
+      if (slot?.apply?.kind === 'shared-storage') permissions.add(`storage-import:${key}:${slot.apply.access}`);
+    }
   }
   if (manifest?.role === 'capability-provider') permissions.add('provides-capability');
   if (isPlainRecord(manifest?.exports) && Object.values(manifest.exports).some((entry) => entry?.type === 'mcp-server')) {

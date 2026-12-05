@@ -99,6 +99,7 @@ export type AppPackageSummary = {
   catalogUpdate: CatalogUpdate | null;
   category: string | string[];
   compatibility?: {
+    storageGrants?: Array<{id: string; providerName: string; folderLabel: string; access: 'read' | 'write'}>;
     connectedBy: Array<{ id: string; name: string; status: string }>;
     connections: Array<{
       actionLabel: string;
@@ -109,6 +110,7 @@ export type AppPackageSummary = {
       relationship: { id: string; lastErrorCode: string | null; status: string; updatedAt: string } | null;
       slotId: string;
       title: string;
+      storage?: {grantId: string | null; description: string};
     }>;
     missingUsefulPeers: Array<{ message: string; type: string }>;
   };

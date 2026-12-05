@@ -425,6 +425,8 @@ export function permissionLabel(permission: string): { detail: string; label: st
   if (kind === 'route') return { detail: 'Gets its own HTTPS address under your MOS domain.', label: `Web address: ${value}` };
   if (kind === 'volume') return { detail: 'Reads and writes its own private, named storage volume.', label: `Storage: ${value}` };
   if (kind === 'folder') return { detail: 'Reads its own folder on a drive you pick, which you fill from any computer.', label: `Folder: ${value}` };
+  if (kind === 'folder-write') return {detail: 'Reads and changes its own folder on a drive you pick.', label: `Folder: ${value}`};
+  if (kind === 'storage-import') return {detail: 'Can request a folder from another app. You choose the connection and approve its file access.', label: value.endsWith(':write') ? 'Shared files: read and change' : 'Shared files: read only'};
   if (kind === 'integration') return { detail: 'Can connect to a compatible app you choose. Nothing connects automatically.', label: `Integration: ${value}` };
   if (permission === 'ai-tools') return { detail: 'Use it from any AI chat that supports MCP. Nothing is shared until you choose, under Settings → AI assistants, what each AI may do.', label: 'Works with your AI' };
   if (permission === 'provides-capability') return { detail: 'Other installed apps can connect to this one.', label: 'Provides a capability to other apps' };
