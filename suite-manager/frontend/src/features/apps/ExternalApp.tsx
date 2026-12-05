@@ -1,6 +1,6 @@
 import { useState } from 'react';
 
-import { AdvancedPanel, Icon, Notice } from '../../components/ui';
+import { AdvancedPanel, DisclosureRow, Icon, Notice } from '../../components/ui';
 import { initialSetupConfig, requiredSetupMissing, setupFieldsNeedInput } from './AppConfigDialog';
 import type { Owner } from '../setup/types';
 import { appSourceLabel } from '../../lib/app-sources';
@@ -9,29 +9,18 @@ import { externalDescription, initialsFor, permissionLabel } from './model';
 import type { ExternalCard, ExternalSourceCoordinates } from './types';
 
 function ExternalAppIcon({ card, large = false }: { card: ExternalCard; large?: boolean }) {
-  return <span className={`mos-app-icon suite-app-icon${large ? ' suite-app-icon-large' : ''}`} aria-hidden="true">
+  return <span className={`mos-app-icon${large ? ' suite-app-icon suite-app-icon-large' : ' mos-app-icon-small'}`} aria-hidden="true">
     {card.iconDataUrl ? <img alt="" src={card.iconDataUrl} /> : <span>{initialsFor(card.name)}</span>}
   </span>;
 }
 
 // Drawn again in site/src/components/InstallOnMos.astro, the public install walkthrough: keep the two alike.
-export function ExternalAppCard({ card, onOpen }: { card: ExternalCard; onOpen: () => void }) {
+export function ExternalAppRow({ card, onOpen, open }: { card: ExternalCard; onOpen: () => void; open: boolean }) {
   const broken = card.packageErrors.length > 0;
-  return <article className="suite-app-card is-external">
-    <button className="suite-app-card-main" onClick={onOpen} type="button">
-      <ExternalAppIcon card={card} />
-      <span className="suite-app-card-copy">
-        <span className="suite-app-title-row">
-          <strong>{card.name}</strong>
-          <span className="suite-app-external-pill">External &middot; Unverified</span>
-        </span>
-        <span>{broken ? 'This app package cannot be installed until its publisher fixes it.' : externalDescription(card)}</span>
-      </span>
-    </button>
-    <div className="suite-app-card-actions">
-      <button className="mos-btn mos-btn-primary" onClick={onOpen} type="button">View</button>
-    </div>
-  </article>;
+  return <DisclosureRow expanded={open} lead={<ExternalAppIcon card={card} />} onToggle={onOpen}>
+    <strong>{card.name}</strong>
+    <span className="mos-meta">{broken ? 'This app package cannot be installed until its publisher fixes it.' : externalDescription(card)}</span>
+  </DisclosureRow>;
 }
 
 export function ExternalAppDetail({ card, installError, installing, onClose, onInstall, owner, source }: {

@@ -1514,10 +1514,6 @@ a.suite-files-name {
   outline: var(--mos-focus-ring);
 }
 
-.suite-app-grid {
-  display: grid;
-  gap: var(--mos-space-3);
-}
 
 .suite-app-catalog-sections {
   display: grid;
@@ -1542,44 +1538,6 @@ a.suite-files-name {
   font-size: 1rem;
 }
 
-.suite-app-card {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) auto;
-  align-items: center;
-  gap: var(--mos-space-4);
-  min-height: 8.5rem;
-  padding: var(--mos-space-4);
-  border: var(--mos-border-subtle);
-  border-radius: var(--mos-radius-lg);
-  background: var(--mos-color-surface-muted);
-  transition:
-    background 180ms ease,
-    border-color 180ms ease,
-    transform 180ms ease;
-}
-
-.suite-app-card:hover {
-  border-color: var(--mos-color-accent-border);
-  background: var(--mos-color-surface);
-  transform: translateY(-1px);
-}
-
-.suite-app-card-main {
-  display: grid;
-  grid-template-columns: auto minmax(0, 1fr);
-  align-items: center;
-  gap: var(--mos-space-5);
-  width: 100%;
-  padding: 0;
-  border: 0;
-  background: transparent;
-  color: inherit;
-  cursor: pointer;
-  font: inherit;
-  text-align: left;
-}
-
-.suite-app-card-main:hover .suite-app-icon,
 .suite-app-related-list button:hover .suite-app-icon {
   transform: scale(1.02);
 }
@@ -1594,25 +1552,6 @@ a.suite-files-name {
 .suite-app-icon-large {
   width: 6.25rem;
   height: 6.25rem;
-}
-
-.suite-app-card-copy {
-  display: grid;
-  gap: var(--mos-space-2);
-  min-width: 0;
-}
-
-.suite-app-title-row {
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: var(--mos-space-2);
-}
-
-.suite-app-title-row strong {
-  color: var(--mos-color-text-strong);
-  font-size: 1.22rem;
-  line-height: 1.25;
 }
 
 .suite-app-category-pill {
@@ -1630,15 +1569,6 @@ a.suite-files-name {
   text-transform: uppercase;
 }
 
-.suite-app-update-pill {
-  display: inline-flex;
-  padding: 0.2rem 0.55rem;
-  border-radius: var(--mos-radius-pill);
-  background: var(--mos-color-success-soft);
-  color: var(--mos-color-success);
-  font-size: 0.75rem;
-  font-weight: 800;
-}
 
 .suite-app-external-pill {
   display: inline-flex;
@@ -1654,9 +1584,6 @@ a.suite-files-name {
   white-space: nowrap;
 }
 
-.suite-app-card.is-external {
-  border-color: var(--mos-color-warning-border);
-}
 
 .suite-app-permission-list {
   display: grid;
@@ -1707,26 +1634,13 @@ a.suite-files-name {
 .suite-app-update-dialog dd { margin: 0; }
 .suite-app-update-dialog pre { overflow: auto; max-height: 18rem; white-space: pre-wrap; }
 
-.suite-app-card-copy > span {
-  max-width: 56rem;
-  color: var(--mos-color-text-muted);
-  font-size: 0.98rem;
-  line-height: 1.55;
-}
 
-.suite-app-card-actions,
 .suite-app-link-row {
   display: flex;
   flex-wrap: wrap;
   gap: var(--mos-space-2);
 }
 
-.suite-app-card-actions {
-  align-self: start;
-  flex-direction: column;
-  align-items: flex-end;
-  justify-content: flex-end;
-}
 
 /* Layout for the shared ActionMenu portal popover; the frosted surface
    itself comes from the canonical .mos-overlay (see branding/styles/mos.css
@@ -1804,100 +1718,30 @@ a.suite-files-name {
   color: var(--mos-color-text);
 }
 
-/* Inside the pill the LED is a colour anchor next to the label, not the
-   standalone dot it is on the cards, so it drops the halo and scales down. */
-.suite-app-health-indicator .suite-app-health-led {
-  width: 0.5rem;
-  height: 0.5rem;
-  box-shadow: none;
-}
-
-.suite-app-health-led-wrap {
-  position: relative;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: 1.5rem;
-  height: 1.5rem;
-  border-radius: 50%;
-}
-
-.suite-app-health-led-wrap:focus-visible {
-  outline: var(--mos-focus-ring);
-  outline-offset: 3px;
-}
-
+/* The LED is a colour anchor beside the pill's label. */
 .suite-app-health-led {
   display: inline-flex;
-  width: 0.7rem;
-  height: 0.7rem;
+  width: 0.5rem;
+  height: 0.5rem;
   border: var(--mos-border-strong);
   border-radius: 50%;
   background: var(--mos-color-text-muted);
-  box-shadow: 0 0 0 4px var(--mos-color-surface);
 }
 
 .suite-app-health-led.is-ready {
   border-color: var(--mos-color-accent-border);
   background: var(--mos-color-accent);
-  box-shadow: 0 0 0 4px var(--mos-color-accent-soft);
 }
 
 .suite-app-health-led.is-attention {
   border-color: var(--mos-color-warning-border);
   background: var(--mos-color-warning);
-  box-shadow: 0 0 0 4px var(--mos-color-warning-soft);
 }
 
 .suite-app-health-led.is-progress,
 .suite-app-health-led.is-setup {
   border-color: var(--mos-color-info-border);
   background: var(--mos-color-info);
-  box-shadow: 0 0 0 4px var(--mos-color-info-soft);
-}
-
-.suite-app-health-tooltip {
-  position: absolute;
-  z-index: 12;
-  right: 50%;
-  bottom: calc(100% + 0.55rem);
-  transform: translateX(50%) translateY(0.25rem);
-  min-width: max-content;
-  max-width: 14rem;
-  padding: var(--mos-space-2) var(--mos-space-3);
-  border: 1px solid var(--mos-color-accent-border);
-  border-radius: var(--mos-radius-sm);
-  background: var(--mos-color-surface-elevated);
-  box-shadow: var(--mos-shadow-soft);
-  color: var(--mos-color-text-strong);
-  font-size: var(--mos-text-label);
-  font-weight: 800;
-  letter-spacing: var(--mos-letter-spacing-label);
-  line-height: 1.2;
-  opacity: 0;
-  pointer-events: none;
-  text-align: center;
-  text-transform: uppercase;
-  transition: opacity 120ms ease, transform 120ms ease;
-}
-
-.suite-app-health-tooltip::after {
-  content: "";
-  position: absolute;
-  right: 50%;
-  top: 100%;
-  width: 0.5rem;
-  height: 0.5rem;
-  border-right: 1px solid var(--mos-color-accent-border);
-  border-bottom: 1px solid var(--mos-color-accent-border);
-  background: var(--mos-color-surface-elevated);
-  transform: translate(50%, -50%) rotate(45deg);
-}
-
-.suite-app-health-led-wrap:hover .suite-app-health-tooltip,
-.suite-app-health-led-wrap:focus-visible .suite-app-health-tooltip {
-  opacity: 1;
-  transform: translateX(50%) translateY(0);
 }
 
 .suite-app-empty {
@@ -3369,20 +3213,11 @@ button.suite-updates-change-head {
   .suite-advanced dl { grid-template-columns: 1fr; }
   .suite-app-search { top: var(--mos-space-2); }
   .suite-app-search input { min-height: 3.6rem; }
-  .suite-app-card {
-    grid-template-columns: 1fr;
-    align-items: stretch;
-  }
-  .suite-app-card-main,
   .suite-app-connection,
   .suite-app-related-list button {
     grid-template-columns: 1fr;
   }
   .suite-app-connection { justify-items: start; }
-  .suite-app-card-actions {
-    align-items: flex-start;
-    justify-content: flex-start;
-  }
   .suite-app-icon { width: 4.75rem; height: 4.75rem; }
   .suite-app-detail {
     width: 100%;

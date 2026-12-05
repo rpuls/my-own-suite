@@ -42,7 +42,7 @@ const { apps } = Astro.props as { apps: CommunityApp[] }
       </li>
       <li data-step="4">
         <strong>Choose Add this source</strong>
-        <span>The repository stays on your Apps screen, and its apps are offered updates. Then open <span data-iom="title"></span> with <b>View</b> and press <b>Install</b>.</span>
+        <span>The repository stays on your Apps screen, and its apps are offered updates. Then open <span data-iom="title"></span> and press <b>Install</b>.</span>
       </li>
     </ol>
 
@@ -60,7 +60,7 @@ const { apps } = Astro.props as { apps: CommunityApp[] }
           <div class="iom-page">
             <div class="iom-h1">Apps</div>
             <div class="iom-search" data-iom="search">
-              <span class="iom-placeholder">Search by name or what you want to do...</span>
+              <span class="iom-placeholder">Search by name or need, or paste a GitHub link to add a source</span>
               <span class="iom-typed" data-iom="typed"></span>
             </div>
             <p class="iom-checking">Checking that repository for MOS app packages...</p>
@@ -69,7 +69,7 @@ const { apps } = Astro.props as { apps: CommunityApp[] }
                 <span data-iom="heading"></span>
                 <span class="iom-add" data-iom="add">Add this source</span>
               </div>
-              <p class="iom-added">You have already added this source, so its apps are listed with your catalog below.</p>
+              <p class="iom-added">You have already added this source, so its apps are listed under Sources you added.</p>
               <div class="iom-grid" data-iom="cards"></div>
             </div>
           </div>
@@ -118,22 +118,17 @@ const { apps } = Astro.props as { apps: CommunityApp[] }
     icon.textContent = app.title.charAt(0)
     const copy = document.createElement('span')
     copy.className = 'iom-card-copy'
-    const row = document.createElement('span')
-    row.className = 'iom-card-title'
     const name = document.createElement('strong')
+    name.className = 'iom-card-title'
     name.textContent = app.title
-    const pill = document.createElement('span')
-    pill.className = 'iom-pill'
-    pill.textContent = 'External · Unverified'
-    row.append(name, pill)
     const desc = document.createElement('span')
     desc.className = 'iom-card-desc'
     desc.textContent = app.description
-    copy.append(row, desc)
-    const view = document.createElement('span')
-    view.className = 'mos-btn mos-btn-primary iom-view'
-    view.textContent = 'View'
-    el.append(icon, copy, view)
+    copy.append(name, desc)
+    const chevron = document.createElement('span')
+    chevron.className = 'iom-chevron'
+    chevron.textContent = '›'
+    el.append(icon, copy, chevron)
     return el
   }
 
@@ -537,18 +532,22 @@ const { apps } = Astro.props as { apps: CommunityApp[] }
 
   .iom-grid {
     display: grid;
-    gap: 0.5rem;
+    overflow: hidden;
+    border-radius: 12px;
+    background: rgba(255, 255, 255, 0.05);
+    border: 1px solid rgba(255, 255, 255, 0.1);
   }
 
   .iom-card {
     display: flex;
     align-items: center;
     gap: 0.7rem;
-    padding: 0.6rem 0.7rem;
-    border-radius: 12px;
-    background: rgba(255, 255, 255, 0.05);
-    border: 1px solid rgba(255, 255, 255, 0.1);
-    transition: border-color 200ms ease, box-shadow 200ms ease;
+    padding: 0.55rem 0.7rem;
+    transition: background 200ms ease;
+  }
+
+  .iom-card + .iom-card {
+    border-top: 1px solid rgba(255, 255, 255, 0.08);
   }
 
   .iom-icon {
@@ -571,20 +570,7 @@ const { apps } = Astro.props as { apps: CommunityApp[] }
   }
 
   .iom-card-title {
-    display: flex;
-    align-items: center;
-    flex-wrap: wrap;
-    gap: 0.4rem;
     font-size: 0.82rem;
-  }
-
-  .iom-pill {
-    padding: 0.08rem 0.45rem;
-    border-radius: 999px;
-    background: rgba(255, 205, 120, 0.12);
-    color: #ffcd78;
-    font-size: 0.62rem;
-    font-weight: 800;
   }
 
   .iom-card-desc {
@@ -596,10 +582,10 @@ const { apps } = Astro.props as { apps: CommunityApp[] }
     overflow: hidden;
   }
 
-  .iom-view {
-    font-size: 0.72rem;
-    padding: 0.3rem 0.65rem;
-    pointer-events: none;
+  .iom-chevron {
+    flex: none;
+    color: #8aa0b8;
+    font-size: 1.1rem;
   }
 
   .iom-pointer {
@@ -651,8 +637,7 @@ const { apps } = Astro.props as { apps: CommunityApp[] }
   [data-phase='5'] .iom-card.is-target,
   [data-phase='6'] .iom-card.is-target,
   [data-phase='7'] .iom-card.is-target {
-    border-color: rgba(99, 226, 179, 0.55);
-    box-shadow: 0 0 0 3px rgba(99, 226, 179, 0.14);
+    background: rgba(99, 226, 179, 0.1);
   }
 
   [data-phase='5'] .iom-add {

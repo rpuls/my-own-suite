@@ -2393,6 +2393,13 @@ label.mos-row:hover .mos-switch-input:enabled + .mos-switch-track {
   font-weight: 800;
 }
 
+/* Fits a list row's lead column (.mos-disclosure-lead), so app rows line up with the rest. */
+.mos-app-icon-small {
+  width: 2.25rem;
+  height: 2.25rem;
+  font-size: var(--mos-text-label);
+}
+
 .mos-app-icon > img {
   display: block;
   width: 72%;
