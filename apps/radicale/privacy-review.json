@@ -1,11 +1,11 @@
 {
   "schemaVersion": 1,
   "appId": "radicale",
-  "reviewedAt": "2026-11-19T12:00:00.000Z",
+  "reviewedAt": "2026-12-07T21:30:00.000Z",
   "expiresAt": "2027-01-31T00:00:00.000Z",
   "scope": {
-    "packageVersion": "0.6.2",
-    "packageDigest": "sha256:18d95b784dcae07f3d8c011795289e8197d7f029848aab84224558e0ac698588",
+    "packageVersion": "0.6.3",
+    "packageDigest": "sha256:6637d20633a81833d7312daf5992ec46c6e28f2e5932d17cdec3a2086d661b84",
     "source": {
       "kind": "official-git",
       "repository": "https://github.com/rpuls/my-own-suite",
@@ -16,9 +16,9 @@
     "components": [
       {
         "name": "Radicale",
-        "version": "3.9.2",
+        "version": "3.9.3.1",
         "artifact": "docker.io/tomsquest/docker-radicale",
-        "digest": "sha256:cc586f75ec709d45d15dfbf20e53bab99e85ee5a4d7beafc7bbf852b2f07a2da"
+        "digest": "sha256:8f25c3b88ec5993184590434d3c13f6c9f9717be96e386aa3b50b4feca8487d1"
       }
     ],
     "clientsExcluded": [
@@ -48,10 +48,10 @@
     },
     {
       "type": "documented",
-      "claim": "Radicale 3.9.2 is a self-hosted CalDAV/CardDAV server that serves DAV over its own port and stores collections on the local filesystem; its documentation and its 3.7.7 to 3.9.2 release notes contain no mention of telemetry, usage analytics, update checks, or phone-home behaviour.",
+      "claim": "Radicale 3.9.3 is a self-hosted CalDAV/CardDAV server that serves DAV over its own port and stores collections on the local filesystem; its documentation and its 3.7.7 to 3.9.3 release notes contain no mention of telemetry, usage analytics, update checks, or phone-home behaviour.",
       "source": "Radicale project documentation (v3)",
       "url": "https://radicale.org/v3.html",
-      "retrievedAt": "2026-11-19"
+      "retrievedAt": "2026-12-07"
     },
     {
       "type": "observed",
@@ -59,6 +59,13 @@
       "source": "tomsquest/docker-radicale diff 3.9.1.1..3.9.2.0, Kozea/Radicale diff v3.9.1..v3.9.2, and pip list plus entrypoint and config checksums in the built 3.9.1.1 and 3.9.2.0 package images",
       "url": "https://github.com/tomsquest/docker-radicale/compare/3.9.1.1...3.9.2.0",
       "retrievedAt": "2026-11-19"
+    },
+    {
+      "type": "observed",
+      "claim": "The pinned tomsquest/docker-radicale 3.9.3.1 build installs Radicale 3.9.3 on Alpine 3.25.0 and Python 3.14.10 with the Radicale extras bcrypt, argon2, ldap, oauth2, rabbitmq and cheroot, and its default config now sets [server] type = cheroot, which the package keeps. That adds cheroot, requests, pika and their dependencies to the image; requests is imported only by the OAuth2 authentication backend and pika only by the RabbitMQ hook, and the package pins auth to htpasswd and writes no rabbitmq hook, so neither is loaded. passlib 1.9.6 replaces libpass, bcrypt moves to 5.1.0, and pytz is still installed. Radicale 3.9.3 adds no outbound code path outside those backends and the email hook: Webcal subscriptions created by clients store the address for the client to fetch, and the server never fetches it.",
+      "source": "tomsquest/docker-radicale diff 3.9.2.0..3.9.3.1, Kozea/Radicale diff v3.9.2..v3.9.3, and pip list, /config/config and startup log of the built 3.9.3.1 package image",
+      "url": "https://github.com/tomsquest/docker-radicale/compare/3.9.2.0...3.9.3.1",
+      "retrievedAt": "2026-12-07"
     },
     {
       "type": "documented",
@@ -69,10 +76,10 @@
     },
     {
       "type": "documented",
-      "claim": "Radicale 3.8.0 and 3.8.1 add collection sharing by token or map, sharing by group, a [group] backend, and a /.mobileconfig profile; 3.8.2 adds a free/busy view (GET ?view=freebusy, a WebUI link to it, and an 'f' rights permission). Sharing and groups default to off ([sharing] type and [group] type are none), the package entrypoint writes only [auth], [rights] and [hook], and its from_file rights are the default owner_only rules plus MOS's own mos-service login on the owner's collections, so no collection or free/busy view is reachable without the owner's password or that generated login, which MOS keeps redacted and hands only to the package's containers and the internal iCal bridge. /.mobileconfig and the free/busy view are generated on the server for the signed-in user and contact nothing. 3.9.0 adds a property-locking permission and 3.9.1 adds map-based sharing to self, an 'S' rights permission, and a free/busy view that returns one VEVENT per busy period; in 3.9.1 [sharing] type and [group] type still default to none and [rights] type to owner_only, and the image's config sets none of them. 3.9.2 adds no sharing, group or rights feature and leaves those defaults unchanged.",
-      "source": "Radicale 3.9.2 radicale/config.py and CHANGELOG.md; the 3.9.2.0 image's /config/config; apps/radicale/entrypoint.sh",
-      "url": "https://github.com/Kozea/Radicale/blob/v3.9.2/CHANGELOG.md",
-      "retrievedAt": "2026-11-19"
+      "claim": "Radicale 3.8.0 and 3.8.1 add collection sharing by token or map, sharing by group, a [group] backend, and a /.mobileconfig profile; 3.8.2 adds a free/busy view (GET ?view=freebusy, a WebUI link to it, and an 'f' rights permission). Sharing and groups default to off ([sharing] type and [group] type are none), the package entrypoint writes only [auth], [rights] and [hook], and its from_file rights are the default owner_only rules plus MOS's own mos-service login on the owner's collections, so no collection or free/busy view is reachable without the owner's password or that generated login, which MOS keeps redacted and hands only to the package's containers and the internal iCal bridge. /.mobileconfig and the free/busy view are generated on the server for the signed-in user and contact nothing. 3.9.0 adds a property-locking permission and 3.9.1 adds map-based sharing to self, an 'S' rights permission, and a free/busy view that returns one VEVENT per busy period; in 3.9.1 [sharing] type and [group] type still default to none and [rights] type to owner_only, and the image's config sets none of them. 3.9.2 adds no sharing, group or rights feature and leaves those defaults unchanged. 3.9.3 adds a permit_create_map_for_group option that defaults to false, 'G' and 'g' rights permissions, and MOVE of a whole calendar or address book; a collection MOVE needs the same right as deleting it, which the package's 'd' permission denies to mos-service.",
+      "source": "Radicale 3.9.3 radicale/config.py, radicale/app/move.py and CHANGELOG.md; the 3.9.3.1 image's /config/config; apps/radicale/entrypoint.sh",
+      "url": "https://github.com/Kozea/Radicale/blob/v3.9.3/CHANGELOG.md",
+      "retrievedAt": "2026-12-07"
     },
     {
       "type": "configured",
@@ -94,8 +101,8 @@
     },
     {
       "type": "configured",
-      "claim": "MOS wires Radicale's [hook] email notifications to the shared, optional MOS email relay. Radicale can email the attendees of a calendar event when it changes; the entrypoint writes this [hook] configuration only when the owner has set a relay under Settings → Email relay, and removes it when they have not, so Radicale sends no mail by default. When set, notices go through the owner's own chosen provider. This is the narrowest of Radicale's outbound features — attendee notices only — and is separate from the authentication backends above; MOS never uses the relay itself. Radicale 3.9.1 adds opt-in iTIP scheduling messages to the email hook; it is off by default (itip_enabled = False), MOS does not set it, and the 3.9.1.1 package logs itip_enabled=False when a relay is configured, so the hook keeps sending only the attendee notices described here. Radicale 3.9.2 changes only logging in the email hook.",
-      "source": "apps/radicale/entrypoint.sh, apps/radicale/manifest.json, and the email hook's startup log in the built 3.9.1.1 package image"
+      "claim": "MOS wires Radicale's [hook] email notifications to the shared, optional MOS email relay. Radicale can email the attendees of a calendar event when it changes; the entrypoint writes this [hook] configuration only when the owner has set a relay under Settings → Email relay, and removes it when they have not, so Radicale sends no mail by default. When set, notices go through the owner's own chosen provider. This is the narrowest of Radicale's outbound features — attendee notices only — and is separate from the authentication backends above; MOS never uses the relay itself. Radicale 3.9.1 adds opt-in iTIP scheduling messages to the email hook; it is off by default (itip_enabled = False), MOS does not set it, and the 3.9.1.1 package logs itip_enabled=False when a relay is configured, so the hook keeps sending only the attendee notices described here. Radicale 3.9.2 changes only logging in the email hook. Radicale 3.9.3 changes iTIP owner mapping and adds itip_owner_reply_to, both used only when itip_enabled is on; the 3.9.3.1 package logs itip_enabled=False with a relay configured.",
+      "source": "apps/radicale/entrypoint.sh, apps/radicale/manifest.json, and the email hook's startup log in the built 3.9.1.1 and 3.9.3.1 package images"
     },
     {
       "type": "configured",
@@ -122,6 +129,12 @@
     },
     {
       "type": "observed",
+      "claim": "A packet capture inside the network namespace of the built 3.9.3.1 package container, on every interface including loopback, recorded no DNS queries and no packets to any address other than the test clients across a start on a data volume written by the 0.6.2 (3.9.2) package, authenticated and rejected requests, a principal PROPFIND, a calendar export as mos-service, the free/busy view, the web UI, a refused MOVE and DELETE of a collection by mos-service, an empty and a malformed PUT, a password change through mos-account, CalDAV requests from the package's mcp service listing calendars and events and adding one event, and about 30 seconds idle; the only other traffic was the image's own loopback healthcheck, ARP, and an IPv6 router solicitation from the kernel.",
+      "source": "tcpdump capture of the locally built package image, 2026-12-07",
+      "retrievedAt": "2026-12-07"
+    },
+    {
+      "type": "observed",
       "claim": "The MOS E2E network capture recorded this package on a MOS lab on 2026-10-05, through install, the package's own journey (signing in, creating a calendar and an address book in the web UI, and putting an event over CalDAV and a contact over CardDAV), a backup and a restore. It recorded every DNS lookup the package's containers made, read inside each container, every connection they opened to a public address, read on the Docker bridges, and every request the browser made to a host outside the suite. A control lookup and connection sent from inside each container showed up, so silence here is a measurement rather than a capture that failed. The container made no lookup and no connection, and the browser made no request outside the suite.",
       "source": "MOS E2E `npm run e2e -- @app-cycle radicale`, run 20261005-112126-app-cycle-radicale (network/report.md), on the package version reviewed before this revision",
       "retrievedAt": "2026-10-05"
@@ -134,20 +147,20 @@
       "claim": "Radicale ships no telemetry, analytics, or update-check behaviour, so no telemetry-disabling configuration is required or applied by the package.",
       "source": "Radicale project documentation (v3)",
       "url": "https://radicale.org/v3.html",
-      "retrievedAt": "2026-11-19"
+      "retrievedAt": "2026-12-07"
     }
   ],
   "policies": [
     {
       "kind": "license",
-      "url": "https://github.com/Kozea/Radicale/blob/v3.9.2/COPYING.md",
-      "retrievedAt": "2026-11-19",
+      "url": "https://github.com/Kozea/Radicale/blob/v3.9.3/COPYING.md",
+      "retrievedAt": "2026-12-07",
       "publisher": "Radicale project (Kozea)"
     },
     {
       "kind": "license",
       "url": "https://github.com/tomsquest/docker-radicale/blob/master/LICENSE",
-      "retrievedAt": "2026-11-19",
+      "retrievedAt": "2026-12-07",
       "publisher": "Thomas Queste (tomsquest)"
     }
   ],
@@ -166,8 +179,8 @@
     "appVersion": "3.7.6"
   },
   "openQuestions": [
-    "The 2026-07-31, 2026-10-06, 2026-10-25, 2026-11-15 and 2026-11-19 packet captures covered minutes of provisioning, active use, and restarts; outbound behaviour on longer timers than that window is excluded by the code and build-definition review rather than by observation. The lab E2E network step, which reads DNS inside the container, last ran on 2026-10-05 against an earlier package version and has not yet run against 3.8.3, 3.9.1 or 3.9.2.",
-    "No packet capture has yet covered the mcp service; that its only connection is to the radicale service rests on the review of mcp-server.py, which opens no other address.",
+    "The 2026-07-31, 2026-10-06, 2026-10-25, 2026-11-15, 2026-11-19 and 2026-12-07 packet captures covered minutes of provisioning, active use, and restarts; outbound behaviour on longer timers than that window is excluded by the code and build-definition review rather than by observation. The lab E2E network step, which reads DNS inside the container, last ran on 2026-10-05 against an earlier package version and has not yet run against 3.8.3 or any 3.9 release.",
+    "The mcp service's container was not itself captured; the 2026-12-07 capture of the radicale container saw its CalDAV requests arrive and nothing else, and that it opens no other address rests on the review of mcp-server.py.",
     "CalDAV/CardDAV client apps may copy synced calendar and contact data into device or vendor cloud backups depending on each client's settings, which is outside the server package's control.",
     "The package provisions a single bootstrap Radicale user; multi-user authentication, password rotation, and DAV auto-discovery are future package work not covered by this review."
   ]
