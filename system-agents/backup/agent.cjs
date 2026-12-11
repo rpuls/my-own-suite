@@ -804,7 +804,7 @@ async function eraseOtherServersArchive(body) {
   try {
     fs.renameSync(archive.root, doomed);
   } catch (error) {
-    if (error.code === 'EROFS') throw new Error('MOS can read this drive but cannot change it until it is checked in Settings → Storage.');
+    if (error.code === 'EROFS') throw new Error('MOS can read this drive but cannot change it until a Windows computer checks it; Settings → Storage shows how.');
     throw error;
   }
   eraseBehind(doomed);

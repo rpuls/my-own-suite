@@ -28,12 +28,12 @@ import {
   type StorageEntry,
   type StorageUsage,
 } from './model';
-import { CheckDialog, DisconnectDialog, EjectDialog, ForgetDialog, FormatStickDialog, RenameDialog, UseAgainDialog } from './StorageDialogs';
+import { DisconnectDialog, EjectDialog, ForgetDialog, FormatStickDialog, RenameDialog, UseAgainDialog, WindowsCheckDialog } from './StorageDialogs';
 import { CloudUsage, UsageBar, usageSegments } from './UsageBar';
 
 type Flow =
   | { kind: 'add' }
-  | { kind: 'check' | 'disconnect' | 'eject' | 'forget' | 'rename' | 'use'; id: string }
+  | { kind: 'disconnect' | 'eject' | 'forget' | 'rename' | 'use' | 'windows-check'; id: string }
   | { archiveId: string; id: string; kind: 'erase' }
   | { kind: 'edit'; draft: BucketDraft }
   | { kind: 'edit-share'; draft: ShareDraft }
@@ -102,6 +102,7 @@ function RowDetails({ backupsKnown, entry, onRename, usage }: { backupsKnown: bo
     {entry.kind === 'system' ? <p className="suite-meta">Your apps keep their own data here, and that data is part of your MOS backups.{entry.encrypted ? ' Encrypted, so it cannot be read if the server is stolen.' : ''}</p> : null}
     {holdsFiles && contents ? <p className="suite-meta">{entry.kind === 'share' ? 'In this shared folder' : 'On this drive'}: <span className="suite-storage-contents">{contents}</span></p> : null}
     {holdsFiles && !contents && entry.connected && backupsKnown ? <p className="suite-meta">Nothing MOS keeps is {here} yet. Pick it when you install an app that keeps files on a drive, or as a place for backups.</p> : null}
+    {entry.notice ? <p className="suite-storage-warning">{entry.notice}</p> : null}
     {entry.kind !== 'system' && !backupsKnown ? <p className="suite-storage-warning">{BACKUPS_UNKNOWN_LINE}</p> : null}
     {entry.kind === 'bucket' && backupsKnown && !entry.backups?.ours ? <p className="suite-meta">This server&apos;s backups go here once you back up to it from Backup &amp; Restore.</p> : null}
     {holdsFiles ? <p className="suite-storage-note">
@@ -137,7 +138,7 @@ function StorageRow({ entry, expanded, facts, onFlow, onToggle, usage }: {
   ];
   const trailing = <>
     {running ? <span className="suite-meta suite-storage-flow-working"><Spinner />Working</span> : null}
-    {!running && entry.capabilities.checkable ? <button className="mos-btn mos-btn-primary mos-btn-sm" onClick={() => onFlow({ id: entry.id, kind: 'check' })} type="button">Check drive</button> : null}
+    {!running && entry.capabilities.needsWindowsCheck ? <button className="mos-btn mos-btn-secondary mos-btn-sm" onClick={() => onFlow({ id: entry.id, kind: 'windows-check' })} type="button">How to fix</button> : null}
     {!running && entry.state === 'ejected' && entry.connected ? <button className="mos-btn mos-btn-secondary mos-btn-sm" onClick={() => onFlow({ id: entry.id, kind: 'use' })} type="button">{isShare ? 'Connect again' : 'Use it again'}</button> : null}
     {!running && isShare && (entry.state === 'unreachable' || entry.state === 'failed') ? <button className="mos-btn mos-btn-secondary mos-btn-sm" onClick={() => onFlow({ id: entry.id, kind: 'use' })} type="button">Try now</button> : null}
     {!running && expanded && entry.capabilities.holdsAppFolders ? (entry.capabilities.browsable
@@ -227,7 +228,7 @@ export function StoragePanel() {
     {flow?.kind === 'format' ? <FormatStickDialog onClose={close} onFormatted={() => { setFormatted(true); close(); }} stick={flow.stick} /> : null}
     {flowEntry && flow?.kind === 'eject' ? <EjectDialog act={act} appNames={appNamesFor(flowEntry, names)} entry={flowEntry} onClose={close} /> : null}
     {flowEntry && flow?.kind === 'use' ? <UseAgainDialog act={act} appNames={appNamesFor(flowEntry, names)} entry={flowEntry} onClose={close} /> : null}
-    {flowEntry && flow?.kind === 'check' ? <CheckDialog act={act} appNames={appNamesFor(flowEntry, names)} entry={flowEntry} onClose={close} /> : null}
+    {flowEntry && flow?.kind === 'windows-check' ? <WindowsCheckDialog appNames={appNamesFor(flowEntry, names)} entry={flowEntry} onClose={close} /> : null}
     {flowEntry && flow?.kind === 'rename' ? <RenameDialog entry={flowEntry} onClose={close} onRenamed={close} /> : null}
     {flowEntry && flow?.kind === 'disconnect' ? <DisconnectDialog entry={flowEntry} onClose={close} onDisconnected={close} /> : null}
     {flowEntry && flow?.kind === 'erase' ? <EraseBackupsDialog

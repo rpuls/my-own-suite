@@ -4,19 +4,46 @@ This file records architectural decisions that should survive beyond a single is
 
 For documentation ownership rules, see [docs/README.md](./README.md).
 
-## 2026-12-01: An App May Write To Its Own Folder, Through One Group MOS Gives Only Writers
+## 2026-12-10: MOS Never Repairs An NTFS Drive Itself; Windows Checks It
 
-Decision: A `storage` folder carries an `access` of `read` (the default) or `write` (manifest addition, MOS 0.25.0, enforced as the minimum). A `write` folder is bound read-write; every other folder stays a read-only bind. Drives and shares are mounted owned by root and by group 61000 (`FOLDER_WRITERS_GID`), group-writable (`fmask=0113,dmask=0002` on exFAT, NTFS and FAT32, `file_mode=0664,dir_mode=0775` on SMB), and only a service with a `write` folder runs with `--group-add 61000`. Containers are never run as root for this, and no file is ever chowned. An app with a `write` folder is held while its drive can only be read: the attach stops it instead of restarting it, a failed check leaves it stopped, an apply refuses to start it, its address shows the paused page, and the next attach that opens the drive read-write starts it. Packages from added sources may now declare `storage`, written folders included.
+Decision: An NTFS drive that needs a check stays open read-only and is never repaired by MOS. **Check drive** and its `ntfsfix --clear-dirty` are gone; the drive's row says, in plain words, to check it on a Windows computer (Properties, Tools, Check) and offers those steps behind **How to fix**. Reading apps keep running and writing apps stay held, as before. This replaces the Check half of 2026-10-18.
 
-Reason: exFAT, NTFS and SMB carry ownership per mount, not per file, so "this app may write here" can only be said at mount time. A uid per app cannot work when several apps share a drive. A group can: each container sees only its own bind-mounted folder, so a writer can reach no other app's folder, and the readonly bind keeps a reader read-only whatever the mode bits say. Any container user, root or not, writes once it holds the group, so packages need no image changes. External packages were kept from `storage` only while folders were new; their folders are still the only host paths they get, placed by MOS under their namespaced id.
+Reason: No Linux tool repairs NTFS as `chkdsk` does. In the lab (kernel 6.8, ntfs-3g 2022.10.3), a drive pulled mid-write and then cleared by `ntfsfix` lost files that had already been flushed in 3 of 4 runs, and the kernel driver and ntfs-3g disagreed on what the volume held. Clearing the flag made a damaged volume look healthy and then let apps write to it. A drive that needs a check is rare, and a read-only drive loses nothing.
 
 Consequences:
 
+- **The same message covers Windows fast startup**, which leaves a volume in the same state.
+- **The lab E2E `drive-check` step stands in for the Windows trip**: it pulls the image, clears the flag on it outside MOS, and plugs it back in.
+- **Check may return** only with a tool proven in the lab to keep saved files after a cut.
+
+## 2026-12-10: NTFS Drives Open Through ntfs-3g, Which Keeps No Linux Owners On The Drive
+
+Decision: NTFS drives are mounted with `ntfs-3g` (`big_writes,windows_names,usermapping=/dev/null/none` plus the ownerless options), not the kernel's `ntfs3`. ntfs-3g is a process, so the app agent starts it as a transient systemd mount unit (`systemd-mount`) that outlives the agent and the attach unit. Only when ntfs-3g refuses a drive is it shown through `ntfs3`, read-only, as a drive that needs a check on Windows. This reverses the driver choice of 2026-10-18; its read-only state and Eject rules stay.
+
+Reason: ntfs3 stores Linux owners and modes on the drive (`$LXUID`, `$LXGID`, `$LXMOD`) for anything it creates or changes, and reads them back in place of the mount options, so a folder MOS made stayed `root:mos-agent 0770` and no writer could write (issue #378, kernel 6.8). ntfs-3g stores nothing and shows every file with the mount options. In the lab (kernel 6.8.0-151, ntfs-3g 2022.10.3) it also kept every saved file across four cuts mid-write, where ntfs3-written drives lost files. It is slower on fast media (143 against 336 MB/s for a large write, about 1 ms against 0.2 ms per small file on a loop image); on a real USB hard disk the disk itself was slower than either (34 MB/s and 1.95 ms per file natively).
+
+Consequences:
+
+- **ntfs-3g never marks a drive dirty**, so Windows does not ask for a check after a pull. A drive Windows left hibernated, or with fast startup on, ntfs-3g opens read-only by itself, and MOS shows it as needing a check.
+- **MOS keeps its own "opened" note instead**: the boot id in the drive's `storage.json` record, set when it opens a drive read-write and cleared by Eject. A drive that comes back with this boot's note opens as normal and its row says it was removed while in use, until it is ejected; a server restart unmounts cleanly, so an older boot's note says nothing.
+- **`windows_names` refuses names Windows cannot open** (`:`, `?`, a trailing dot), so an app gets an error instead of a file Windows cannot read. `usermapping` stops a planted `.NTFS-3G/UserMapping` file switching the drive to per-file owners.
+- **Folders made under 0.23 to 0.24 need no migration**: ntfs-3g ignores what ntfs3 stored, and a rollback to ntfs3 reads ntfs-3g's files with the mount options.
+- **The files screen accepts `fuseblk`** as a writable drive.
+
+## 2026-12-01: An App May Write To Its Own Folder, And Every Drive Shows One Owner
+
+Decision: A `storage` folder carries an `access` of `read` (the default) or `write`, and may carry `additionalMounts`, the same folder in more services of the package, each with its own path and access (manifest additions, MOS 0.25.0, enforced as the minimum). A `write` mount is bound read-write; every other mount stays a read-only bind. App-folder storage is ownerless: exFAT, NTFS, FAT32 and SMB are mounted as user and group 61000, the files identity (`FILES_ID`), folders `0775` and files `0664` (`uid=61000,gid=61000,fmask=0113,dmask=0002`, FAT32 adding `quiet`; SMB `forceuid,forcegid,file_mode=0664,dir_mode=0775,nounix`). Every service with a `write` mount runs as `--user 61000:61000`, whatever its image names, and the app agent creates it with `docker create`, gives its named volumes to 61000 when their top is not already, and only then starts it. An app with a `write` folder is held while its drive can only be read: the attach stops it instead of restarting it, an apply refuses to start it, its address shows the paused page, and the next attach that opens the drive read-write starts it. Packages from added sources may declare `storage`, written folders included.
+
+Reason: These filesystems keep no Linux owner per file, so "this app may write here" can only be said at mount time. An earlier draft gave writers a group (`--group-add`) on a root-owned mount; it failed in #378, because a writer that is not the owner cannot `chmod`, set times or copy with metadata, which ordinary tools and apps do. One identity that owns every file, and that every writer runs as, makes all of that work without root, and owner files copied on from another computer look the same as app files. Each container still sees only its own bind-mounted folders, so a writer reaches no other app's folder, and the read-only bind keeps a reader read-only whatever the mode bits say.
+
+Consequences:
+
+- **The managed update opens every drive and share again** when an older MOS opened it with other options or another driver, restarting the apps on it, so nothing waits for an eject or a restart.
 - **The held state is the one the 2026-10-18 entry promised.** Nothing is held for a full drive: stopping the app frees no space, and the app is told by the write that failed.
-- **Files an app writes are the owner's,** like everything under `MOS-files`: not backed up, left on the drive after uninstall, and browsed, moved and deleted in Files with the usual confirmation. Files gives no extra warning inside a running writer's folder; an app that checks what it wrote, as Studio Cameras does, finds a file the owner moved.
-- **A drive or share keeps the options it was mounted with** until it is opened again. After the update that brings this, a writer can write only once its drive has been ejected and plugged back in, or the server restarted.
-- **A package that turns a folder from `read` to `write` asks for more access** (`folder-write:<name>`), so the update asks the owner first.
-- **`chown` and `chmod` do nothing useful on these folders,** because the filesystems have nowhere to keep the result; a package must not need them.
+- **Files an app writes are the owner's,** like everything under `MOS-files`: not backed up, left on the drive after uninstall, and browsed, moved and deleted in Files with the usual confirmation.
+- **A package that makes a folder written, for any of its services, asks for more access** (`folder-write:<name>`), so the update asks the owner first.
+- **`chmod` changes nothing and `chown` to another owner may fail** on these folders; a package must not need them, and drops `PUID`/`PGID`-style settings.
+- **An image that must start as root to work does not suit a written folder.** The s6-overlay images tried run as 61000 unchanged. Dropping capabilities and `no-new-privileges` for writers is later work.
 
 ## 2026-11-30: An App Reaches The Owner's AI Service Itself, Through Values MOS Hands It
 
@@ -208,7 +235,7 @@ Consequences:
 
 ## 2026-10-18: A Drive That Was Not Ejected Opens Read-Only, And MOS Never Forces It
 
-Decision: When ntfs3 refuses to open an NTFS drive read-write because it was unplugged or lost power while mounted (a dirty volume, or a journal that needs replaying), the app agent mounts it read-only and restarts its apps on it, and the drive shows as needing a check. **Check drive** stops the apps reading it, closes every mount of it, runs `ntfsfix --clear-dirty`, opens it read-write again and starts the apps; when that does not clear it, the drive stays read-only and the owner is pointed at Windows' own check. ntfs3's `force` option is never used. **Eject** stops the drive's apps and unmounts every mount of it without `--lazy`, so the volume is closed clean before "safe to unplug" is said; replugging returns through the udev attach unit, which starts them again. An owner sees one of five states per drive: working, needs a check (read-only), could not be opened (with the reason), not connected, and ejected.
+Decision: When ntfs3 refuses to open an NTFS drive read-write because it was unplugged or lost power while mounted (a dirty volume, or a journal that needs replaying), the app agent mounts it read-only and restarts its apps on it, and the drive shows as needing a check, which only Windows does (2026-12-10 removed MOS's own **Check drive**). ntfs3's `force` option is never used. **Eject** stops the drive's apps and unmounts every mount of it without `--lazy`, so the volume is closed clean before "safe to unplug" is said; replugging returns through the udev attach unit, which starts them again. An owner sees one of five states per drive: working, needs a check (read-only), could not be opened (with the reason), not connected, and ejected.
 
 Reason: A pulled cable and a power cut are the ordinary ways a home server's drive goes away, and both leave NTFS dirty, after which ntfs3 opens it only read-only. Refusing it outright stranded every file until the owner carried the drive to a Windows machine; read-only keeps every reader app whole, while writing to a dirty volume without a check is exactly how it gets corrupted.
 
@@ -218,7 +245,7 @@ Consequences:
 - **exFAT and FAT32 have no check state.** Linux and Windows both open them after an unclean unplug, so they stay read-write, and MOS runs no automatic repair on a filesystem without a journal, where a wrong guess loses files.
 - **Writer apps will be held, not started, on a read-only drive.** Every folder is mounted read-only into its app today, so nothing is held yet. The first package that writes to its folders adds the manifest notion of a written folder, and an app with one stays stopped with the reason while its drive needs a check; readers keep running.
 - **A drive is remembered after its last app is uninstalled**, so it is mounted again after a restart and the folders left on it stay listed. The storage record (`storage.json`, see 2026-10-19) has several writers, the agents and the attach unit, and every write takes a lock file beside it.
-- **`ntfs-3g` is a host package** on both install paths, for `ntfsfix` only; mounting stays on the kernel driver.
+- **`ntfs-3g` is a host package** on both install paths; mounting stays on the kernel driver.
 
 ## 2026-10-17: An App's Own Folders Live On A Drive The Owner Picks, And MOS Is The Only One Who Places Them
 

@@ -607,10 +607,6 @@ class AppAgentCore {
     return { ...await this.adapter.ejectDrive(driveOf(input)), status: 'ejected' };
   }
 
-  async checkDrive(input) {
-    return { ...await this.adapter.checkDrive(driveOf(input)), status: 'checked' };
-  }
-
   async snapshotPackage(input) {
     const request = assertPackageSnapshotRequest(input);
     const result = await this.adapter.snapshotAppPackage(request);

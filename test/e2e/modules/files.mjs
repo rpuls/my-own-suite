@@ -163,8 +163,9 @@ export async function files(ctx) {
 
   // Suite Manager going away for a while cuts the upload from the server's end.
   await waitForProgress(page, 20, 'the upload should get under way');
-  await runOnLab(ctx.env.labShell, 'systemctl stop mos-suite-manager && sleep 15 && systemctl start mos-suite-manager');
-  await expect(page.getByText('Connection lost — retrying')).toBeVisible({ timeout: 10000 });
+  const away = runOnLab(ctx.env.labShell, 'systemctl stop mos-suite-manager && sleep 15 && systemctl start mos-suite-manager');
+  await expect(page.getByText('Connection lost — retrying')).toBeVisible({ timeout: 15000 });
+  await away;
   await waitForProgress(page, 50, 'the upload should carry on after Suite Manager restarts');
   // And the browser losing its network, from this end.
   await page.context().setOffline(true);

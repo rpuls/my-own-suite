@@ -15,7 +15,7 @@ const RESERVED_PREFIX = '.mos-';
 const UPLOADS_DIR = '.mos-uploads';
 const DELETING_DIR = '.mos-deleting';
 const APPS_DIR = 'apps';
-const READ_ONLY_SENTENCE = 'This drive needs a check, so it opened read-only. Adding, moving and deleting are paused until Check drive in Settings → Storage puts it right.';
+const READ_ONLY_SENTENCE = 'This drive needs a check on a Windows computer, so it opened read-only. Adding, moving and deleting are paused until then; Settings → Storage shows how.';
 const NOT_MANAGED_SENTENCE = 'MOS does not manage these files, so they can be looked at and downloaded here but not changed.';
 // What Windows and macOS keep at the top of a drive for themselves.
 const HOUSEKEEPING = new Set(['$recycle.bin', 'system volume information', '.trashes', '.spotlight-v100', '.fseventsd', '.temporaryitems']);

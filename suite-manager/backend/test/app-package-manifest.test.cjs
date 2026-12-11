@@ -11,7 +11,7 @@ const {
   readAppPackageManifest,
   validateAppPackageManifest,
 } = require('../src/apps/package-manifest.cjs');
-const { networkConnectRequest } = require('../src/apps/app-package-internals.cjs');
+const { networkConnectRequest, renderDryRunProjections } = require('../src/apps/app-package-internals.cjs');
 
 const repoRoot = path.resolve(__dirname, '..', '..', '..');
 const v2AppsDir = path.join(repoRoot, 'apps');
@@ -673,11 +673,44 @@ test('a written folder needs the MOS that mounts it read-write, and reaches the 
   const withFolder = (folder, minimumMosVersion) => validManifest({ minimumMosVersion, storage: { folders: [folder] } });
   assert.deepEqual(validateAppPackageManifest(withFolder(footage, '0.25.0')), []);
   assert.deepEqual(validateAppPackageManifest(withFolder(footage, '0.24.0')), [
-    'a storage folder with access "write" requires minimumMosVersion 0.25.0 or later.',
+    'a storage folder with access "write" or additionalMounts requires minimumMosVersion 0.25.0 or later.',
   ]);
   assert.deepEqual(validateAppPackageManifest(withFolder({ ...footage, access: 'read' }, '0.23.0')), []);
   assert.ok(validateAppPackageManifest(withFolder({ ...footage, access: 'append' }, '0.25.0')).length);
   assert.deepEqual(publicPackageSummary(withFolder(footage, '0.25.0')).storage.folders, [{ access: 'write', name: 'Footage', service: 'example-app' }]);
+});
+
+test('a folder shared with more services of the package reaches each at its own path and access', () => {
+  const services = {
+    downloader: { dockerfile: 'Dockerfile', internalPort: 8081 },
+    'example-app': { dockerfile: 'Dockerfile', internalPort: 8080, volumes: ['data:/data'] },
+    player: { dockerfile: 'Dockerfile', internalPort: 8082 },
+  };
+  const media = {
+    additionalMounts: [{ access: 'write', path: '/data', service: 'downloader' }, { path: '/media', service: 'player' }],
+    name: 'Media',
+    path: '/library',
+    service: 'example-app',
+  };
+  const shared = (folder, minimumMosVersion = '0.25.0') => validManifest({ minimumMosVersion, resources: { services }, storage: { folders: [folder] } });
+  assert.deepEqual(validateAppPackageManifest(shared(media)), []);
+  assert.deepEqual(validateAppPackageManifest(shared(media, '0.24.0')), ['a storage folder with access "write" or additionalMounts requires minimumMosVersion 0.25.0 or later.']);
+  assert.deepEqual(validateAppPackageManifest(shared({ ...media, additionalMounts: [{ path: '/again', service: 'example-app' }] })), [
+    'storage.folders[0].additionalMounts[0].service already has this folder; a service gets each folder once.',
+  ]);
+  assert.deepEqual(validateAppPackageManifest(shared({ ...media, additionalMounts: [{ path: '/x', service: 'missing' }] })), [
+    'storage.folders[0].additionalMounts[0].service must name a service in resources.services.',
+  ]);
+  assert.ok(validateAppPackageManifest(shared({ ...media, additionalMounts: [{ path: 'relative', service: 'player' }] })).length);
+  assert.deepEqual(publicPackageSummary(shared(media)).storage.folders, [{ access: 'write', name: 'Media', service: 'example-app' }]);
+
+  const [projection] = renderDryRunProjections(shared(media), [], { folders: [{ driveId: '1A2B-3C4D', name: 'Media' }] });
+  const folders = Object.fromEntries(projection.content.services.map((service) => [service.id, service.folders]));
+  assert.deepEqual(folders, {
+    downloader: [{ access: 'write', drive: '1A2B-3C4D', name: 'Media', path: '/data' }],
+    'example-app': [{ access: 'read', drive: '1A2B-3C4D', name: 'Media', path: '/library' }],
+    player: [{ access: 'read', drive: '1A2B-3C4D', name: 'Media', path: '/media' }],
+  });
 });
 
 test('manifest validation rejects package paths that escape the app folder', () => {

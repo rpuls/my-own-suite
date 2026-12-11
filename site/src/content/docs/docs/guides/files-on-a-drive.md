@@ -37,7 +37,7 @@ Or add files from your browser. **Browse files** on the drive in Settings → St
 
 **Eject** in Settings → Storage pauses the apps on the drive and says when it is safe to unplug; plugging it back in starts them again.
 
-A drive pulled without ejecting, or cut off by a power failure, opens read-only when it returns, so your apps keep showing its files, and **Check drive** repairs it in seconds without unplugging it. The start page, the app's own page and Settings say when a drive needs a check, could not be opened, is not connected or was ejected.
+A drive pulled without ejecting, or cut off by a power failure, opens as normal when it returns, and its row in Settings → Storage says so until you eject it: a file being saved at that moment may be incomplete, and only a check on a Windows computer is a full one. A drive that cannot be written safely, such as one Windows left half shut down by fast startup, opens read-only, so your apps keep showing its files and nothing on it gets damaged. Apps that save files to it wait until it has been checked on a Windows computer: plug it in there, open the drive's Properties, choose Tools and then Check, and eject it before plugging it back in. **How to fix** on the drive's row in Settings → Storage shows the same steps. The start page, the app's own page and Settings say when a drive needs a check, could not be opened, is not connected or was ejected.
 
 ## Uninstalling an app
 

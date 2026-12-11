@@ -384,7 +384,32 @@
               },
               "access": {
                 "enum": ["read", "write"],
-                "description": "read (the default): mounted read-only, and the owner fills the folder. write: mounted read-write, and the service may create, change and delete files in it as any user, through a group MOS adds to that service alone. A package with a write folder requires minimumMosVersion 0.25.0, and the app stays stopped while its drive can only be read."
+                "description": "read (the default): mounted read-only, and the owner fills the folder. write: mounted read-write, and the service may create, change and delete files in it. MOS runs a service that writes to any folder as user and group 61000, whatever its image names, and every file on the drive shows as owned by them. A package with a write folder requires minimumMosVersion 0.25.0, and the app stays stopped while its drive can only be read."
+              },
+              "additionalMounts": {
+                "type": "array",
+                "minItems": 1,
+                "maxItems": 16,
+                "items": {
+                  "type": "object",
+                  "required": ["service", "path"],
+                  "properties": {
+                    "service": {
+                      "$ref": "#/$defs/appId",
+                      "description": "Another service of this package that gets the same folder."
+                    },
+                    "path": {
+                      "type": "string",
+                      "pattern": "^/[^:,\\u0000]+$",
+                      "description": "Absolute path inside that container where the folder appears. No colon or comma."
+                    },
+                    "access": {
+                      "enum": ["read", "write"],
+                      "description": "As the folder's own access, for this service alone. Defaults to read."
+                    }
+                  }
+                },
+                "description": "The same folder mounted into more services of this package, such as a downloader and a library manager that share one folder so a file can be moved or hard-linked between them. Each service appears once per folder. Requires minimumMosVersion 0.25.0."
               }
             }
           },

@@ -164,7 +164,7 @@ test('a drive without MOS-files lists empty, and a closed drive says why', async
 test('a read-only drive can be browsed but not added to', async () => {
   const { service } = fixture({ state: 'read-only' });
   assert.equal((await service.list(DRIVE, '')).drive.writable, false);
-  await assert.rejects(service.beginUpload(DRIVE, { lastModified: 1, name: 'a.txt', path: 'MOS-files', size: 1 }), /needs a check, so it opened read-only/u);
+  await assert.rejects(service.beginUpload(DRIVE, { lastModified: 1, name: 'a.txt', path: 'MOS-files', size: 1 }), /needs a check on a Windows computer, so it opened read-only/u);
 });
 
 test('routes refuse the signed-out, other sites and paths that leave the drive', async () => {

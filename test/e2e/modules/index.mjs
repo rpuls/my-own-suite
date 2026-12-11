@@ -4,7 +4,7 @@ import { absent, app, connect, install, installed, lifecycle, password, routes, 
 import { backup, cleanup, driveAway, driveFound, eraseOtherArchive, renameStorage, restore, takeover } from './backups.mjs';
 import { compare } from './compare.mjs';
 import { diagnostics } from './diagnostics.mjs';
-import { drive, driveCheck, driveEject, drivePull, powerCut, reboot, uninstall, useAgain } from './drive.mjs';
+import { drive, driveCheck, driveEject, driveHibernated, drivePull, powerCut, reboot, uninstall, useAgain } from './drive.mjs';
 import { files, filesLeftovers, filesLive, filesReadOnly } from './files.mjs';
 import { homepage, homepageCheck } from './homepage.mjs';
 import { dns01 } from './https.mjs';
@@ -32,6 +32,7 @@ export const MODULES = {
   drive,
   'drive-check': driveCheck,
   'drive-eject': driveEject,
+  'drive-hibernated': driveHibernated,
   'drive-pull': drivePull,
   'drive-files': files,
   'drive-files-leftovers': filesLeftovers,

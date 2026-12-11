@@ -102,23 +102,14 @@ export function UseAgainDialog({ act, appNames, entry, onClose }: { act: Act; ap
   </Dialog>;
 }
 
-export function CheckDialog({ act, appNames, entry, onClose }: { act: Act; appNames: string[]; entry: StorageEntry; onClose: () => void }) {
-  const { phase, start } = useDriveJob(entry, act);
-  const [how, setHow] = useState(false);
-  const footer = phase === 'ask'
-    ? <><button className="mos-btn mos-btn-secondary" onClick={onClose} type="button">Not now</button><button className="mos-btn mos-btn-primary" onClick={() => void start('check')} type="button">Check drive</button></>
-    : <button className="mos-btn mos-btn-primary" disabled={phase === 'working'} onClick={onClose} type="button">Done</button>;
-  return <Dialog footer={footer} onClose={() => { if (phase !== 'working') onClose(); }} title={`Check the ${entry.name}?`}>
-    {phase === 'ask' ? <p>The drive was unplugged without Eject, so it opened read-only to keep your files safe. The check fixes that. Apps using the drive restart when it finishes.</p> : null}
-    {phase === 'working' ? <>
-      <p className="suite-storage-flow-working"><Spinner />Checking the drive…</p>
-      <p className="suite-meta">Usually under a minute. The drive and its apps come back by themselves.</p>
-    </> : null}
-    {phase === 'done' ? <Notice title="Working again" variant="success"><p>{appNames.length ? `${joinNames(appNames)} restarted · drive is fully usable` : 'The drive is fully usable'}</p></Notice> : null}
-    {phase === 'failed' ? <Notice title="The quick check wasn't enough" variant="warning">
-      <p>Your files are still readable. For a full repair, plug the drive into a Windows computer and run its check. {how ? null : <button className="mos-link suite-link-button" onClick={() => setHow(true)} type="button">How</button>}</p>
-      {how ? <p>{WINDOWS_CHECK_STEPS}</p> : null}
-    </Notice> : null}
+// MOS does not repair NTFS itself: no Linux tool does it without risking saved files.
+export function WindowsCheckDialog({ appNames, entry, onClose }: { appNames: string[]; entry: StorageEntry; onClose: () => void }) {
+  return <Dialog footer={<button className="mos-btn mos-btn-primary" onClick={onClose} type="button">Done</button>} onClose={onClose} title={`Checking the ${entry.name}`}>
+    {entry.state === 'read-only'
+      ? <p>The drive was unplugged or lost power without being ejected, or Windows did not shut down fully. It opened read-only so nothing on it gets damaged{appNames.length ? `, and ${joinNames(appNames)} can still read ${appNames.length > 1 ? 'their' : 'its'} files` : ''}.</p>
+      : <p>MOS could not open this drive, even to read it.</p>}
+    <p>Only Windows repairs this kind of drive safely. {WINDOWS_CHECK_STEPS}</p>
+    <p className="suite-meta">Apps that save files here start again on their own once the drive is back and can be written to.</p>
   </Dialog>;
 }
 

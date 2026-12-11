@@ -80,7 +80,7 @@ export type UnmetRequirement = { id: string; reason: string };
 export type AppStorage = { description: string | null; folders: Array<{ access: 'read' | 'write'; name: string; service: string }>; label: string | null; required: boolean };
 
 // One job on one drive, read back with the storage list; `format` is an install stick's.
-export type DriveStep = ProgressStep & { id: 'check' | 'eject' | 'format' | 'use' };
+export type DriveStep = ProgressStep & { id: 'eject' | 'format' | 'use' };
 
 export type AppPackageSummary = {
   // The app's own version, as its manifest declares it; `version` below is the

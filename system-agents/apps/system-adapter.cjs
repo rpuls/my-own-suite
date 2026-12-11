@@ -11,7 +11,7 @@ const { collectPackageFiles, digestAppPackage, parseNamespacedPackageId, verifyS
 const { describeDuration, describeFailure, indent, maskValues, runCommand, tailOutput } = require('../lib/command-output.cjs');
 const { BUILD_TIMINGS_FILENAME, recordBuildTiming } = require('../lib/app-build-timings.cjs');
 const { STORAGE_ATTACH_IDENTIFIER } = require('../../infrastructure/control-plane-runtime.cjs');
-const { FOLDER_WRITERS_GID, STORAGE_REGISTRY_FILENAME } = require('../../shared/storage-contract.cjs');
+const { FILES_ID, STORAGE_REGISTRY_FILENAME } = require('../../shared/storage-contract.cjs');
 const { COMMAND_TIMEOUT_MS, accountOf, aiTokenCommandsOf, parseAccountAnswer, parseAiTokenAnswer } = require('../../shared/app-account-contract.cjs');
 const { CodedError } = require('../../shared/coded-error.cjs');
 const { PausedPages, pausedByDrives } = require('./paused-pages.cjs');
@@ -388,6 +388,10 @@ function describeConnectionError(error) {
   return [error?.code, tlsReason].filter(Boolean).join(': ') || 'connection failed';
 }
 
+function serviceVolumeNames(packageId, service) {
+  return (service.volumes || []).map(String).filter((volume) => volume.indexOf(':') > 0).map((volume) => appVolumeName(packageId, volume.slice(0, volume.indexOf(':'))));
+}
+
 class SystemAppAdapter {
   constructor({
     appsRoot = APPS_ROOT,
@@ -452,8 +456,20 @@ class SystemAppAdapter {
     return this.reattachDrive(driveId);
   }
 
+  // A managed update restarts this agent, and every drive or share an older MOS
+  // opened with other owners or another driver is opened again, its apps with it.
+  async reopenOutdatedMounts() {
+    for (const drive of await this.storage.drives()) {
+      if (!drive.mountPath || !await this.storage.outdatedMount(drive.id)) continue;
+      await this.reattachDrive(drive.id).then(
+        ({ restarted }) => this.logDriveEvent(`${drive.id} opened again with this release's options; restarted ${restarted} container(s)`),
+        (error) => this.logDriveEvent(`${drive.id}: not opened again: ${error.message}`),
+      );
+    }
+  }
+
   // A drive that opened read-only keeps its writers stopped; they start on the
-  // next attach that opens it read-write, from a check, a replug or Use it again.
+  // next attach that opens it read-write, from a replug or Use it again.
   async reattachDrive(driveId) {
     const { readOnly } = await this.storage.attach(driveId);
     if (!this.storage.isRemembered(driveId)) return { attached: true, restarted: 0 };
@@ -549,26 +565,6 @@ class SystemAppAdapter {
     await this.logDriveEvent(`install stick ${devicePath} formatted for storage`);
   }
 
-  async checkDrive(driveId) {
-    const containers = await this.driveContainers(driveId);
-    if (containers.length) await this.execute(this.dockerBinary, ['stop', ...containers], { timeoutMs: 180_000 });
-    let held = [];
-    try {
-      await this.storage.check(driveId);
-      await this.logDriveEvent(`drive ${driveId} checked; open read-write again`);
-    } catch (error) {
-      held = await this.driveContainers(driveId, { writers: true });
-      await this.logDriveEvent(`drive ${driveId}: check did not help: ${error.message}`);
-      throw error;
-    } finally {
-      // Without a mounted drive their binds have no source and they refuse to start.
-      const starting = containers.filter((id) => !held.includes(id));
-      if (starting.length) await this.execute(this.dockerBinary, ['start', ...starting], { timeoutMs: 180_000 }).catch(() => {});
-      await this.syncPausedPages();
-    }
-    return { restarted: containers.length };
-  }
-
   // Into the plug-in unit's journal, so diagnostics show what the owner pressed
   // in the same timeline as what the drive did.
   async logDriveEvent(message) {
@@ -581,7 +577,7 @@ class SystemAppAdapter {
   // a folder can never silently land on the system disk. The drive claims follow
   // what this apply mounts, so a rolled-back drive change lets go of its drive.
   // Only a folder the package declares written is bound read-write, and only its
-  // service joins the group that may write to a drive.
+  // service runs as the files identity, whatever user its image names.
   async containerMountArgs(packageId, services) {
     const byService = new Map();
     const mountedDrives = new Set();
@@ -601,7 +597,7 @@ class SystemAppAdapter {
         });
         for (const bind of binds) args.push('--mount', `type=bind,source=${bind.source},target=${bind.target}${bind.access === 'write' ? '' : ',readonly'}`);
         const written = new Set(binds.filter((bind) => bind.access === 'write').map((bind) => bind.drive));
-        if (written.size) args.push('--group-add', String(FOLDER_WRITERS_GID));
+        if (written.size) args.push('--user', `${FILES_ID}:${FILES_ID}`);
         for (const drive of new Set(binds.map((bind) => bind.drive))) {
           args.push('--label', `${STORAGE_DRIVE_LABEL}.${drive}=${written.has(drive) ? 'write' : 'true'}`);
           mountedDrives.add(drive);
@@ -612,6 +608,24 @@ class SystemAppAdapter {
     }
     this.storage.release(packageId, [...mountedDrives], [...writtenDrives]);
     return byService;
+  }
+
+  // A service that writes to a drive runs as the files identity, so the volumes it
+  // keeps its own state in are handed to that identity after `docker create` has
+  // filled them from the image, and before it first starts.
+  async runContainer(packageId, service, args) {
+    const options = { mask: environmentSecrets([service]), timeoutMs: 60000 };
+    const name = args[args.indexOf('--name') + 1];
+    if (!args.includes('--user')) return this.execute(this.dockerBinary, ['run', '--detach', ...args], options);
+    await this.execute(this.dockerBinary, ['create', ...args], options);
+    for (const volume of serviceVolumeNames(packageId, service)) await this.giveVolumeToFilesIdentity(volume);
+    return this.execute(this.dockerBinary, ['start', name], { timeoutMs: 60000 });
+  }
+
+  async giveVolumeToFilesIdentity(volume) {
+    const mountpoint = String(await this.executeCapture(this.dockerBinary, ['volume', 'inspect', '--format', '{{.Mountpoint}}', volume], { timeoutMs: 10000 })).trim();
+    if (fs.statSync(mountpoint).uid === FILES_ID) return;
+    await this.execute('chown', ['-R', `${FILES_ID}:${FILES_ID}`, mountpoint], { timeoutMs: 10 * 60_000 });
   }
 
   waitUntilHealthy(runtime) {
@@ -667,13 +681,7 @@ class SystemAppAdapter {
   // — and must refuse loudly instead of silently adopting that data. Volumes
   // created before labeling existed carry no binding and stay accepted.
   async ensureAppVolumes({ instanceId, packageId, services }) {
-    const names = new Set();
-    for (const service of services) {
-      for (const volume of service.volumes || []) {
-        const separator = String(volume).indexOf(':');
-        if (separator > 0) names.add(appVolumeName(packageId, String(volume).slice(0, separator)));
-      }
-    }
+    const names = new Set(services.flatMap((service) => serviceVolumeNames(packageId, service)));
     for (const name of names) {
       const state = await this.appVolumeState(name);
       if (!state.exists) {
@@ -903,8 +911,8 @@ class SystemAppAdapter {
     await this.ensureAppVolumes({ instanceId, packageId, services });
     const mounts = await this.containerMountArgs(packageId, services);
     for (const service of services) {
-      await this.execute(this.dockerBinary, [
-        'run', '--detach', '--name', this.containerName(packageId, service.id, serviceCount), '--restart', 'unless-stopped',
+      await this.runContainer(packageId, service, [
+        '--name', this.containerName(packageId, service.id, serviceCount), '--restart', 'unless-stopped',
         ...CONTAINER_LOG_ARGS,
         '--network', networkName, '--network-alias', service.id,
         ...(service.public ? ['--publish', `127.0.0.1:${service.loopbackPort}:${service.internalPort}`] : []),
@@ -916,7 +924,7 @@ class SystemAppAdapter {
         ...Object.entries(service.environment || {}).sort(([left], [right]) => left.localeCompare(right)).flatMap(([key, value]) => ['--env', `${key}=${value}`]),
         ...mounts.get(service.id),
         service.imageTag,
-      ], { mask: environmentSecrets([service]), timeoutMs: 60000 }).catch((error) => {
+      ]).catch((error) => {
         throw error instanceof AppApplyError ? error : new AppApplyError('run', describeFailure(error, `docker run for service "${service.id}"`));
       });
     }
@@ -1237,9 +1245,7 @@ class SystemAppAdapter {
       for (const service of services) {
         activity = `docker run for service "${service.id}"`;
         const containerName = this.containerName(packageId, service.id, serviceCount);
-        await this.execute(this.dockerBinary, [
-          'run',
-          '--detach',
+        await this.runContainer(packageId, service, [
           '--name', containerName,
           '--restart', 'unless-stopped',
           ...CONTAINER_LOG_ARGS,
@@ -1253,7 +1259,7 @@ class SystemAppAdapter {
           ...Object.entries(service.environment || {}).sort(([left], [right]) => left.localeCompare(right)).flatMap(([key, value]) => ['--env', `${key}=${value}`]),
           ...mounts.get(service.id),
           service.imageTag,
-        ], { mask: environmentSecrets([service]), timeoutMs: 60000 });
+        ]);
       }
 
       stage = 'health';
