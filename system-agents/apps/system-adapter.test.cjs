@@ -1458,7 +1458,7 @@ test('the health probe asks for the app by the name its manifest gives it, not b
   assert.deepEqual(hosts, ['paperless:8000']);
 });
 
-async function folderApp(storage) {
+async function folderApp(storage, { volumeDir = '' } = {}) {
   const root = await tempDir();
   const appPackageRoot = path.join(root, 'packages');
   const instanceId = '12345678-1234-4123-8123-123456789abc';
@@ -1472,7 +1472,7 @@ async function folderApp(storage) {
     appsRoot: root,
     caddyBinary: 'caddy',
     dockerBinary: 'docker',
-    async execute(file, args) { commands.push({ args, file }); return { stdout: '' }; },
+    async execute(file, args) { commands.push({ args, file }); return { stdout: args.includes('{{.Mountpoint}}') ? volumeDir : '' }; },
     routesPath: path.join(root, 'routes.caddy'),
     storage,
     async waitForReady() {},
@@ -1515,22 +1515,27 @@ test('folders on a drive reach the container as read-only binds that cannot crea
   assert.ok(run.includes('mos.storage-drive.1A2B-3C4D=true'));
   assert.ok(run.includes('mos-app-jellyfin-config:/config'));
   assert.deepEqual(released, [['jellyfin', ['1A2B-3C4D'], []]]);
-  assert.equal(run.includes('--group-add'), false, 'a reader never joins the writers group');
+  assert.equal(run.includes('--user'), false, 'a reader keeps the user its image names');
 });
 
-test('a folder the app writes to is bound read-write, and only its service joins the writers group', async () => {
+test('a service that writes to its folder runs as the files identity, with its volumes handed to it before it starts', async () => {
   const released = [];
   const storage = {
     prepareFolders: async () => [{ access: 'write', drive: '1A2B-3C4D', source: '/media/mos-storage/1A2B-3C4D/MOS-files/apps/jellyfin/Movies', target: '/media/movies' }],
     release: (...args) => released.push(args),
   };
-  const { adapter, commands, runtime } = await folderApp(storage);
+  const volumeDir = await tempDir();
+  const { adapter, commands, runtime } = await folderApp(storage, { volumeDir });
   await adapter.applyAppServices(runtime);
 
-  const run = commands.find((command) => command.args[0] === 'run').args;
-  assert.ok(run.includes('type=bind,source=/media/mos-storage/1A2B-3C4D/MOS-files/apps/jellyfin/Movies,target=/media/movies'));
-  assert.equal(run[run.indexOf('--group-add') + 1], '61000');
-  assert.ok(run.includes('mos.storage-drive.1A2B-3C4D=write'));
+  assert.equal(commands.some((command) => command.args[0] === 'run'), false);
+  const create = commands.find((command) => command.args[0] === 'create').args;
+  assert.ok(create.includes('type=bind,source=/media/mos-storage/1A2B-3C4D/MOS-files/apps/jellyfin/Movies,target=/media/movies'));
+  assert.equal(create[create.indexOf('--user') + 1], '61000:61000');
+  assert.equal(create.includes('--group-add'), false);
+  assert.ok(create.includes('mos.storage-drive.1A2B-3C4D=write'));
+  const order = commands.map((command) => (command.file === 'chown' ? `chown ${command.args.join(' ')}` : command.args[0])).filter((step) => step === 'create' || step === 'start' || step.startsWith('chown'));
+  assert.deepEqual(order, ['create', `chown -R 61000:61000 ${volumeDir}`, 'start']);
   assert.deepEqual(released, [['jellyfin', ['1A2B-3C4D'], ['1A2B-3C4D']]]);
 });
 
@@ -1612,28 +1617,20 @@ test('an eject that cannot close the drive puts its apps back as they were', asy
   assert.match(logged()[0], /eject refused, apps put back: Something on the server is still using this drive\./u);
 });
 
-test('Check drive starts the stopped containers again whether or not the check repaired it', async () => {
-  const repaired = driveAdapter({ check: async () => {} });
-  assert.deepEqual(await repaired.adapter.checkDrive('1A2B-3C4D'), { restarted: 1 });
-  assert.deepEqual(repaired.commands(), ['stop c1', 'start c1']);
-  assert.match(repaired.logged()[0], /drive 1A2B-3C4D checked; open read-write again/u);
-
-  const refused = driveAdapter({ check: async () => { throw new StorageError('The quick check could not repair this drive.'); } });
-  await assert.rejects(refused.adapter.checkDrive('1A2B-3C4D'), /could not repair/u);
-  assert.deepEqual(refused.commands(), ['stop c1', 'start c1']);
-  assert.match(refused.logged()[0], /check did not help: The quick check could not repair this drive\./u);
+test('after an update, a drive an older MOS opened with other owners is opened again with its apps, and a current one is left alone', async () => {
+  const opened = [];
+  const { adapter, commands } = driveAdapter({
+    attach: async (id) => { opened.push(id); return { readOnly: false }; },
+    drives: async () => [{ id: 'OLD-0001', mountPath: '/m/OLD-0001' }, { id: 'NEW-0001', mountPath: '/m/NEW-0001' }, { id: 'AWAY-0001', mountPath: null }],
+    outdatedMount: async (id) => id === 'OLD-0001',
+  });
+  await adapter.reopenOutdatedMounts();
+  assert.deepEqual(opened, ['OLD-0001']);
+  assert.deepEqual(commands(), ['restart c1']);
 });
 
-test('a drive that opens read-only keeps the apps writing to it stopped until a check opens it read-write', async () => {
+test('a drive that opens read-only keeps the apps writing to it stopped until it opens read-write', async () => {
   const readOnly = driveAdapter({ attach: async () => ({ readOnly: true }) }, { writers: ['w1'] });
   assert.deepEqual(await readOnly.adapter.reattachDrive('1A2B-3C4D'), { attached: true, held: 1, restarted: 1 });
   assert.deepEqual(readOnly.commands(), ['stop w1', 'restart c1']);
-
-  const refused = driveAdapter({ check: async () => { throw new StorageError('The quick check could not repair this drive.'); } }, { writers: ['w1'] });
-  await assert.rejects(refused.adapter.checkDrive('1A2B-3C4D'), /could not repair/u);
-  assert.deepEqual(refused.commands(), ['stop c1 w1', 'start c1']);
-
-  const repaired = driveAdapter({ check: async () => {} }, { writers: ['w1'] });
-  await repaired.adapter.checkDrive('1A2B-3C4D');
-  assert.deepEqual(repaired.commands(), ['stop c1 w1', 'start c1 w1']);
 });

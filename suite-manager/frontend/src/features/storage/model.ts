@@ -9,7 +9,7 @@ import { formatBytes } from '../../lib/bytes';
 import type { AppJob, DriveStep } from '../apps/types';
 
 export type StorageState = 'available' | 'away' | 'ejected' | 'failed' | 'read-only' | 'ready' | 'unreachable';
-export type DriveAction = 'check' | 'eject' | 'use';
+export type DriveAction = 'eject' | 'use';
 export type StorageKind = 'bucket' | 'drive' | 'share' | 'system';
 export type AppNames = Map<string, string>;
 
@@ -40,7 +40,7 @@ export type StorageEntry = {
   availableBytes: number | null;
   backups: StorageBackups | null;
   bucket?: { accessKeyId: string; bucket: string; endpoint: string; folder: string; region: string };
-  capabilities: { browsable: boolean; checkable: boolean; ejectable: boolean; forgettable: boolean; holdsAppFolders: boolean; holdsBackups: boolean; renamable: boolean; writable: boolean };
+  capabilities: { browsable: boolean; ejectable: boolean; forgettable: boolean; holdsAppFolders: boolean; holdsBackups: boolean; needsWindowsCheck: boolean; renamable: boolean; writable: boolean };
   connected: boolean;
   // The kernel's, the command's or the provider's own words when it is not working.
   detail: string | null;
@@ -56,6 +56,8 @@ export type StorageEntry = {
   mountPath?: string | null;
   name: string;
   named: boolean;
+  // Something the owner should know about storage that works.
+  notice?: string | null;
   reason: string | null;
   removable?: boolean;
   share?: ShareFacts;
@@ -146,7 +148,7 @@ export function statePill(entry: Pick<Condition, 'connected' | 'state'>) {
 // gave one, these words where it did not. Empty when it is working.
 export function stateSentence(entry: Condition) {
   switch (entry.state) {
-    case 'read-only': return entry.reason || 'Apps can read it; nothing can be saved to it until it is checked.';
+    case 'read-only': return entry.reason || 'Apps can read it; nothing can be saved to it until a Windows computer checks it.';
     case 'failed': return entry.reason || 'MOS could not open this drive.';
     case 'away': return 'Plug it in to use it again.';
     case 'ejected':
@@ -209,7 +211,9 @@ export function rowLine(entry: StorageEntry, { backupsKnown, names }: RowFacts) 
       ? `${label} — ${apps.length ? `${joinNames(apps)} ${apps.length > 1 ? 'are' : 'is'} paused` : 'nothing is using it'} until it is back`
       : `${label} — plug it back in to use it again`;
     case 'available': return entry.backups?.ours ? hardwareLine(entry) : `${hardwareLine(entry)} · ${entry.reason || 'not opened yet'}`;
-    default: return backupsKnown && entry.backups?.otherServers.length ? `${hardwareLine(entry)} · also holds backups another server made` : hardwareLine(entry);
+    default:
+      if (entry.notice) return `${hardwareLine(entry)} · unplugged while in use last time`;
+      return backupsKnown && entry.backups?.otherServers.length ? `${hardwareLine(entry)} · also holds backups another server made` : hardwareLine(entry);
   }
 }
 
@@ -248,7 +252,7 @@ export function kindFact(entry: StorageEntry) {
 // Why something that could hold this cannot be picked right now, or ''.
 function stateFact(entry: StorageEntry) {
   if (entry.state === 'read-only' && entry.kind === 'share') return 'Read-only — MOS can read it but not save to it. Let MOS\'s user write there on the NAS, then pick it here';
-  if (entry.state === 'read-only' || (entry.state === 'failed' && entry.capabilities.checkable)) return 'Needs a check first — check it in Storage, then pick it here';
+  if (entry.state === 'read-only' || (entry.state === 'failed' && entry.capabilities.needsWindowsCheck)) return 'Needs a check first — check it on a Windows computer, then pick it here';
   if (entry.state === 'failed') return entry.reason || 'MOS could not open this drive.';
   if (entry.state === 'ejected' && entry.kind === 'share') return 'Disconnected — connect it again in Storage, then pick it here';
   if (entry.state === 'ejected') return entry.connected ? 'Ejected — use it again in Storage, then pick it here' : 'Ejected — plug it back in first';
@@ -301,12 +305,12 @@ export function appDriveNotice(app: { id: string; name: string }, entry: Storage
   const appName = app.name;
   const drive = entry.name;
   if (entry.state === 'read-only' && entry.writers.includes(app.id)) {
-    const linkLabel = entry.kind === 'share' ? 'See it in Settings → Storage' : 'Check it in Settings → Storage';
-    const why = entry.kind === 'share' ? `${drive} lets MOS read it but not save to it` : `${drive} needs a check before anything can be saved to it`;
+    const linkLabel = entry.kind === 'share' ? 'See it in Settings → Storage' : 'See how in Settings → Storage';
+    const why = entry.kind === 'share' ? `${drive} lets MOS read it but not save to it` : `${drive} needs a check on a Windows computer before anything can be saved to it`;
     return { body: `${appName} saves files in ${folders}, and ${why}. ${appName} starts again on its own once it can save there.`, linkLabel, title: `${appName} is paused — its ${drive} can only be read`, variant: 'warning' };
   }
   switch (entry.state) {
-    case 'read-only': return { body: `${appName} can show what is in ${folders}, but nothing can be saved there until ${drive} is checked.`, linkLabel: 'Check it in Settings → Storage', title: `${appName} can read its ${drive} but not save to it`, variant: 'warning' };
+    case 'read-only': return { body: `${appName} can show what is in ${folders}, but nothing can be saved there until ${drive} is checked on a Windows computer.`, linkLabel: 'See how in Settings → Storage', title: `${appName} can read its ${drive} but not save to it`, variant: 'warning' };
     case 'away': return { body: `${appName} cannot show your ${folders} until ${drive} is plugged back in.`, linkLabel: 'See it in Settings → Storage', title: `${appName}'s ${drive} is not connected`, variant: 'warning' };
     case 'unreachable': return { body: `${appName} cannot show your ${folders} until ${drive} answers again. MOS keeps trying every minute.`, linkLabel: 'See it in Settings → Storage', title: `${appName}'s ${drive} is not answering`, variant: 'warning' };
     case 'ejected': if (entry.kind === 'share') return { body: `Connect ${drive} again and ${appName} returns on its own.`, linkLabel: 'Connect it in Settings → Storage', title: `${appName} is paused — its ${drive} was disconnected`, variant: 'info' };
@@ -423,7 +427,7 @@ const nothing = () => EMPTY;
 
 export async function actOnDrive(driveId: string, action: DriveAction) {
   const started = await fetch(`/suite-manager/api/storage/drives/${encodeURIComponent(driveId)}/${action}`, { method: 'POST' })
-    .then((response) => jsonResponse<{ job: AppJob<DriveStep> }>(response, action === 'check' ? 'The drive could not be checked.' : action === 'eject' ? 'The drive could not be ejected.' : 'The drive could not be opened again.'));
+    .then((response) => jsonResponse<{ job: AppJob<DriveStep> }>(response, action === 'eject' ? 'The drive could not be ejected.' : 'The drive could not be opened again.'));
   await reloadStorage();
   return started.job;
 }

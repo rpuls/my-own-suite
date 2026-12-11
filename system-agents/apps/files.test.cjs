@@ -69,7 +69,7 @@ test('a drive that is away, read-only or not portable is never written', async (
   const away = fixture({ mount: null });
   await rejectsWith(away.agent.createFolder({ drive: DRIVE, name: 'X', path: '' }), 'FILES_DRIVE_AWAY');
   const readOnly = fixture({ mount: { fileSystem: 'ntfs', readOnly: true } });
-  await assert.rejects(readOnly.agent.createFolder({ drive: DRIVE, name: 'X', path: '' }), /needs a check, so it opened read-only/u);
+  await assert.rejects(readOnly.agent.createFolder({ drive: DRIVE, name: 'X', path: '' }), /needs a check on a Windows computer, so it opened read-only/u);
   const linux = fixture({ mount: { fileSystem: 'ext4', readOnly: false } });
   await rejectsWith(linux.agent.createFolder({ drive: DRIVE, name: 'X', path: '' }), 'FILES_DRIVE_UNSUITED');
 });

@@ -198,11 +198,14 @@ function resolveTemplatesDeep(value, configRows, options = {}) {
   return value;
 }
 
+// A folder's own service, or one of its additionalMounts, gets it at that mount's path.
 function serviceFolders(manifest, serviceId, placed) {
   const driveByName = new Map(placed.map((folder) => [folder.name, folder.driveId]));
   const folders = (Array.isArray(manifest.storage?.folders) ? manifest.storage.folders : [])
-    .filter((folder) => folder.service === serviceId && driveByName.has(folder.name))
-    .map((folder) => ({ access: folderAccess(folder), drive: driveByName.get(folder.name), name: folder.name, path: folder.path }));
+    .filter((folder) => driveByName.has(folder.name))
+    .flatMap((folder) => [folder, ...(Array.isArray(folder.additionalMounts) ? folder.additionalMounts : [])]
+      .filter((mount) => mount.service === serviceId)
+      .map((mount) => ({ access: folderAccess(mount), drive: driveByName.get(folder.name), name: folder.name, path: mount.path })));
   return folders.length ? { folders } : {};
 }
 

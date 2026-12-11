@@ -44,10 +44,10 @@ test('one list holds the system drive, every drive and every bucket, each with w
     ['object:0123456789ab', 'bucket', 'ready'],
   ]);
   const [system, films, linux, drawer, bucket] = storage;
-  assert.deepEqual(system.capabilities, { browsable: false, checkable: false, ejectable: false, forgettable: false, holdsAppFolders: false, holdsBackups: false, renamable: false, writable: false });
+  assert.deepEqual(system.capabilities, { browsable: false, ejectable: false, forgettable: false, holdsAppFolders: false, holdsBackups: false, needsWindowsCheck: false, renamable: false, writable: false });
   assert.equal(system.encrypted, true);
   assert.deepEqual([system.sizeBytes, system.diskSizeBytes, system.systemUsage], [450e9, 500e9, { appsBytes: 200e9, systemBytes: 14e9 }]);
-  assert.deepEqual([films.capabilities.holdsAppFolders, films.capabilities.ejectable, films.capabilities.checkable], [true, true, false]);
+  assert.deepEqual([films.capabilities.holdsAppFolders, films.capabilities.ejectable, films.capabilities.needsWindowsCheck], [true, true, false]);
   assert.deepEqual([linux.capabilities.holdsAppFolders, linux.capabilities.holdsBackups], [false, true]);
   assert.deepEqual([bucket.capabilities.holdsAppFolders, bucket.capabilities.holdsBackups], [false, true]);
   assert.deepEqual([bucket.backups.primary, bucket.backups.ours, bucket.backups.storedBytes, bucket.backups.lastBackupAt], [true, true, 140e9, '2026-10-18T03:00:00.000Z']);
@@ -147,7 +147,7 @@ test('a shared folder is listed as a drive that can hold everything, and can be 
   const share = { ...FILMS, apps: [], devicePath: null, fileSystem: 'cifs', id: 'share-0123456789ab', kind: 'share', name: 'NAS backups', share: { address: '\\\\nas\\backups', folder: '', server: 'nas', share: 'backups', username: 'mos' }, transport: 'network' };
   const listing = (drive) => new StorageService({ appAgent: { storageInventory: async () => ({ buckets: [], drives: [drive], installerSticks: [], system: null }) }, backupAgent: { status: async () => null } }).inventory();
   const [, open] = (await listing(share)).storage;
-  assert.deepEqual([open.kind, open.share.server, open.capabilities.holdsAppFolders, open.capabilities.holdsBackups, open.capabilities.ejectable, open.capabilities.checkable, open.capabilities.forgettable], ['share', 'nas', true, true, true, false, false]);
+  assert.deepEqual([open.kind, open.share.server, open.capabilities.holdsAppFolders, open.capabilities.holdsBackups, open.capabilities.ejectable, open.capabilities.needsWindowsCheck, open.capabilities.forgettable], ['share', 'nas', true, true, true, false, false]);
   const [, closed] = (await listing({ ...share, mountPath: null, state: 'ejected' })).storage;
   assert.equal(closed.capabilities.forgettable, true);
   const [, used] = (await listing({ ...share, apps: ['jellyfin'], mountPath: null, state: 'unreachable' })).storage;

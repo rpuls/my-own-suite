@@ -74,6 +74,22 @@ else
   systemctl start "mos-storage-attach@$uuid.service"
 fi`;
 
+// The owner's trips to a Windows computer, on a pulled loop image. Hibernating
+// leaves a marked hiberfil.sys, which ntfs-3g answers by opening read-only; a full
+// shutdown, the stand-in for Windows' check, removes it.
+const ON_WINDOWS = `set -e
+uuid="$1"; action="$2"; record="/var/lib/mos-lab-pulled-$uuid"
+read -r kind image < "$record"
+[ "$kind" = loop ] || { echo "only a loop image can go to the lab's Windows" >&2; exit 1; }
+dir="$(mktemp -d)"
+if [ "$action" = hibernate ]; then
+  ntfs-3g "$image" "$dir"
+  { printf HIBR; head -c 4092 /dev/zero; } > "$dir/hiberfil.sys"
+else
+  ntfs-3g -o remove_hiberfile "$image" "$dir"
+fi
+umount "$dir"; rmdir "$dir"`;
+
 // udev never announces a loop image, so after a restart it is attached as coldplug would.
 export const REMEMBER_LOOPS = `set -e
 losetup --noheadings --output BACK-FILE | sort -u > /var/lib/mos-lab-loops`;
@@ -104,6 +120,14 @@ export function pullDrive(ctx, driveId) {
 
 export function plugDrive(ctx, driveId) {
   return runOnLab(ctx.env.labShell, withArg(PLUG, driveId));
+}
+
+export function hibernatePulledOnWindows(ctx, driveId) {
+  return runOnLab(ctx.env.labShell, `set -- ${quote(driveId)} hibernate\n${ON_WINDOWS}`);
+}
+
+export function checkPulledOnWindows(ctx, driveId) {
+  return runOnLab(ctx.env.labShell, `set -- ${quote(driveId)} check\n${ON_WINDOWS}`);
 }
 
 export async function mountOptions(ctx, driveId) {

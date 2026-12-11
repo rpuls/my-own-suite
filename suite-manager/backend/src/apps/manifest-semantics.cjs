@@ -208,17 +208,26 @@ function validateRetiredSemantics(manifest, errors) {
 // An older MOS ignores the field and would run the app without its folders,
 // so unlike other additions the minimum version is enforced, not just advised.
 const STORAGE_MINIMUM_MOS_VERSION = '0.23.0';
-// Likewise, an older MOS would mount a written folder read-only and the app would fail.
+// Likewise, an older MOS would mount a written folder read-only and the app would
+// fail, and would leave out a folder's additional mounts.
 const WRITTEN_FOLDER_MINIMUM_MOS_VERSION = '0.25.0';
+
+// Every mount of a folder: into its own service, then each additional one.
+function folderMounts(folder, prefix) {
+  const own = { access: folder.access, path: folder.path, prefix, service: folder.service };
+  const more = Array.isArray(folder.additionalMounts) ? folder.additionalMounts : [];
+  return [own, ...more.map((mount, index) => (isRecord(mount) ? { access: mount.access, path: mount.path, prefix: `${prefix}.additionalMounts[${index}]`, service: mount.service } : null)).filter(Boolean)];
+}
 
 function validateStorageSemantics(manifest, errors) {
   if (!isRecord(manifest.storage) || !Array.isArray(manifest.storage.folders)) return;
   if (typeof manifest.minimumMosVersion === 'string' && compareSemver(manifest.minimumMosVersion, STORAGE_MINIMUM_MOS_VERSION) < 0) {
     errors.push(`storage requires minimumMosVersion ${STORAGE_MINIMUM_MOS_VERSION} or later.`);
   }
-  const writes = manifest.storage.folders.some((folder) => isRecord(folder) && folder.access === 'write');
-  if (writes && typeof manifest.minimumMosVersion === 'string' && compareSemver(manifest.minimumMosVersion, WRITTEN_FOLDER_MINIMUM_MOS_VERSION) < 0) {
-    errors.push(`a storage folder with access "write" requires minimumMosVersion ${WRITTEN_FOLDER_MINIMUM_MOS_VERSION} or later.`);
+  const folders = manifest.storage.folders.filter(isRecord);
+  const needsNewer = folders.some((folder) => folder.additionalMounts !== undefined || folderMounts(folder, '').some((mount) => mount.access === 'write'));
+  if (needsNewer && typeof manifest.minimumMosVersion === 'string' && compareSemver(manifest.minimumMosVersion, WRITTEN_FOLDER_MINIMUM_MOS_VERSION) < 0) {
+    errors.push(`a storage folder with access "write" or additionalMounts requires minimumMosVersion ${WRITTEN_FOLDER_MINIMUM_MOS_VERSION} or later.`);
   }
   const services = isRecord(manifest.resources?.services) ? manifest.resources.services : {};
   const names = new Set();
@@ -231,21 +240,26 @@ function validateStorageSemantics(manifest, errors) {
       if (names.has(key)) errors.push(`${prefix}.name duplicates another folder; names are compared ignoring case because most drives do.`);
       names.add(key);
     }
-    const service = services[folder.service];
-    if (typeof folder.service === 'string' && !isRecord(service)) {
-      errors.push(`${prefix}.service must name a service in resources.services.`);
+    const servicesOfFolder = new Set();
+    for (const mount of folderMounts(folder, prefix)) {
+      const service = services[mount.service];
+      if (typeof mount.service === 'string' && !isRecord(service)) {
+        errors.push(`${mount.prefix}.service must name a service in resources.services.`);
+      }
+      if (servicesOfFolder.has(mount.service)) errors.push(`${mount.prefix}.service already has this folder; a service gets each folder once.`);
+      servicesOfFolder.add(mount.service);
+      if (typeof mount.path !== 'string') continue;
+      if (path.posix.normalize(mount.path) !== mount.path || mount.path.endsWith('/')) {
+        errors.push(`${mount.prefix}.path must be a canonical absolute path.`);
+      }
+      const mountKey = `${mount.service}:${mount.path}`;
+      if (paths.has(mountKey)) errors.push(`${mount.prefix}.path is already used by another folder in the same service.`);
+      paths.add(mountKey);
+      const volumePaths = Array.isArray(service?.volumes)
+        ? service.volumes.filter((volume) => typeof volume === 'string').map((volume) => volume.slice(volume.indexOf(':') + 1))
+        : [];
+      if (volumePaths.includes(mount.path)) errors.push(`${mount.prefix}.path is already a volume of service ${mount.service}.`);
     }
-    if (typeof folder.path !== 'string') continue;
-    if (path.posix.normalize(folder.path) !== folder.path || folder.path.endsWith('/')) {
-      errors.push(`${prefix}.path must be a canonical absolute path.`);
-    }
-    const mountKey = `${folder.service}:${folder.path}`;
-    if (paths.has(mountKey)) errors.push(`${prefix}.path is already used by another folder in the same service.`);
-    paths.add(mountKey);
-    const volumePaths = Array.isArray(service?.volumes)
-      ? service.volumes.filter((volume) => typeof volume === 'string').map((volume) => volume.slice(volume.indexOf(':') + 1))
-      : [];
-    if (volumePaths.includes(folder.path)) errors.push(`${prefix}.path is already a volume of service ${folder.service}.`);
   }
 }
 

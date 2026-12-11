@@ -5,7 +5,10 @@ const os = require('node:os');
 const path = require('node:path');
 const test = require('node:test');
 
-const { AppStorage, MOUNT_OPTIONS, WRITER_HELD_REASON, storageCandidates, systemSpaces } = require('./storage.cjs');
+const { AppStorage, MOUNTS, NTFS_READ_ONLY, REMOVED_IN_USE_NOTICE, WRITER_HELD_REASON, mountUnitName, storageCandidates, systemSpaces } = require('./storage.cjs');
+
+const EXFAT_OPTIONS = MOUNTS.get('exfat').options;
+const BOOT = 'boot-1';
 
 const SYSTEM_DISK = {
   children: [
@@ -36,38 +39,44 @@ test('only drives off the system disk are candidates, and only permission-less f
   assert.match(drives[1].reason, /can hold backups but not app files/u);
 });
 
-// `refuse` names the mount options the "kernel" turns down, logging why as ntfs3 does.
-function fakeHost(blockdevices, { busy = [], fsck = true, refuse = () => null } = {}) {
+// Both `mount` and `systemd-mount` as one call. ntfs-3g's own options never show in
+// the mount table, as on a real host, so only its type tells its mount apart.
+function mountCall(file, args) {
+  if (file === 'systemd-mount') {
+    const value = (name) => args.find((arg) => arg.startsWith(`--${name}=`)).slice(name.length + 3);
+    return { options: value('options'), source: args.at(-2), target: args.at(-1), type: value('type') };
+  }
+  return { options: args[args.indexOf('-o') + 1], source: args.at(-2), target: args.at(-1), type: args[args.indexOf('-t') + 1] };
+}
+
+// `refuse` names the mounts the "driver" turns down, and why.
+function fakeHost(blockdevices, { busy = [], refuse = () => null } = {}) {
   const mounts = new Map();
   const calls = [];
-  let kernelLog = '';
   const executeCapture = async (file, args) => {
     if (file === 'lsblk') return JSON.stringify({ blockdevices });
     if (file === 'findmnt') {
       const mount = mounts.get(args.at(-1));
       if (!mount) throw new Error('not mounted');
-      return JSON.stringify({ filesystems: [{ options: `${mount.readOnly ? 'ro' : 'rw'},noatime`, source: mount.source }] });
+      return JSON.stringify({ filesystems: [{ fstype: mount.fsType, options: mount.options, source: mount.source }] });
     }
-    if (file === 'dmesg') return kernelLog;
     if (file === 'docker') return 'c1\nc2\n';
     throw new Error(`unexpected ${file}`);
   };
   const execute = async (file, args) => {
     calls.push([file, ...args]);
-    if (file === 'mount') {
-      const options = args[args.indexOf('-o') + 1];
-      const refusal = refuse(options);
-      if (refusal) {
-        kernelLog += `[${(calls.length / 10).toFixed(1)}] ntfs3: ${path.posix.basename(args.at(-2))}: ${refusal}\n`;
-        throw new Error('COMMAND_FAILED');
-      }
-      mounts.set(args.at(-1), { readOnly: options.split(',').includes('ro'), source: args.at(-2) });
+    if (file === 'mount' || file === 'systemd-mount') {
+      const call = mountCall(file, args);
+      const refusal = refuse(call);
+      if (refusal) throw Object.assign(new Error('COMMAND_FAILED'), { output: refusal });
+      const readOnly = call.options.split(',').includes('ro');
+      const shown = call.type === 'ntfs-3g' ? `${readOnly ? 'ro' : 'rw'},user_id=0,group_id=0,allow_other` : `${readOnly ? 'ro' : 'rw'},${call.options}`;
+      mounts.set(call.target, { fsType: call.type === 'ntfs-3g' ? 'fuseblk' : call.type, options: shown, readOnly, source: call.source });
     }
     if (file === 'umount') {
       if (busy.includes(args.at(-1))) throw new Error('target is busy');
       mounts.delete(args.at(-1));
     }
-    if (file === 'ntfsfix' && !fsck) throw new Error('Volume is corrupt. You should run chkdsk.');
     return { stdout: '' };
   };
   return { calls, execute, executeCapture, mounts };
@@ -75,7 +84,7 @@ function fakeHost(blockdevices, { busy = [], fsck = true, refuse = () => null } 
 
 async function storageFor(host) {
   const root = await fsp.mkdtemp(path.join(os.tmpdir(), 'mos-storage-'));
-  const storage = new AppStorage({ registryPath: path.join(root, 'storage.json'), execute: host.execute, executeCapture: host.executeCapture, mountRoot: path.join(root, 'media') });
+  const storage = new AppStorage({ bootId: BOOT, registryPath: path.join(root, 'storage.json'), execute: host.execute, executeCapture: host.executeCapture, mountRoot: path.join(root, 'media') });
   return { root, storage };
 }
 
@@ -88,13 +97,14 @@ test('preparing folders mounts the drive with MOS options, creates them on it, f
   ]);
 
   const target = path.posix.join(path.join(root, 'media'), '1A2B-3C4D');
-  assert.deepEqual(host.calls, [['mount', '-t', 'exfat', '-o', MOUNT_OPTIONS, '/dev/sdb1', target], ['sync', '--file-system', target]]);
+  assert.deepEqual(host.calls, [['mount', '-t', 'exfat', '-o', EXFAT_OPTIONS, '/dev/sdb1', target], ['sync', '--file-system', target]]);
+  assert.match(EXFAT_OPTIONS, /^uid=61000,gid=61000,fmask=0113,dmask=0002,/u);
   assert.deepEqual(binds.map((bind) => [bind.target, path.relative(target, bind.source).split(path.sep).join('/')]), [
     ['/media/movies', 'MOS-files/apps/jellyfin/Movies'],
     ['/media/series', 'MOS-files/apps/jellyfin/Series'],
   ]);
   assert.ok(fs.statSync(binds[0].source).isDirectory());
-  assert.deepEqual(storage.registry.read().drives['1A2B-3C4D'], { apps: ['jellyfin'], fileSystem: 'exfat', label: 'FILMS', model: 'Portable', sizeBytes: 2_000_000_000_000, transport: 'usb' });
+  assert.deepEqual(storage.registry.read().drives['1A2B-3C4D'], { apps: ['jellyfin'], fileSystem: 'exfat', label: 'FILMS', model: 'Portable', opened: BOOT, sizeBytes: 2_000_000_000_000, transport: 'usb' });
 
   await storage.prepareFolders('jellyfin', [{ drive: '1A2B-3C4D', name: 'Movies', path: '/media/movies' }]);
   assert.equal(host.calls.length, 2, 'a drive already mounted with its folders made is neither mounted nor flushed again');
@@ -107,7 +117,7 @@ test('a drive that is not there creates nothing, and a pulled drive is remounted
   assert.equal(fs.existsSync(path.join(root, 'media')), false);
 
   const stale = fakeHost([USB_DRIVE]);
-  stale.mounts.set(path.posix.join(path.join(root, 'media'), '1A2B-3C4D'), { readOnly: false, source: '/dev/sdz1' });
+  stale.mounts.set(path.posix.join(path.join(root, 'media'), '1A2B-3C4D'), { fsType: 'exfat', options: `rw,${EXFAT_OPTIONS}`, readOnly: false, source: '/dev/sdz1' });
   const fresh = new AppStorage({ registryPath: storage.registry.registryPath, execute: stale.execute, executeCapture: stale.executeCapture, mountRoot: path.join(root, 'media') });
   await fresh.attach('1A2B-3C4D');
   assert.deepEqual(stale.calls.map((call) => call[0]), ['umount', 'mount']);
@@ -142,7 +152,8 @@ test('a drive MOS was never told about is opened on sight and listed with what i
 });
 
 const NTFS = { fstype: 'ntfs', label: 'Ext HDD', mountpoints: [null], name: 'sdc1', path: '/dev/sdc1', size: 1_000_000_000_000, type: 'part', uuid: '20C2CDDCC2CDB676' };
-const DIRTY = (options) => (options.startsWith('ro,') ? null : 'volume is dirty and "force" flag is not set!');
+const NTFS_3G_REFUSAL = 'The disk contains an unclean file system (0, 0). Metadata kept in Windows cache, refused to mount.';
+const UNCLEAN = ({ type }) => (type === 'ntfs-3g' ? NTFS_3G_REFUSAL : null);
 
 async function claimedNtfs(options) {
   const host = fakeHost([NTFS], options);
@@ -151,10 +162,22 @@ async function claimedNtfs(options) {
   return { host, storage, target: path.posix.join(storage.mountRoot, NTFS.uuid) };
 }
 
-test('an NTFS drive Windows would check first opens read-only, so its apps keep their files', async () => {
-  const { host, storage, target } = await claimedNtfs({ refuse: DIRTY });
+test('NTFS opens through ntfs-3g in a mount unit of its own, with no Linux owners kept on the drive', async () => {
+  const { host, storage, target } = await claimedNtfs();
+  assert.equal((await storage.attach(NTFS.uuid)).readOnly, false);
+  assert.deepEqual(host.calls, [
+    ['systemctl', 'stop', mountUnitName(target)],
+    ['systemd-mount', '--no-ask-password', '--collect', '--type=ntfs-3g', `--options=${MOUNTS.get('ntfs').options}`, '/dev/sdc1', target],
+  ]);
+  assert.equal(mountUnitName('/media/mos-storage/20C2-CDDC'), 'media-mos\\x2dstorage-20C2\\x2dCDDC.mount');
+  assert.match(MOUNTS.get('ntfs').options, /uid=61000,gid=61000,.*big_writes,windows_names,usermapping=\/dev\/null\/none$/u);
+  assert.equal((await storage.drives())[0].state, 'ready');
+});
+
+test('an NTFS drive ntfs-3g refuses opens read-only through the kernel driver, so its apps keep their files', async () => {
+  const { host, storage, target } = await claimedNtfs({ refuse: UNCLEAN });
   assert.equal((await storage.attach(NTFS.uuid)).readOnly, true);
-  assert.deepEqual(host.calls.filter((call) => call[0] === 'mount').map((call) => call[4]), [MOUNT_OPTIONS, `ro,${MOUNT_OPTIONS}`]);
+  assert.deepEqual(host.calls.at(-1), ['mount', '-t', 'ntfs3', '-o', NTFS_READ_ONLY.options, '/dev/sdc1', target]);
   assert.ok(!host.calls.some((call) => call.join(' ').includes('force')), 'ntfs3 force is never used');
   assert.equal(host.mounts.get(target).readOnly, true);
 
@@ -162,18 +185,39 @@ test('an NTFS drive Windows would check first opens read-only, so its apps keep 
   assert.equal(drive.state, 'read-only');
   assert.equal(drive.usable, false);
   assert.match(drive.reason, /can read this drive, but nothing can be saved/u);
-  assert.match(drive.detail, /volume is dirty/u);
+  assert.match(drive.detail, /unclean file system/u);
+
+  await storage.attach(NTFS.uuid);
+  assert.equal(host.calls.filter((call) => call[0] === 'umount').length, 0, 'a read-only fallback is not reopened on every look');
+});
+
+test('a drive Windows left hibernated, which ntfs-3g opens read-only by itself, needs a check too', async () => {
+  const { storage } = await claimedNtfs();
+  const execute = storage.execute;
+  storage.execute = (file, args, options) => execute(file, file === 'systemd-mount' ? args.map((arg) => (arg.startsWith('--options=') ? `--options=ro,${arg.slice(10)}` : arg)) : args, options);
+  assert.equal((await storage.attach(NTFS.uuid)).readOnly, true);
+  assert.equal((await storage.drives())[0].state, 'read-only');
+});
+
+test('a drive an older MOS opened with other options is opened again', async () => {
+  const { host, storage, target } = await claimedNtfs();
+  host.mounts.set(target, { fsType: 'ntfs3', options: 'rw,uid=0,gid=61000,fmask=0113,dmask=0002', readOnly: false, source: '/dev/sdc1' });
+  assert.equal(await storage.outdatedMount(NTFS.uuid), true);
+  await storage.attach(NTFS.uuid);
+  assert.deepEqual(host.calls.map((call) => call[0]), ['umount', 'systemctl', 'systemd-mount']);
+  assert.equal(host.calls[0].includes('--lazy'), true, 'the apps on it hold the old mount until they are restarted');
+  assert.equal(await storage.outdatedMount(NTFS.uuid), false);
 });
 
 test('an app that writes to its folder is held on a read-only drive, while a reader still gets its folder', async () => {
-  const { storage } = await claimedNtfs({ refuse: DIRTY });
+  const { storage } = await claimedNtfs({ refuse: UNCLEAN });
   await assert.rejects(storage.prepareFolders('recorder', [{ access: 'write', drive: NTFS.uuid, name: 'Takes', path: '/takes' }]), (error) => error.message === WRITER_HELD_REASON);
   const [bind] = await storage.prepareFolders('jellyfin', [{ access: 'read', drive: NTFS.uuid, name: 'Music', path: '/media/music' }]);
   assert.equal(bind.access, 'read');
 });
 
 test('a read-only drive refuses a new folder in plain words', async () => {
-  const { storage } = await claimedNtfs({ refuse: DIRTY });
+  const { storage } = await claimedNtfs({ refuse: UNCLEAN });
   const mkdir = fs.mkdirSync;
   fs.mkdirSync = (target, options) => {
     if (String(target).endsWith('Music')) throw Object.assign(new Error('read-only file system'), { code: 'EROFS' });
@@ -187,42 +231,21 @@ test('a read-only drive refuses a new folder in plain words', async () => {
 });
 
 test('a drive that cannot be opened even to read it says so and points at Windows', async () => {
-  const { storage } = await claimedNtfs({ refuse: () => 'volume is dirty and "force" flag is not set!' });
+  const { storage } = await claimedNtfs({ refuse: () => 'NTFS signature is missing.' });
   await assert.rejects(storage.attach(NTFS.uuid), /even to read it\. Plug it into a Windows computer/u);
   const [drive] = await storage.drives();
   assert.deepEqual([drive.state, drive.usable], ['failed', false]);
   assert.match(drive.reason, /even to read it/u);
 });
 
-test('Check drive closes the drive, clears what an unplug left, and opens it read-write again', async () => {
-  let dirty = true;
-  const { host, storage, target } = await claimedNtfs({ refuse: (options) => (dirty ? DIRTY(options) : null) });
+test('a drive that needs a check stays read-only, is never repaired by MOS, and points at Windows', async () => {
+  const { host, storage } = await claimedNtfs({ refuse: UNCLEAN });
   await storage.attach(NTFS.uuid);
-  const execute = storage.execute;
-  storage.execute = async (file, args, options) => {
-    if (file === 'ntfsfix') dirty = false;
-    return execute(file, args, options);
-  };
-
-  await storage.check(NTFS.uuid);
-  assert.deepEqual(host.calls.filter((call) => ['umount', 'ntfsfix'].includes(call[0])), [['umount', target], ['ntfsfix', '--clear-dirty', '/dev/sdc1']]);
-  assert.equal(host.mounts.get(target).readOnly, false);
-  const [drive] = await storage.drives();
-  assert.deepEqual([drive.state, drive.detail], ['ready', null]);
-});
-
-test('a drive the quick check cannot repair stays readable and keeps the pointer to Windows', async () => {
-  const { storage } = await claimedNtfs({ fsck: false, refuse: DIRTY });
-  await storage.attach(NTFS.uuid);
-  await assert.rejects(storage.check(NTFS.uuid), /quick check could not repair this drive/u);
+  assert.equal(host.calls.some((call) => call[0] === 'ntfsfix'), false);
+  assert.equal(typeof storage.check, 'undefined');
   const [drive] = await storage.drives();
   assert.equal(drive.state, 'read-only');
-  assert.match(drive.reason, /Properties, choose Tools and then Check/u);
-});
-
-test('only NTFS drives are offered the check', async () => {
-  const { storage } = await storageFor(fakeHost([USB_DRIVE]));
-  await assert.rejects(storage.check('1A2B-3C4D'), /Only drives formatted as NTFS/u);
+  assert.match(drive.reason, /until a Windows computer checks it/u);
 });
 
 test('eject unmounts the drive everywhere, never lazily, and plugging it back in opens it again', async () => {
@@ -247,30 +270,17 @@ test('a drive something still holds open is not called safe to unplug', async ()
   storage.claim('1A2B-3C4D', 'jellyfin', { fileSystem: 'exfat', label: 'FILMS' });
   const target = path.posix.join(storage.mountRoot, '1A2B-3C4D');
   const busy = fakeHost([USB_DRIVE], { busy: [target] });
-  busy.mounts.set(target, { readOnly: false, source: '/dev/sdb1' });
+  busy.mounts.set(target, { fsType: 'exfat', options: `rw,${EXFAT_OPTIONS}`, readOnly: false, source: '/dev/sdb1' });
   const held = new AppStorage({ registryPath: storage.registry.registryPath, execute: busy.execute, executeCapture: busy.executeCapture, mountRoot: storage.mountRoot });
   await assert.rejects(held.eject('1A2B-3C4D'), /still using this drive/u);
   assert.equal((await held.drives())[0].state, 'ready');
 });
 
-test('a mount failure the kernel log does not explain stays the command failure', async () => {
-  const host = fakeHost([USB_DRIVE]);
-  const { storage } = await storageFor({
-    ...host,
-    execute: async (file) => { if (file === 'mount') throw new Error('COMMAND_FAILED'); return { stdout: '' }; },
-    executeCapture: async (file, args) => (file === 'dmesg' ? 'ntfs3: sdz1: volume is dirty\n' : host.executeCapture(file, args)),
-  });
+test('a drive that is not NTFS and will not mount stays the command failure', async () => {
+  const host = fakeHost([USB_DRIVE], { refuse: () => 'bad superblock' });
+  const { storage } = await storageFor(host);
   await assert.rejects(storage.attach('1A2B-3C4D'), /COMMAND_FAILED/u);
-});
-
-test('a dirty line the kernel logged before this mount attempt is not read as its refusal', async () => {
-  const host = fakeHost([NTFS]);
-  const { storage } = await storageFor({
-    ...host,
-    execute: async (file, args) => { if (file === 'mount') throw new Error('COMMAND_FAILED'); return host.execute(file, args); },
-    executeCapture: async (file, args) => (file === 'dmesg' ? '[3.1] ntfs3: sdc1: volume is dirty and "force" flag is not set!\n' : host.executeCapture(file, args)),
-  });
-  await assert.rejects(storage.attach(NTFS.uuid), /COMMAND_FAILED/u);
+  assert.equal(host.calls.length, 1, 'only NTFS falls back to read-only');
 });
 
 test('a Linux-formatted drive is refused for app folders in plain words, before anything is mounted', async () => {
@@ -438,4 +448,32 @@ test('the system disk is measured per filesystem, so the vault that holds the ap
     { availableBytes: 19e9, role: 'system', sizeBytes: 30e9 },
     { availableBytes: 400e9, role: 'apps', sizeBytes: 430e9 },
   ]);
+});
+
+test('a drive pulled while open says so when it comes back, until it is ejected; a restart or a reopen does not', async () => {
+  const host = fakeHost([USB_DRIVE]);
+  const { root, storage } = await storageFor(host);
+  const target = path.posix.join(path.join(root, 'media'), '1A2B-3C4D');
+  const notice = async (on = storage) => (await on.drives()).find((drive) => drive.id === '1A2B-3C4D').notice;
+  await storage.prepareFolders('jellyfin', [{ drive: '1A2B-3C4D', name: 'Movies', path: '/media/movies' }]);
+  assert.equal(await notice(), null);
+
+  host.mounts.set(target, { ...host.mounts.get(target), options: 'rw,uid=1000' });
+  await storage.attach('1A2B-3C4D');
+  assert.equal(await notice(), null, 'MOS reopening its own mount is not a pull');
+
+  host.mounts.delete(target);
+  await storage.attach('1A2B-3C4D');
+  assert.equal(await notice(), REMOVED_IN_USE_NOTICE);
+
+  host.mounts.delete(target);
+  const restarted = new AppStorage({ bootId: 'boot-2', registryPath: storage.registry.registryPath, execute: host.execute, executeCapture: host.executeCapture, mountRoot: storage.mountRoot });
+  await restarted.attach('1A2B-3C4D');
+  assert.equal(await notice(restarted), null);
+
+  host.mounts.delete(target);
+  await storage.attach('1A2B-3C4D');
+  await storage.eject('1A2B-3C4D');
+  await storage.attach('1A2B-3C4D');
+  assert.equal(await notice(), null);
 });

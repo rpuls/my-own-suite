@@ -427,6 +427,12 @@ test('a folder the app starts writing to is asked for as more access', () => {
   assert.deepEqual(diffRequestedPermissions(describeRequestedPermissions(reading), describeRequestedPermissions(writing)), ['folder-write:Footage']);
 });
 
+test('a folder another service starts writing to is asked for as more access', () => {
+  const folder = { additionalMounts: [{ path: '/in', service: 'downloader' }], name: 'Media', path: '/media', service: 'library' };
+  const writing = { ...folder, additionalMounts: [{ access: 'write', path: '/in', service: 'downloader' }] };
+  assert.deepEqual(diffRequestedPermissions(describeRequestedPermissions({ storage: { folders: [folder] } }), describeRequestedPermissions({ storage: { folders: [writing] } })), ['folder-write:Media']);
+});
+
 test('catalog refresh policy keeps a bounded retry cadence and last-known-good cache window', () => {
   assert.equal(CATALOG_REFRESH_POLICY.catalogIntervalMs, 6 * 60 * 60 * 1000);
   assert.equal(CATALOG_REFRESH_POLICY.advisoryIntervalMs, 60 * 60 * 1000);

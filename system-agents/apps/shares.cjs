@@ -3,7 +3,7 @@ const fs = require('node:fs');
 const net = require('node:net');
 const os = require('node:os');
 const path = require('node:path');
-const { FOLDER_WRITERS_GID } = require('../../shared/storage-contract.cjs');
+const { FILES_ID } = require('../../shared/storage-contract.cjs');
 const { StorageError } = require('./storage-error.cjs');
 
 // Shared folders on the network, reached over SMB and mounted where a drive would
@@ -18,8 +18,8 @@ const PROBE_TIMEOUT_MS = 2_000;
 const PROBE_TTL_MS = 5_000;
 // SMB 3 or later only. Soft, with a short echo, so a NAS that goes away turns
 // into errors within seconds rather than a process stuck on it. Owned as a
-// drive's files are: written by MOS and by a service that writes to its folder.
-const SHARE_MOUNT_OPTIONS = `vers=3,soft,echo_interval=10,uid=0,gid=${FOLDER_WRITERS_GID},file_mode=0664,dir_mode=0775,nodev,nosuid,noexec`;
+// drive's files are, whatever owners the server itself reports.
+const SHARE_MOUNT_OPTIONS = `vers=3,soft,echo_interval=10,uid=${FILES_ID},gid=${FILES_ID},forceuid,forcegid,file_mode=0664,dir_mode=0775,nounix,nodev,nosuid,noexec`;
 const MOUNT_TIMEOUT_MS = 30_000;
 
 function shareMountPath(id, root) {
@@ -32,6 +32,11 @@ function isShareId(id) {
 
 function newShareId() {
   return `share-${crypto.randomBytes(6).toString('hex')}`;
+}
+
+// A share an older MOS opened with other owners is opened again.
+function isCurrentShareMount(mount) {
+  return mount.options.includes(`uid=${FILES_ID}`) && mount.options.includes('forceuid');
 }
 
 function refuse(message) {
@@ -244,8 +249,9 @@ class NetworkShares {
     const target = shareMountPath(id, this.mountRoot);
     if (!await this.reachable(record.server, { fresh: true })) refuse(unreachableReason(record.server));
     const current = await this.mountOn(target);
-    if (current && current.source.toLowerCase() === shareSource(record).toLowerCase()) return { drive: this.descriptor(record), readOnly: current.readOnly, target };
-    if (current) await this.execute('umount', [target], { timeoutMs: MOUNT_TIMEOUT_MS });
+    if (current && current.source.toLowerCase() === shareSource(record).toLowerCase() && isCurrentShareMount(current)) return { drive: this.descriptor(record), readOnly: current.readOnly, target };
+    // Lazily, since the apps on it hold it until they are restarted onto the new mount.
+    if (current) await this.execute('umount', ['--lazy', target], { timeoutMs: MOUNT_TIMEOUT_MS });
     fs.mkdirSync(target, { recursive: true });
     try {
       await this.mount(record, shareSource(record), target);
@@ -367,6 +373,7 @@ class NetworkShares {
 module.exports = {
   NetworkShares,
   SHARE_MOUNT_OPTIONS,
+  isCurrentShareMount,
   isShareId,
   mountFailure,
   parseCredentials,

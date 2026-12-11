@@ -776,6 +776,12 @@ function folderAccess(folder) {
   return folder?.access === 'write' ? 'write' : 'read';
 }
 
+// What the owner is told about a folder: written when any service writes to it.
+function folderAccessAnywhere(folder) {
+  const mounts = [folder, ...(Array.isArray(folder?.additionalMounts) ? folder.additionalMounts : [])];
+  return mounts.some((mount) => folderAccess(mount) === 'write') ? 'write' : 'read';
+}
+
 // The security-relevant permission surface a package requests, as stable keys.
 // Used to show owners what they are granting before install and to detect
 // permission increases before an update.
@@ -796,7 +802,7 @@ function describeRequestedPermissions(manifest, { external = false } = {}) {
     }
   }
   for (const folder of Array.isArray(manifest?.storage?.folders) ? manifest.storage.folders : []) {
-    if (folder?.name) permissions.add(`${folderAccess(folder) === 'write' ? 'folder-write' : 'folder'}:${folder.name}`);
+    if (folder?.name) permissions.add(`${folderAccessAnywhere(folder) === 'write' ? 'folder-write' : 'folder'}:${folder.name}`);
   }
   if (isPlainRecord(manifest?.integrations)) {
     for (const key of Object.keys(manifest.integrations)) permissions.add(`integration:${key}`);
@@ -845,6 +851,7 @@ module.exports = {
   digestAppPackage,
   effectiveRouteHost,
   folderAccess,
+  folderAccessAnywhere,
   hostHeldPackages,
   namespacedPackageId,
   parseNamespacedPackageId,

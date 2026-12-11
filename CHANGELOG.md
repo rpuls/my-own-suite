@@ -13,11 +13,15 @@ Suite Manager shows these entries on its update screen, and `npm run release:che
 ### Added
 
 - **Apps can save their files on a drive or shared folder you pick.** An app such as a recorder or a download manager can now keep what it makes in its own folder there, instead of on the server's own disk. The install form and the app's page say when an app saves files to the drive. Those files are yours: they are not in MOS backups, you can open them from any computer, and they stay on the drive if you uninstall the app. While the drive can only be read, because it needs a check or the NAS lets MOS read but not save, that app stays stopped and says why, and starts again by itself once it can save there. Apps that only read their folder keep running. Apps from added sources can now keep folders on a drive too.
-  - **Compatibility:** a package marks a folder `"access": "write"` under `storage.folders` and must set `minimumMosVersion` to `0.25.0`. Drives and shares are now mounted owned by root and group 61000 and writable by that group, which only services with a written folder join; a drive or share open during the update keeps its old options until it is ejected and plugged back in, or the server restarts. This needs app agent contract 16.
+  - **Compatibility:** a package marks a folder `"access": "write"` under `storage.folders`, may share a folder with more of its services through `additionalMounts`, and must set `minimumMosVersion` to `0.25.0`. Every file on a drive or shared folder now shows as user and group 61000, and a service that writes to a folder runs as 61000 whatever its image says, with its volumes handed to that user. NTFS drives now open through ntfs-3g instead of the kernel's ntfs3 driver, which kept Linux owners on the drive and blocked writing apps; it writes more slowly on fast drives. The update opens every drive and shared folder again with the new settings, restarting the apps on it. This needs app agent contract 16.
 
 ### Changed
 
 - **The Apps screen is one calm list, grouped by where each app comes from.** The MOS catalog comes first, with companion apps such as ONLYOFFICE in the same panel, then a section per source you added, in alphabetical order. An app installed from a source now stays under that source instead of moving up among the MOS apps. Each app is a single row with its name and a line about it; only installed apps carry a status, and only when an update is ready does it say so. The search box says it also takes a GitHub link to add a source.
+
+### Removed
+
+- **MOS no longer repairs an NTFS drive itself.** Check drive is gone: the quick repair it ran could lose files that were already saved when a drive was pulled while being written. A drive pulled while in use now opens as normal, and its row says so until you eject it. One that needs a check, such as a drive Windows left in fast startup, still opens read-only so its apps can read it, and **How to fix** on its row shows how to check it on a Windows computer.
 
 ### Fixed
 

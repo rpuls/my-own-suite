@@ -34,6 +34,7 @@ The **baseline** is generation 1 as locked in MOS 0.17.0: every package must set
 | [`account`](#the-first-administrator-account) | 0.24.0 | A command the package ships that makes the owner the app's administrator, with the address held until it has run. |
 | [`update.retired`](#what-a-version-stops-holding-updateretired) | 0.24.0 | The setup fields and volumes a version stops declaring, each with a sentence for the owner. Replaces `update.breakingChanges`, which is ignored. |
 | [`storage.folders[].access`](#folders-on-the-owners-drive-storage) | 0.25.0 | `write` lets the app create, change and delete files in its folder on the drive. |
+| [`storage.folders[].additionalMounts`](#folders-on-the-owners-drive-storage) | 0.25.0 | The same folder mounted into more services of the package, each at its own path and access. |
 
 ## A complete minimal manifest
 
@@ -241,7 +242,8 @@ Folders an app reads from, or saves to, on a drive or shared folder the owner pi
 | `folders[].name` | yes | The folder's name as the owner sees it on the drive, such as `Movies`: letters, digits, spaces, `_` and `-`. Unique within the package, ignoring case, because most drives ignore it. |
 | `folders[].service` | yes | The service the folder is mounted into. |
 | `folders[].path` | yes | Absolute path inside that service's container, without `:` or `,`. Must not be one of its volume paths. |
-| `folders[].access` | no | `read` (the default) mounts the folder read-only, for files the owner puts there. `write` mounts it read-write, for files the app makes: recordings, exports, downloads. The service may then create, rename and delete files in that folder as any user, root or not. |
+| `folders[].access` | no | `read` (the default) mounts the folder read-only, for files the owner puts there. `write` mounts it read-write, for files the app makes: recordings, exports, downloads. The service may then create, rename, move and delete files in that folder. |
+| `folders[].additionalMounts` | no | The same folder in more services of this package: a list of `{ "service", "path", "access" }`, each meaning what the folder's own fields mean, for that service alone. A service gets each folder once. Use it when services hand files to each other, such as a downloader and a library manager: with one folder at the same path in both, a file is moved or hard-linked rather than copied. |
 | `required` | no | `true` when the app is no use without the folders. Suite Manager then disables **Install** with "Requires an extra storage device" until a drive formatted as exFAT, NTFS or FAT32 is plugged in. Omitted or `false` lets the owner install without a drive, and the folders are simply not mounted. |
 | `label` | no | What the drive choice is called where the owner picks it, such as `External photo library`. Defaults to "Drive for its files". |
 | `description` | no | One or two sentences under that choice while no drive is picked, saying what a drive adds in the owner's terms. Worth writing for an optional drive: the owner meets it in the app's settings with nothing else to explain it. |
@@ -260,7 +262,7 @@ These folders are not app volumes: the suite backup does not include them, and u
 
 Folders only grow across package versions. A version may add folders, but never drop or rename one a published version declared: the owner's files stay in the old folder, and a version that stops declaring it stops mounting it, so the library looks empty after the update. To rename a folder, add the new one, keep the old one, and tell owners in the release note that they can move their files across. The official catalog refuses a version that drops a folder.
 
-A written folder works on every drive and shared folder an app can be given, although exFAT, NTFS, FAT32 and SMB keep no owner per file. MOS opens them owned by root and by one group, writable by that group, and adds only a service with a `write` folder to the group. A service with only `read` folders stays outside it and keeps its read-only mounts. Files the app makes are therefore readable by every container user and writable by the group, and `chown` and `chmod` on them fail or change nothing, so an app should not rely on them. While the drive can only be read, because it needs a check or the NAS gives MOS read-only access, an app with a `write` folder stays stopped and says why at its address, and starts again by itself once the drive can be written to. Its readers keep running.
+A written folder works on every drive and shared folder an app can be given. Drives keep no Linux owners: MOS opens every one owned by user and group 61000, folders `0775` and files `0664`, whoever made a file, the owner's own files from another computer included. A service with a `write` folder, its own or an additional mount, runs as `61000:61000` whatever user its image names, and MOS hands that service's volumes to the same user before it first starts. So the image must run as a user it does not choose, as most do; drop `PUID`, `PGID` and similar settings. `chmod` succeeds and changes nothing, and `chown` to any owner but 61000 may fail, so an app should not rely on either. Hard links work on NTFS and on most shared folders, and only within one mount; exFAT and FAT32 have none, so apps fall back to copying, and FAT32 holds no file of 4 GB or more. A service with only `read` folders keeps its image's user and its read-only mounts. While the drive can only be read, because it needs a check or the NAS gives MOS read-only access, an app with a `write` folder stays stopped and says why at its address, and starts again by itself once the drive can be written to. Its readers keep running.
 
 ```json
 "storage": {
@@ -272,7 +274,22 @@ A written folder works on every drive and shared folder an app can be given, alt
 }
 ```
 
-`storage` was added in MOS 0.23.0, and unlike other additions the minimum is enforced: a package using it must declare `minimumMosVersion` 0.23.0 or later, because an older MOS would run the app without its folders. `access` follows the same rule from 0.25.0: a package with a `write` folder must declare `minimumMosVersion` 0.25.0 or later, because an older MOS would mount the folder read-only.
+```json
+"storage": {
+  "required": true,
+  "folders": [
+    {
+      "name": "Media", "service": "library", "path": "/data", "access": "write",
+      "additionalMounts": [
+        { "service": "downloader", "path": "/data", "access": "write" },
+        { "service": "player", "path": "/data", "access": "read" }
+      ]
+    }
+  ]
+}
+```
+
+`storage` was added in MOS 0.23.0, and unlike other additions the minimum is enforced: a package using it must declare `minimumMosVersion` 0.23.0 or later, because an older MOS would run the app without its folders. `access` and `additionalMounts` follow the same rule from 0.25.0: a package with a `write` folder or an additional mount must declare `minimumMosVersion` 0.25.0 or later, because an older MOS would mount the folder read-only or leave the other services without it.
 
 ## Other top-level fields
 

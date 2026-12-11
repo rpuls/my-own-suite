@@ -21,7 +21,6 @@ const server = routeTable({
   'GET /v1/storage/inventory': () => core.storageInventory(),
   'GET /v1/storage/usage': () => core.storageUsage(),
   'GET /v1/apps/containers': () => core.containerStates(),
-  'POST /v1/storage/check': (body) => core.checkDrive(body),
   'POST /v1/storage/eject': (body) => core.ejectDrive(body),
   'POST /v1/storage/use': (body) => core.useDrive(body),
   'POST /v1/storage/open': (body) => core.openDrive(body),
@@ -71,6 +70,8 @@ adapter.sweepInterruptedPromotions()
   .then(() => void files.sweepAll())
   .then(() => serveOnSocket(server, { name: 'mos-app-agent', socketPath }))
   .then(() => {
+    // After serving, so a managed update's health wait never waits on apps restarting.
+    void adapter.reopenOutdatedMounts().catch(() => {});
     void adapter.reconnectShares();
     setInterval(() => void adapter.reconnectShares(), SHARE_RECONNECT_INTERVAL_MS);
   });
