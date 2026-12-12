@@ -2,8 +2,8 @@
   "manifestVersion": 1,
   "id": "radicale",
   "name": "Radicale",
-  "version": "0.6.2",
-  "appVersion": "3.9.2",
+  "version": "0.6.3",
+  "appVersion": "3.9.3.1",
   "minimumMosVersion": "0.24.0",
   "packageFiles": [
     "entrypoint.sh",
@@ -13,13 +13,7 @@
   "update": {
     "backupRequired": false,
     "downtime": "brief",
-    "rollback": "safe",
-    "retired": [
-      {
-        "setup": "adminPassword",
-        "note": "Your sign-in in Radicale stays as it is."
-      }
-    ]
+    "rollback": "safe"
   },
   "summary": "Your calendar and contacts, synced to every device, from a server you own.",
   "category": "office",

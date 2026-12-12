@@ -27,6 +27,7 @@ Suite Manager shows these entries on its update screen, and `npm run release:che
 
 - **A server can run far more than about thirty apps.** Each app's private network now takes a small address range of its own, so new installs no longer fail with "This app did not start" once Docker's short list of network ranges runs out. When an app's network still cannot be created, the install now says why.
   - **Compatibility:** new app networks are `/24` subnets from `172.16.0.0/16`, skipping any range the server's own network uses. Networks of apps already installed keep their addresses.
+- **Radicale 3.9.3 hardens sign-in and request handling, and runs on a production web server.** Package 0.6.3 pads failed sign-ins to a steady time, rejects malformed request sizes and empty calendar uploads, and fixes a calendar search that could come back empty and a listing that could fail with a server error. Radicale now runs on the cheroot web server instead of its built-in test server. Clients can now move a calendar or address book to a new address; moving the calendar MOS created takes it off the dashboard widget, like deleting it would. Sharing, groups and iTIP invitations stay off.
 - **Apps from added sources show their screenshots, and a source added from a branch link stays on that branch.** MOS keeps the screenshots a package ships from the copy it already downloads, so your browser still never contacts the source itself. Settings shows the branch an added source follows. Every added source is read again once after the update.
 
 ## [0.24.0] - 2026-12-01
