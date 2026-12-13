@@ -259,9 +259,19 @@ starlight-toc nav a[aria-current='true'] {
   scroll-margin-top: calc(var(--sl-nav-height) + 1rem);
 }
 
+/* Drawn behind the item, reaching left past the bullet, so nothing moves and the bullet sits inside. */
 .community-app:target {
+  position: relative;
+  isolation: isolate;
+}
+
+.community-app:target::before {
+  content: '';
+  position: absolute;
+  inset: -0.75rem -0.75rem -0.75rem -2rem;
+  z-index: -1;
+  border-radius: 10px;
   background: var(--mos-color-accent-soft);
-  border-radius: var(--mos-radius-sm, 6px);
 }
 
 .community-app-title {
@@ -283,7 +293,10 @@ starlight-toc nav a[aria-current='true'] {
   overflow-wrap: anywhere;
 }
 
+/* Block, so the item ends at the button's edge instead of a text line's leading below it. */
 .community-app-how {
+  display: block;
+  width: fit-content;
   margin-top: 0.35rem;
   padding: 0.3rem 0.75rem;
   border: 1px solid var(--mos-color-accent-border);
