@@ -1,7 +1,7 @@
 import type { ReactNode } from 'react';
 
 import { ProgressSteps, type ProgressStep } from '../../../components/ProgressSteps';
-import { AdvancedPanel, Notice, PanelBand, PanelBody } from '../../../components/ui';
+import { AdvancedPanel, Notice, PanelBand, PanelBody, Spinner } from '../../../components/ui';
 import type { AddressChange, AddressStatus, AppReconciliationResult, Contact, LiveProgress, RebuildQueueEntry, SuiteAddress, SuiteAddressController } from './model';
 
 const CHANGE_STAGE_SENTENCES: Record<string, string> = {
@@ -44,7 +44,7 @@ export function AddressBand({ note, status, suite }: { note: string; status: Add
   const queueBody = queue.length ? <RebuildQueue queue={queue} /> : null;
   if (change.stage === 'dns') {
     return <><PanelBand busy note={`${change.live.dns?.sentence || 'Looking up the domain.'} MOS checks again every few seconds for up to half an hour, and changes nothing until it points here.`} title={`Waiting for ${target} to point at this server`} tone="info">
-      <button className="mos-btn mos-btn-ghost mos-btn-sm" disabled={Boolean(suite.busy)} onClick={() => void suite.cancelChange()} type="button">{suite.busy === 'cancel' ? 'Cancelling...' : 'Cancel'}</button>
+      <button className="mos-btn mos-btn-ghost mos-btn-sm" disabled={Boolean(suite.busy)} onClick={() => void suite.cancelChange()} type="button">{suite.busy === 'cancel' ? <><Spinner />Cancelling</> : 'Cancel'}</button>
     </PanelBand>{queueBody}</>;
   }
   const apps = change.stage === 'apps' ? change.live.apps : null;

@@ -22,7 +22,7 @@
 
 import { useState } from 'react';
 
-import { AdvancedPanel, Checkbox, Dialog, Notice, Row, RowAction, RowInput, RowSwitch, RowTrailing, RowValue, Rows, TextArea } from '../../components/ui';
+import { AdvancedPanel, Checkbox, Dialog, Notice, Row, RowAction, RowInput, RowSwitch, RowTrailing, RowValue, Rows, Spinner, TextArea } from '../../components/ui';
 import { DriveChoice, driveChoiceLabel, folderList, useDriveChoice } from './DriveChoice';
 import { rowLine } from '../storage/model';
 import { ProgressSteps, setStep, type ProgressStep } from '../../components/ProgressSteps';
@@ -419,8 +419,8 @@ export function AppConfigDialog({
         {result?.status === 'applied' ? 'Done' : 'Cancel'}
       </button>
       {running
-        ? <button className="mos-btn mos-btn-primary" disabled={busy || !unsaved} onClick={() => void save()} type="button">{saving ? 'Saving...' : 'Save'}</button>
-        : <button className="mos-btn mos-btn-primary" disabled={busy || !canInstall} onClick={() => onInstall({ ...(account ? { account: { password: accountPassword } } : {}), config: { ...setupConfig }, drive: choosesDrive && drive ? drive : null, showOnHomepage: homepageAvailable && showOnHomepage })} type="button">{installing ? 'Installing...' : resuming ? 'Finish install' : 'Install'}</button>}
+        ? <button className="mos-btn mos-btn-primary" disabled={busy || !unsaved} onClick={() => void save()} type="button">{saving ? <><Spinner reason="apps" />Saving</> : 'Save'}</button>
+        : <button className="mos-btn mos-btn-primary" disabled={busy || !canInstall} onClick={() => onInstall({ ...(account ? { account: { password: accountPassword } } : {}), config: { ...setupConfig }, drive: choosesDrive && drive ? drive : null, showOnHomepage: homepageAvailable && showOnHomepage })} type="button">{installing ? <><Spinner reason="apps" />Installing</> : resuming ? 'Finish install' : 'Install'}</button>}
     </>}
     onClose={() => { if (!busy) onClose(); }}
     title={running ? `${appName} settings` : `Install ${appName}`}

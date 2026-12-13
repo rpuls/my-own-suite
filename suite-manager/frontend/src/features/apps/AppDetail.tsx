@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 
-import { ActionMenu, AdvancedPanel, AppConnect, Dialog, Icon, Notice, Rows, TextInput, Tooltip } from '../../components/ui';
+import { ActionMenu, AdvancedPanel, AppConnect, Dialog, Icon, Notice, Rows, Spinner, TextInput, Tooltip } from '../../components/ui';
 import { AiAppAccess } from '../settings/ai/AiAppAccess';
 import { AppConfigDialog, ownerDefault } from './AppConfigDialog';
 import { DriveChoice, driveFoldersLine, folderList, useDriveChoice } from './DriveChoice';
@@ -134,7 +134,7 @@ function AppGuidePanel({
 }
 
 export function InstallButton({ disabled, installing, label = 'Install', onClick, unmet = [] }: { disabled: boolean; installing: boolean; label?: string; onClick: () => void; unmet?: UnmetRequirement[] }) {
-  const button = <button className="mos-btn mos-btn-primary" disabled={disabled || unmet.length > 0} onClick={onClick} type="button">{installing ? 'Installing...' : label}</button>;
+  const button = <button className="mos-btn mos-btn-primary" disabled={disabled || unmet.length > 0} onClick={onClick} type="button">{installing ? <><Spinner reason="apps" />Installing</> : label}</button>;
   return unmet.length ? <Tooltip label={unmet.map((item) => item.reason).join(' ')}>{button}</Tooltip> : button;
 }
 
@@ -377,10 +377,10 @@ export function AppDetail({
             hero never scrolls, so these stay reachable however far down the
             owner has read. */}
         <div className="suite-app-action-bar">
-          {waitingForSignIn ? <button className="mos-btn mos-btn-primary" disabled={installing} onClick={() => setConfigOpen(true)} type="button">{installing ? "Setting up..." : "Choose your sign-in"}</button> : updateWaiting ? <>
-            <button className="mos-btn mos-btn-primary" disabled={comparisonLoading || updateRunning} onClick={() => void prepareUpdate()} type="button">{updateRunning ? 'Updating...' : comparisonLoading ? 'Checking update...' : 'Review update'}</button>
+          {waitingForSignIn ? <button className="mos-btn mos-btn-primary" disabled={installing} onClick={() => setConfigOpen(true)} type="button">{installing ? <><Spinner reason="apps" />Setting up</> : 'Choose your sign-in'}</button> : updateWaiting ? <>
+            <button className="mos-btn mos-btn-primary" disabled={comparisonLoading || updateRunning} onClick={() => void prepareUpdate()} type="button">{updateRunning ? <><Spinner reason="apps" />Updating</> : comparisonLoading ? <><Spinner reason="network" />Checking update</> : 'Review update'}</button>
             {primaryDestination ? <a className="mos-btn mos-btn-secondary" href={url}>Open {app.name}</a> : null}
-          </> : ready && primaryDestination ? <a className="mos-btn mos-btn-primary" href={url}>Open {app.name}</a> : ready && isCompanionApp(app) && installedCompatiblePeers.length ? <button className="mos-btn mos-btn-primary" onClick={() => onSelect(installedCompatiblePeers[0]!)} type="button">View compatible app</button> : ready && isCompanionApp(app) ? <button className="mos-btn mos-btn-primary" disabled type="button">Install compatible app</button> : disabled ? <button className="mos-btn mos-btn-primary" disabled={installing} onClick={() => onLifecycle(app, 'enable')} type="button">{installing ? 'Starting...' : 'Start'}</button> : incomplete ? <InstallButton disabled={installing} installing={installing} label="Finish install" onClick={() => onInstall(app, { showOnHomepage: resumeHomepage })} unmet={app.unmetRequirements} /> : <InstallButton disabled={!app.validation.valid || installing} installing={installing} onClick={() => setConfigOpen(true)} unmet={app.unmetRequirements} />}
+          </> : ready && primaryDestination ? <a className="mos-btn mos-btn-primary" href={url}>Open {app.name}</a> : ready && isCompanionApp(app) && installedCompatiblePeers.length ? <button className="mos-btn mos-btn-primary" onClick={() => onSelect(installedCompatiblePeers[0]!)} type="button">View compatible app</button> : ready && isCompanionApp(app) ? <button className="mos-btn mos-btn-primary" disabled type="button">Install compatible app</button> : disabled ? <button className="mos-btn mos-btn-primary" disabled={installing} onClick={() => onLifecycle(app, 'enable')} type="button">{installing ? <><Spinner reason="apps" />Starting</> : 'Start'}</button> : incomplete ? <InstallButton disabled={installing} installing={installing} label="Finish install" onClick={() => onInstall(app, { showOnHomepage: resumeHomepage })} unmet={app.unmetRequirements} /> : <InstallButton disabled={!app.validation.valid || installing} installing={installing} onClick={() => setConfigOpen(true)} unmet={app.unmetRequirements} />}
           {ready && !waitingForSignIn && hasGuide(app) && !guideCompleted ? <button className="mos-btn mos-btn-secondary" disabled={guideUpdating} onClick={openGuide} type="button">{guideStatusLabel(app)}</button> : null}
           <span className="suite-app-action-spacer" />
           {maintenanceActions.length ? <ActionMenu ariaLabel="More app actions" disabled={installing || guideUpdating || updateRunning} items={maintenanceActions} /> : null}
@@ -408,7 +408,7 @@ export function AppDetail({
               : 'The update installed its new version but stopped before recording it. Finish the update to bring this record in line with what is running.'}</p>
           {app.instance.updateRecovery.state !== 'retry-safe' ? <p>
             <button className="mos-btn mos-btn-secondary" disabled={recovering} onClick={() => void recoverUpdate()} type="button">
-              {recovering ? 'Recovering...' : app.instance.updateRecovery.state === 'rollback-required' ? 'Restore previous version' : 'Finish update'}
+              {recovering ? <><Spinner reason="apps" />Recovering</> : app.instance.updateRecovery.state === 'rollback-required' ? 'Restore previous version' : 'Finish update'}
             </button>
           </p> : null}
           {recoverError ? <p role="alert">{recoverError}</p> : null}
@@ -487,7 +487,7 @@ export function AppDetail({
           {app.catalogUpdate.available.sourceChannel === 'added-source' ? <p>
             {`A source you added publishes this${sourceReadAt ? `, as MOS read its list ${sourceCheckedLabel(sourceReadAt)}` : ''}. MOS re-reads each source every few hours, and reviewing the update asks the repository directly. Nothing here has been reviewed by MOS.`}
           </p> : null}
-          {updateWaiting ? null : <button className="mos-btn mos-btn-secondary" disabled={comparisonLoading} onClick={() => void prepareUpdate()} type="button">{comparisonLoading ? 'Checking update...' : 'Review update'}</button>}
+          {updateWaiting ? null : <button className="mos-btn mos-btn-secondary" disabled={comparisonLoading} onClick={() => void prepareUpdate()} type="button">{comparisonLoading ? <><Spinner reason="network" />Checking update</> : 'Review update'}</button>}
           {comparisonError ? <p role="alert">{comparisonError}</p> : null}
         </section> : null}
 
@@ -499,7 +499,7 @@ export function AppDetail({
           <p>{sourceReadAt
             ? `MOS read what this source publishes ${sourceCheckedLabel(sourceReadAt)}, and it offers nothing newer than what you have. Checking asks its repository directly, right now.`
             : 'MOS has no current list of what this source publishes, so it cannot say whether a newer version exists — the source may have been removed or paused, or it may no longer publish this app. Checking asks its repository directly, right now.'}</p>
-          <button className="mos-btn mos-btn-secondary" disabled={comparisonLoading} onClick={() => void prepareUpdate()} type="button">{comparisonLoading ? 'Checking...' : 'Check for updates'}</button>
+          <button className="mos-btn mos-btn-secondary" disabled={comparisonLoading} onClick={() => void prepareUpdate()} type="button">{comparisonLoading ? <><Spinner reason="network" />Checking</> : 'Check for updates'}</button>
           {comparisonError ? <p role="alert">{comparisonError}</p> : null}
         </section> : null}
 
@@ -584,7 +584,7 @@ export function AppDetail({
                   <small>{connection.provider.name} - {status}</small>
                 </div>
                 <button className="mos-btn mos-btn-primary" disabled={!connection.ready || busy || installing} onClick={() => onConnect(connection)} type="button">
-                  {busy ? 'Connecting...' : connection.ready ? connection.actionLabel : 'Unavailable'}
+                  {busy ? <><Spinner reason="apps" />Connecting</> : connection.ready ? connection.actionLabel : 'Unavailable'}
                 </button>
               </article>;
             })}
@@ -713,7 +713,7 @@ export function AppDetail({
     {comparison ? <Dialog
       footer={<>
         <button className="mos-btn mos-btn-secondary" disabled={startingUpdate} onClick={() => setComparison(null)} type="button">{comparison.updateStatus === 'update-available' && !updating ? 'Cancel' : 'Close'}</button>
-        {comparison.updateStatus === 'update-available' ? <button className="mos-btn mos-btn-primary" disabled={!canApplyUpdate} onClick={() => void applyUpdate()} type="button">{updating ? 'Updating...' : 'Update'}</button> : null}
+        {comparison.updateStatus === 'update-available' ? <button className="mos-btn mos-btn-primary" disabled={!canApplyUpdate} onClick={() => void applyUpdate()} type="button">{updating ? <><Spinner reason="apps" />Updating</> : 'Update'}</button> : null}
       </>}
       onClose={() => { if (!startingUpdate) setComparison(null); }}
       title={`Review ${app.name} update`}

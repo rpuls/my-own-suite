@@ -1,6 +1,6 @@
 import { useEffect, useState, type FormEvent } from 'react';
 
-import { Dialog, Icon, Notice, Panel, PanelBand, PanelHead, PanelItem, PanelList, Switch, TextInput } from '../../components/ui';
+import { Dialog, Icon, Notice, Panel, PanelBand, PanelHead, PanelItem, PanelList, Spinner, Switch, TextInput } from '../../components/ui';
 import { postJson } from '../../lib/api';
 import { readVaultView, type VaultView } from '../../lib/vault';
 
@@ -37,7 +37,7 @@ function StartupProtectionDialog({ enabling, onClose, onDone }: {
     footer={<>
       <button className="mos-btn mos-btn-secondary" onClick={onClose} type="button">Cancel</button>
       <button className="mos-btn mos-btn-primary" disabled={!password || saving} form="startup-protection" type="submit">
-        {saving ? 'Saving...' : enabling ? 'Ask for my password' : 'Open by itself'}
+        {saving ? <><Spinner />Saving</> : enabling ? 'Ask for my password' : 'Open by itself'}
       </button>
     </>}
     onClose={onClose}

@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 
 import { Markdown } from '../../components/Markdown';
-import { AdvancedPanel, Icon, Notice, Panel, PanelBand, PanelBody, PanelHead, PanelItem, PanelList, Select } from '../../components/ui';
+import { AdvancedPanel, Icon, Notice, Panel, PanelBand, PanelBody, PanelHead, PanelItem, PanelList, Select, Spinner } from '../../components/ui';
 import type { IconName } from '../../components/ui';
 import { jsonResponse, postJson } from '../../lib/api';
 import { readVaultView, startupOf } from '../../lib/vault';
@@ -299,8 +299,8 @@ export function UpdatesScreen() {
     {waitingReason ? <Notice title="Waiting to back up before updating" variant="warning">
       <p>{waitingReason}</p>
       <div className="suite-notice-actions">
-        <button className="mos-btn mos-btn-secondary" disabled={Boolean(busy)} onClick={() => void answerWait('cancel')} type="button">{busy === 'cancel' ? 'Cancelling...' : 'Cancel update'}</button>
-        <button className="mos-btn mos-btn-secondary" disabled={Boolean(busy)} onClick={() => void answerWait('skip-backup')} type="button">{busy === 'skip-backup' ? 'Starting...' : 'Update without a backup'}</button>
+        <button className="mos-btn mos-btn-secondary" disabled={Boolean(busy)} onClick={() => void answerWait('cancel')} type="button">{busy === 'cancel' ? <><Spinner />Cancelling</> : 'Cancel update'}</button>
+        <button className="mos-btn mos-btn-secondary" disabled={Boolean(busy)} onClick={() => void answerWait('skip-backup')} type="button">{busy === 'skip-backup' ? <><Spinner />Starting</> : 'Update without a backup'}</button>
       </div>
     </Notice> : null}
 
@@ -335,7 +335,7 @@ export function UpdatesScreen() {
                   {status.track.type === 'stable' && status.latestRelease.version ? `Update to ${status.latestRelease.version}` : 'Update now'}
                 </button> : null}
                 <button className="mos-btn mos-btn-secondary" disabled={Boolean(busy) || running || checking} onClick={() => void checkAgain()} type="button">
-                  <Icon name="refresh" />{checking || busy === 'track' ? 'Checking...' : 'Check again'}
+                  {checking || busy === 'track' ? <><Spinner reason="network" />Checking</> : <><Icon name="refresh" />Check again</>}
                 </button>
               </div>
               {status.trackConfigurationAvailable ? <div className="suite-updates-track">

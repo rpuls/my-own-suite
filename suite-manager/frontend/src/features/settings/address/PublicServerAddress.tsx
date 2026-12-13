@@ -1,6 +1,6 @@
 import { useState, type FormEvent } from 'react';
 
-import { Notice, Panel, PanelBody, PanelHead, TextInput } from '../../../components/ui';
+import { Notice, Panel, PanelBody, PanelHead, Spinner, TextInput } from '../../../components/ui';
 import { EditToggle } from '../EditToggle';
 import { DOMAIN_PATTERN, normalizeDomain, type AddressStatus, type SuiteAddress, type SuiteAddressController } from './model';
 import { AddressBand, AddressDiagnostics, ChangeOutcome, ContactNotices, RebuildNotice } from './shared';
@@ -43,9 +43,9 @@ export function PublicServerAddress({ status, suite }: { status: AddressStatus; 
       <p>Anything set up against <strong>home.{status.offered.baseDomain}</strong> — phone apps, sync clients, browser extensions — keeps failing until that domain points at this server. Add this record where its DNS is managed, then serve it from here:</p>
       <DnsRecord domain={status.offered.baseDomain} serverAddress={serverAddress} />
       <p>
-        <button className="mos-btn mos-btn-primary" disabled={Boolean(busy) || !status.agentAvailable} onClick={() => void startChange({ baseDomain: status.offered?.baseDomain, kind: 'domain' })} type="button">{busy === 'change' ? 'Moving...' : `Serve ${status.offered.baseDomain} from here`}</button>
+        <button className="mos-btn mos-btn-primary" disabled={Boolean(busy) || !status.agentAvailable} onClick={() => void startChange({ baseDomain: status.offered?.baseDomain, kind: 'domain' })} type="button">{busy === 'change' ? <><Spinner reason="network" />Moving</> : `Serve ${status.offered.baseDomain} from here`}</button>
         {' '}
-        <button className="mos-btn mos-btn-secondary" disabled={Boolean(busy)} onClick={() => void suite.dismissOffer()} type="button">{busy === 'dismiss' ? 'Dismissing...' : 'Not on this server'}</button>
+        <button className="mos-btn mos-btn-secondary" disabled={Boolean(busy)} onClick={() => void suite.dismissOffer()} type="button">{busy === 'dismiss' ? <><Spinner />Dismissing</> : 'Not on this server'}</button>
       </p>
     </Notice> : null,
     error && !editing ? <Notice key="error" title="The address was not changed" variant="error"><p>{error}</p></Notice> : null,
@@ -72,7 +72,7 @@ export function PublicServerAddress({ status, suite }: { status: AddressStatus; 
         <RebuildNotice apps={status.appsToRebuild} />
         {error ? <Notice title="The address was not changed" variant="error"><p>{error}</p></Notice> : null}
         <div className="suite-settings-actions">
-          <button className="mos-btn mos-btn-primary" disabled={!status.agentAvailable || !domain || Boolean(busy) || applying} type="submit">{busy === 'change' ? 'Starting...' : 'Move my suite to this domain'}</button>
+          <button className="mos-btn mos-btn-primary" disabled={!status.agentAvailable || !domain || Boolean(busy) || applying} type="submit">{busy === 'change' ? <><Spinner reason="network" />Starting</> : 'Move my suite to this domain'}</button>
         </div>
       </form> : null}
     </PanelBody> : null}

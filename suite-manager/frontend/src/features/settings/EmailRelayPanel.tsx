@@ -1,6 +1,6 @@
 import { useEffect, useState, type FormEvent } from 'react';
 
-import { AdvancedPanel, Checkbox, InputAction, Notice, Panel, PanelBand, PanelBody, PanelHead, PanelItem, PanelList, Select, TextInput } from '../../components/ui';
+import { AdvancedPanel, Checkbox, InputAction, Notice, Panel, PanelBand, PanelBody, PanelHead, PanelItem, PanelList, Select, Spinner, TextInput } from '../../components/ui';
 import { jsonResponse, postJson } from '../../lib/api';
 import { EditToggle } from './EditToggle';
 
@@ -197,8 +197,8 @@ export function EmailRelayPanel() {
           Allow an insecure relay: one whose TLS certificate this server does not trust, or — with encryption set to None — sending your login unencrypted. Only for a relay on your own trusted network.
         </Checkbox>
         <div className={`suite-settings-actions${status?.configured ? ' suite-settings-actions-split' : ''}`}>
-          {status?.configured ? <button className="mos-btn mos-btn-ghost" disabled={busyAny} onClick={() => void remove()} type="button">{busy === 'remove' ? 'Removing...' : 'Remove relay'}</button> : null}
-          <button className="mos-btn mos-btn-primary" disabled={!canSave} type="submit">{saving ? 'Saving and verifying...' : status?.configured ? 'Save changes' : 'Save relay'}</button>
+          {status?.configured ? <button className="mos-btn mos-btn-ghost" disabled={busyAny} onClick={() => void remove()} type="button">{busy === 'remove' ? <><Spinner />Removing</> : 'Remove relay'}</button> : null}
+          <button className="mos-btn mos-btn-primary" disabled={!canSave} type="submit">{saving ? <><Spinner reason="network" />Saving and verifying</> : status?.configured ? 'Save changes' : 'Save relay'}</button>
         </div>
       </form> : null}
       {error ? <Notice title="Something went wrong" variant="error"><p>{error}</p></Notice> : null}
@@ -210,7 +210,7 @@ export function EmailRelayPanel() {
     {status?.configured ? <PanelList><PanelItem>
       <div className="suite-settings-form">
         <InputAction
-          action={<button className="mos-btn mos-btn-secondary" disabled={busyAny || !testTo.trim()} onClick={() => void sendTest()} type="button">{busy === 'test' ? 'Sending...' : 'Send test'}</button>}
+          action={<button className="mos-btn mos-btn-secondary" disabled={busyAny || !testTo.trim()} onClick={() => void sendTest()} type="button">{busy === 'test' ? <><Spinner reason="network" />Sending</> : 'Send test'}</button>}
           autoComplete="off"
           helperText="Sends the fixed MOS test message to this address so you can confirm delivery."
           label="Send a test message to"

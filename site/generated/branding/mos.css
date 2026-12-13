@@ -77,6 +77,7 @@
   --mos-color-accent-border: rgba(99, 226, 179, 0.32);
   --mos-color-accent-focus: rgba(99, 226, 179, 0.18);
   --mos-color-accent-text: #63e2b3;
+  --mos-mark-color: #63e2b3;
 
   /* -- Affirmative fill: primary button, switch on, checked marks -- */
   --mos-color-primary-start: #63e2b3;
@@ -227,6 +228,8 @@
   --mos-color-accent-border: rgba(40, 188, 132, 0.34);
   --mos-color-accent-focus: rgba(40, 188, 132, 0.24);
   --mos-color-accent-text: #0b6a47;
+  /* The mark keeps the deep brand teal on light, where mint washes out. */
+  --mos-mark-color: #0d6e6e;
   --mos-color-link-hover: #0a5f40;
   /* Brighter than the light accent so the dark ink stays readable on it. */
   --mos-color-primary-start: #28bc84;
@@ -1271,6 +1274,51 @@ label.mos-row:hover .mos-switch-input:enabled + .mos-switch-track {
   display: grid;
   flex: 1 1 auto;
   min-width: 0;
+}
+
+/* Loading spinner: the mark at work. Each kind of wait has its own motion in
+   branding/spinners; it takes currentColor, so it follows its context in both
+   themes. Reduced motion keeps the still mark, breathing in opacity. */
+.mos-spinner {
+  flex: none;
+  width: 1.25rem;
+  height: 1.25rem;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .mos-spinner {
+    animation: mos-spinner-breathe 2.8s ease-in-out infinite;
+  }
+}
+
+@keyframes mos-spinner-breathe {
+  0%, 100% { opacity: 1; }
+  50% { opacity: 0.35; }
+}
+
+/* A change of reason: the loop that finished holds its rest frame and
+   dissolves into the next one. Suite Manager's Spinner keeps the same length. */
+.mos-spinner-out {
+  animation: mos-spinner-fade-out 240ms ease-in forwards;
+}
+
+.mos-spinner-in {
+  animation: mos-spinner-fade-in 240ms ease-out;
+}
+
+@keyframes mos-spinner-fade-in {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+
+@keyframes mos-spinner-fade-out {
+  from { opacity: 1; }
+  to { opacity: 0; }
+}
+
+/* The logo: the same mark in the brand colour of the current theme. */
+.mos-mark {
+  color: var(--mos-mark-color);
 }
 
 .mos-arrive {

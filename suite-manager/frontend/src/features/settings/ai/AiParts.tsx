@@ -1,8 +1,9 @@
 import { useState, type FormEvent, type ReactNode } from 'react';
 
-import { ActionMenu, AdvancedPanel, Avatar, DestinationLine, Dialog, DisclosureRow, Icon, Notice, PanelItem, Row, RowSwitch, RowTrailing, Rows, Segmented, TextInput, type AdvancedFact } from '../../../components/ui';
+import { ActionMenu, AdvancedPanel, Avatar, DestinationLine, Dialog, DisclosureRow, Icon, Notice, PanelItem, Row, RowSwitch, RowTrailing, Rows, Segmented, Spinner, TextInput, type AdvancedFact } from '../../../components/ui';
 import { navigateOnClick } from '../../../lib/navigation';
-import { avatarOf, sourceIconUrl } from '../../ai-activity/timeline';
+import { SourceIcon } from '../../ai-activity/SourceIcon';
+import { avatarOf } from '../../ai-activity/timeline';
 import { AddressField, AssistantDestination, ChatGptSteps, ConnectDetails, TunnelStatus } from './AddAssistantDialog';
 import { appHelp, clientMeta, contactWhen, holdsOldAddress, levelLabel, needsToken, oldAddressHelp, reloadHint, tokenHelp, tunnelBroken } from './assistant-words';
 import {
@@ -75,7 +76,7 @@ function TokenStep({ onCancel, onSave, source }: { onCancel: () => void; onSave:
     {error ? <Notice title={words.refused} variant="error"><p>{error}</p></Notice> : null}
     <div className="suite-ai-token-actions">
       <button className="mos-btn mos-btn-ghost" disabled={saving} onClick={onCancel} type="button">Cancel</button>
-      <button className="mos-btn mos-btn-primary" disabled={saving || !draft.trim()} type="submit">{saving ? 'Checking…' : 'Save'}</button>
+      <button className="mos-btn mos-btn-primary" disabled={saving || !draft.trim()} type="submit">{saving ? <><Spinner reason="network" />Checking</> : 'Save'}</button>
     </div>
   </form>;
 }
@@ -84,7 +85,7 @@ type SetupChoice = 'off' | 'setup';
 const SETUP_OPTIONS: Array<{ label: string; value: SetupChoice }> = [{ label: 'Off', value: 'off' }, { label: 'Set up', value: 'setup' }];
 
 export function AppName({ id, name }: { id: string; name: string }) {
-  return <span className="suite-ai-source-name"><img alt="" height="28" src={sourceIconUrl(id)} width="28" />{name}</span>;
+  return <span className="suite-ai-source-name"><SourceIcon id={id} size={28} />{name}</span>;
 }
 
 // Suite Manager's level covers every app, so its help says so.
@@ -361,7 +362,7 @@ export function SourceTokenDialog({ busy, error, onClose, onSave, source }: { bu
   return <Dialog
     footer={<>
       <button className="mos-btn mos-btn-secondary" disabled={busy} onClick={onClose} type="button">Cancel</button>
-      <button className="mos-btn mos-btn-primary" disabled={busy || !draft.trim()} form="suite-ai-source-token" type="submit">{busy ? 'Checking…' : 'Save'}</button>
+      <button className="mos-btn mos-btn-primary" disabled={busy || !draft.trim()} form="suite-ai-source-token" type="submit">{busy ? <><Spinner reason="network" />Checking</> : 'Save'}</button>
     </>}
     onClose={() => { if (!busy) onClose(); }}
     title={title}
@@ -400,7 +401,7 @@ export function RotateTokenDialog({ busy, client, error, onClose, onRotate }: { 
   return <Dialog
     footer={<>
       <button className="mos-btn mos-btn-secondary" disabled={busy} onClick={onClose} type="button">Cancel</button>
-      <button className="mos-btn mos-btn-primary" disabled={busy || !ownerPassword} form="suite-ai-rotate" type="submit">{busy ? 'Making...' : 'Make a new token'}</button>
+      <button className="mos-btn mos-btn-primary" disabled={busy || !ownerPassword} form="suite-ai-rotate" type="submit">{busy ? <><Spinner />Making</> : 'Make a new token'}</button>
     </>}
     onClose={() => { if (!busy) onClose(); }}
     title={`New token for ${client.name}?`}
@@ -417,7 +418,7 @@ export function RemoveClientDialog({ busy, client, error, onClose, onRemove }: {
   return <Dialog
     footer={<>
       <button className="mos-btn mos-btn-secondary" disabled={busy} onClick={onClose} type="button">Cancel</button>
-      <button className="mos-btn mos-btn-danger" disabled={busy} onClick={onRemove} type="button">{busy ? 'Removing...' : 'Remove'}</button>
+      <button className="mos-btn mos-btn-danger" disabled={busy} onClick={onRemove} type="button">{busy ? <><Spinner />Removing</> : 'Remove'}</button>
     </>}
     onClose={() => { if (!busy) onClose(); }}
     title={`Remove ${client.name}?`}

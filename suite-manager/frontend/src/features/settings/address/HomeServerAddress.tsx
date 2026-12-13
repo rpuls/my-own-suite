@@ -1,6 +1,6 @@
 import { useState, type FormEvent } from 'react';
 
-import { AdvancedPanel, Notice, Panel, PanelBand, PanelBody, PanelHead, TextInput } from '../../../components/ui';
+import { AdvancedPanel, Notice, Panel, PanelBand, PanelBody, PanelHead, Spinner, TextInput } from '../../../components/ui';
 import { EditToggle } from '../EditToggle';
 import { DOMAIN_PATTERN, normalizeDomain, type AddressStatus, type SuiteAddress, type SuiteAddressController } from './model';
 import { AddressBand, AddressDiagnostics, ChangeOutcome, ContactNotices, RebuildNotice } from './shared';
@@ -80,19 +80,19 @@ export function HomeServerAddress({ status, suite }: { status: AddressStatus; su
     !outcome && !applying && address.kind === 'domain' && address.resolvesHere === false ? <Notice key="dns" title={`${address.host} does not point at this server`} variant="warning"><LocalDnsInstructions homeHost={address.host} serverAddress={dnsAddress} /></Notice> : null,
     status.drifted && !applying && status.drifted.addressMoved ? <Notice key="drifted" title="This server's address changed" variant="warning">
       <p>Your suite was set up on <strong>{status.drifted.from}</strong>, but this server now answers on <strong>{status.drifted.to}</strong>. Your apps still name the old address until the suite follows. A fixed address for this server on your router prevents this.</p>
-      <button className="mos-btn mos-btn-primary" disabled={Boolean(busy)} onClick={() => void startChange({ kind: 'easy-door' })} type="button">{busy === 'change' ? 'Moving...' : `Move to ${status.drifted.to}`}</button>
+      <button className="mos-btn mos-btn-primary" disabled={Boolean(busy)} onClick={() => void startChange({ kind: 'easy-door' })} type="button">{busy === 'change' ? <><Spinner reason="network" />Moving</> : `Move to ${status.drifted.to}`}</button>
     </Notice> : null,
     status.drifted && !applying && !status.drifted.addressMoved ? <Notice key="renamed" title="This server's Easy Door name changed" variant="info">
       <p>Your suite is published on <strong>{status.drifted.from}</strong>, and this server&apos;s own name is now <strong>{status.drifted.to}</strong>. Everything keeps working on the old name until you move; after that, phone apps and bookmarks set up with the old name need the new one.</p>
-      <button className="mos-btn mos-btn-primary" disabled={Boolean(busy)} onClick={() => void startChange({ kind: 'easy-door' })} type="button">{busy === 'change' ? 'Moving...' : `Move to ${status.drifted.to}`}</button>
+      <button className="mos-btn mos-btn-primary" disabled={Boolean(busy)} onClick={() => void startChange({ kind: 'easy-door' })} type="button">{busy === 'change' ? <><Spinner reason="network" />Moving</> : `Move to ${status.drifted.to}`}</button>
     </Notice> : null,
     status.offered && !applying ? <Notice key="offered" title={`This backup was set up for ${status.offered.baseDomain}`} variant="info">
       <p>This machine serves <strong>{address.host}</strong>. Anything set up against <strong>home.{status.offered.baseDomain}</strong> — phone apps, sync clients, browser extensions — keeps failing until that name points here and this server serves it. MOS kept that domain&apos;s credential from the backup, so serving it here needs no token; pointing the name at this server is the part MOS cannot do for you.</p>
       {!status.offered.acmeEmail ? <TextInput autoComplete="email" helperText="The backup did not carry one." label="ACME contact email for the offered domain" onChange={(event) => setAcmeEmail(event.target.value)} type="email" value={acmeEmail} /> : null}
       <p>
-        <button className="mos-btn mos-btn-primary" disabled={Boolean(busy) || !status.agentAvailable} onClick={() => void useOffered()} type="button">{busy === 'change' ? 'Moving...' : `Serve ${status.offered.baseDomain} from here`}</button>
+        <button className="mos-btn mos-btn-primary" disabled={Boolean(busy) || !status.agentAvailable} onClick={() => void useOffered()} type="button">{busy === 'change' ? <><Spinner reason="network" />Moving</> : `Serve ${status.offered.baseDomain} from here`}</button>
         {' '}
-        <button className="mos-btn mos-btn-secondary" disabled={Boolean(busy)} onClick={() => void suite.dismissOffer()} type="button">{busy === 'dismiss' ? 'Dismissing...' : 'Not on this server'}</button>
+        <button className="mos-btn mos-btn-secondary" disabled={Boolean(busy)} onClick={() => void suite.dismissOffer()} type="button">{busy === 'dismiss' ? <><Spinner />Dismissing</> : 'Not on this server'}</button>
       </p>
     </Notice> : null,
     // An error from the drift or offer buttons has no open form to show in.

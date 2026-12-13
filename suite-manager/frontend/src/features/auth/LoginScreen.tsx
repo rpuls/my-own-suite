@@ -2,6 +2,7 @@ import type { FormEvent } from 'react';
 import { useState } from 'react';
 
 import { AuthStage } from '../../components/AuthStage';
+import { Spinner } from '../../components/ui';
 import type { Owner } from '../setup/types';
 
 type LoginScreenProps = {
@@ -65,7 +66,7 @@ export function LoginScreen({ error, onLogin, owner }: LoginScreenProps) {
           {error ? <p className="suite-error">{error}</p> : null}
 
           <button className="mos-btn mos-btn-primary" disabled={submitting} type="submit">
-            {submitting ? 'Signing in...' : 'Sign in'}
+            {submitting ? <><Spinner />Signing in</> : 'Sign in'}
           </button>
         </form>
       </div>

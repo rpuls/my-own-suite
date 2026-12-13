@@ -7,7 +7,8 @@ import { lowerFirst, whenWords } from '../../lib/dates';
 import { CONTRIBUTING_URL, DISCORD_INVITE_URL, GITHUB_REPO_URL } from '../../lib/links';
 import { BACKUPS_PATH, navigateOnClick, STORAGE_SETTINGS_PATH } from '../../lib/navigation';
 import { issuesOf, useOverview, type AttentionIssue, type Overview, type OverviewTile as TileKey } from '../../lib/overview';
-import { avatarOf, sourceIconUrl } from '../ai-activity/timeline';
+import { SourceIcon } from '../ai-activity/SourceIcon';
+import { avatarOf } from '../ai-activity/timeline';
 import { formatInZone } from '../backups/model';
 import type { Owner } from '../setup/types';
 
@@ -76,7 +77,7 @@ function IssueLead({ issue }: { issue: AttentionIssue }) {
   if (issue.assistant) return <Avatar {...avatarOf(issue.assistant)} small />;
   if (issue.app) {
     return <span className="suite-overview-issue-app">
-      <img alt="" height="24" src={sourceIconUrl(issue.app)} width="24" />
+      <SourceIcon id={issue.app} size={24} />
       <span aria-hidden="true" className="suite-overview-dot" />
     </span>;
   }

@@ -1,7 +1,8 @@
 import { useEffect, useMemo, useState } from 'react';
 
-import { Avatar, FilterChips, Icon, Notice } from '../../components/ui';
+import { Avatar, FilterChips, Icon, Notice, Spinner } from '../../components/ui';
 import { aiActivity, aiRequest, type AiActivityEntry, type AiClient } from '../settings/ai/model';
+import { SourceIcon } from './SourceIcon';
 import { avatarOf, plural, timelineOf, type TimelineRequest, type TimelineStep } from './timeline';
 
 const AI_SETTINGS_PATH = '/suite-manager/settings#set-ai';
@@ -24,7 +25,7 @@ function Step({ step }: { step: TimelineStep }) {
   return <li className={`suite-ai-step suite-ai-step-${step.tone}`}>
     {step.tone === 'problem'
       ? <span aria-label="Refused" className="suite-ai-step-icon suite-ai-step-stop" role="img"><Icon name="shield" /></span>
-      : step.iconUrl ? <img alt={step.sourceName} className="suite-ai-step-icon" height="22" src={step.iconUrl} width="22" /> : <span aria-label={step.sourceName} className="suite-ai-step-icon" role="img"><Icon name="apps" /></span>}
+      : step.sourceId ? <SourceIcon className="suite-ai-step-icon" id={step.sourceId} label={step.sourceName} size={22} /> : <span aria-label={step.sourceName} className="suite-ai-step-icon" role="img"><Icon name="apps" /></span>}
     <span className="suite-ai-step-text">{step.text}{details ? <span className="suite-ai-step-detail">{details}</span> : null}{step.undoable ? <> <a className="mos-link suite-ai-step-undo" href={DASHBOARD_HISTORY_PATH}>Undo</a></> : null}</span>
   </li>;
 }
@@ -103,7 +104,7 @@ export function AiActivityScreen() {
         {day.requests.map((request) => <Request key={request.key} request={request} />)}
       </section>)}
       {nextBefore ? <div className="suite-ai-more">
-        <button className="mos-btn mos-btn-ghost" disabled={loading} onClick={() => void load(nextBefore)} type="button">{loading ? 'Loading...' : 'Show earlier'}</button>
+        <button className="mos-btn mos-btn-ghost" disabled={loading} onClick={() => void load(nextBefore)} type="button">{loading ? <><Spinner />Loading</> : 'Show earlier'}</button>
       </div> : null}
     </div>
   </section>;

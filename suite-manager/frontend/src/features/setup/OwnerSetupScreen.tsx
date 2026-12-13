@@ -2,7 +2,7 @@ import type { FormEvent } from 'react';
 import { useState } from 'react';
 
 import { AuthStage } from '../../components/AuthStage';
-import { Notice } from '../../components/ui';
+import { Notice, Spinner } from '../../components/ui';
 
 type OwnerSetupScreenProps = {
   error: string | null;
@@ -188,7 +188,7 @@ export function OwnerSetupScreen({ error, onClearError, onCreateOwner, ownerClai
               {shownError ? <p className="suite-error">{shownError}</p> : null}
 
               <button className="mos-btn mos-btn-primary" disabled={submitting} type="submit">
-                {submitting ? 'Creating owner...' : 'Create owner'}
+                {submitting ? <><Spinner />Creating owner</> : 'Create owner'}
               </button>
             </form>
 

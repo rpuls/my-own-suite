@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 
-import { Dialog, Icon, IconTile, Notice, Row, RowAction, RowTrailing, Rows } from '../../../components/ui';
+import { Dialog, Icon, IconTile, Notice, Row, RowAction, RowTrailing, Rows, Spinner } from '../../../components/ui';
 import { lowerFirst, whenWords } from '../../../lib/dates';
 import { SourceTokenDialog } from './AiParts';
 import { aiRequest, aiServiceRequest, connectSource, LEVEL_OPTIONS, levelOf, saveSourceAccess, type AiClient, type AiService, type AiServiceApp, type AiServicesStatus, type AiSource, type AiStatus } from './model';
@@ -27,7 +27,7 @@ function RemoveTokenDialog({ allowed, busy, onClose, onRemove, source }: { allow
   return <Dialog
     footer={<>
       <button className="mos-btn mos-btn-secondary" disabled={busy} onClick={onClose} type="button">Cancel</button>
-      <button className="mos-btn mos-btn-danger" disabled={busy} onClick={onRemove} type="button">{busy ? 'Removing...' : 'Remove'}</button>
+      <button className="mos-btn mos-btn-danger" disabled={busy} onClick={onRemove} type="button">{busy ? <><Spinner />Removing</> : 'Remove'}</button>
     </>}
     onClose={() => { if (!busy) onClose(); }}
     title={`Remove the ${source.name} token?`}

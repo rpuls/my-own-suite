@@ -970,17 +970,6 @@ a.suite-files-name {
   height: 1.25rem;
 }
 
-.suite-spinner {
-  width: 1.25rem;
-  height: 1.25rem;
-  animation: suite-spinner-rotate 800ms linear infinite;
-}
-
-@keyframes suite-spinner-rotate {
-  from { transform: rotate(0deg); }
-  to { transform: rotate(360deg); }
-}
-
 .suite-drawer-layer {
   position: fixed;
   z-index: 50;
@@ -1212,7 +1201,8 @@ a.suite-files-name {
   height: 1.5rem;
 }
 
-.suite-overview-issue-app img {
+.suite-overview-issue-app img,
+.suite-overview-issue-app .mos-mark {
   display: block;
   width: 1.5rem;
   height: 1.5rem;
@@ -2275,28 +2265,18 @@ a.suite-files-name {
 .suite-app-step-dot {
   width: 0.8rem;
   height: 0.8rem;
-  margin-top: 0.45rem;
+  margin: 0.45rem 0.1rem 0;
   border: 1px solid var(--mos-color-surface-border);
   border-radius: 50%;
   background: var(--mos-color-surface-strong);
 }
 
-.suite-app-install-progress li.is-running .suite-app-step-dot {
-  border-color: var(--mos-color-accent-border);
-  background: var(--mos-color-accent);
-  animation: suite-app-step-led 820ms ease-in-out infinite alternate;
-  box-shadow: 0 0 0 6px var(--mos-color-accent-soft);
-}
-
-@keyframes suite-app-step-led {
-  from {
-    opacity: 0.38;
-    box-shadow: 0 0 0 2px var(--mos-color-accent-soft);
-  }
-  to {
-    opacity: 1;
-    box-shadow: 0 0 0 7px var(--mos-color-accent-focus);
-  }
+/* The running step shows the mark at work in the dot's column. */
+.suite-app-install-progress li .mos-spinner {
+  width: 1rem;
+  height: 1rem;
+  margin-top: 0.35rem;
+  color: var(--mos-color-accent-text);
 }
 
 .suite-app-install-progress li.is-complete .suite-app-step-dot,
@@ -3095,10 +3075,10 @@ button.suite-updates-change-head {
 @media (max-width: 34rem) { .suite-dialog-status { flex: 1 0 100%; margin-right: 0; } }
 .suite-stepper { display: flex; flex-wrap: wrap; justify-content: center; gap: var(--mos-space-2); margin: 0; padding: 0; list-style: none; color: var(--mos-color-text-muted); font-size: var(--mos-text-small); font-weight: 700; }
 .suite-stepper li { display: inline-flex; align-items: center; gap: 0.4rem; padding: 0.3rem 0.75rem; border: 1px solid var(--mos-color-surface-border); border-radius: var(--mos-radius-pill); background: transparent; color: inherit; }
-.suite-stepper li .suite-icon, .suite-stepper li .suite-spinner { width: 1rem; height: 1rem; }
+.suite-stepper li .suite-icon, .suite-stepper li .mos-spinner { width: 1rem; height: 1rem; }
 .suite-stepper .is-done { border-color: var(--mos-color-accent-border); color: var(--mos-color-accent-text); }
 .suite-stepper .is-active { padding: calc(0.3rem - 1px) calc(0.75rem - 1px); border: 2px solid var(--mos-color-accent); background: var(--mos-color-accent-soft); box-shadow: 0 0 0 4px var(--mos-color-accent-focus); color: var(--mos-color-text-strong); font-weight: 800; }
-.suite-stepper .is-active .suite-spinner { color: var(--mos-color-accent-text); }
+.suite-stepper .is-active .mos-spinner { color: var(--mos-color-accent-text); }
 .suite-hold-backdrop { z-index: 90; background: var(--mos-color-overlay); -webkit-backdrop-filter: var(--mos-frost-filter); backdrop-filter: var(--mos-frost-filter); }
 .suite-hold { display: grid; gap: var(--mos-space-4); width: min(100%, 600px); padding: clamp(1.4rem, 4vw, 2.5rem); border: 1px solid var(--mos-color-surface-border); border-radius: var(--mos-radius-xl); background: var(--mos-color-frost-strong); box-shadow: var(--mos-shadow-strong); outline: none; }
 .suite-hold.is-warning { border-color: var(--mos-color-warning-border); }
@@ -3109,7 +3089,7 @@ button.suite-updates-change-head {
 .suite-hold-head h2 { margin: 0; font-size: 1.75rem; line-height: 1.15; }
 .suite-hold-head p { margin: 0.25rem 0 0; }
 .suite-hold-icon { display: inline-flex; color: var(--mos-color-accent-text); }
-.suite-hold-icon .suite-icon, .suite-hold-icon .suite-spinner { width: 3rem; height: 3rem; }
+.suite-hold-icon .suite-icon, .suite-hold-icon .mos-spinner { width: 3rem; height: 3rem; }
 .suite-hold.is-warning .suite-hold-icon { color: var(--mos-color-warning); }
 .suite-hold.is-error .suite-hold-icon { color: var(--mos-color-danger); }
 .suite-hold-copy { display: grid; gap: var(--mos-space-2); margin: 0; color: var(--mos-color-text-muted); line-height: var(--mos-line-height-body); }
@@ -4346,7 +4326,7 @@ button.suite-bk-group {
   gap: var(--mos-space-2);
 }
 
-.suite-ai-wait > .suite-spinner,
+.suite-ai-wait > .mos-spinner,
 .suite-ai-wait > .suite-icon {
   flex: none;
   width: 1rem;
@@ -4370,7 +4350,8 @@ button.suite-bk-group {
   vertical-align: middle;
 }
 
-.suite-ai-source-name > img {
+.suite-ai-source-name > img,
+.suite-ai-source-name > .mos-mark {
   flex: none;
   border-radius: 0.5rem;
 }

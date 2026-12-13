@@ -61,7 +61,7 @@ const TUNNEL_NOTES: Record<AiTunnel['state'], string> = {
 export function TunnelStatus({ action, tunnel }: { action?: ReactNode; tunnel: AiTunnel }) {
   const tone = tunnel.state === 'connected' ? 'accent' : tunnel.state === 'refused' ? 'warning' : 'info';
   return <Panel density="tight">
-    <PanelBand busy={tunnel.state === 'starting'} icon={tunnel.state === 'connected' ? 'check' : undefined} layout="row" note={TUNNEL_NOTES[tunnel.state]} title={TUNNEL_WORDS[tunnel.state]} tone={tone}>{action}</PanelBand>
+    <PanelBand busy={tunnel.state === 'starting'} icon={tunnel.state === 'connected' ? 'check' : undefined} layout="row" note={TUNNEL_NOTES[tunnel.state]} reason="network" title={TUNNEL_WORDS[tunnel.state]} tone={tone}>{action}</PanelBand>
   </Panel>;
 }
 
@@ -105,7 +105,7 @@ function WaitStatus({ connected, name, readyAnnounced, stillWaiting }: { connect
   if (connected) {
     return <span className="suite-ai-wait is-connected"><Icon name="check" /><span>{name} is connected.{readyAnnounced ? ' Choose apps is ready.' : ''}</span></span>;
   }
-  return <span className="suite-ai-wait"><Spinner /><span>
+  return <span className="suite-ai-wait"><Spinner reason="network" /><span>
     <span>Waiting for {name} to connect…</span>
     {stillWaiting ? <span>{stillWaiting}</span> : null}
   </span></span>;
@@ -199,7 +199,7 @@ function button(text: string, onClick: () => void, { disabled = false, kind = 's
   return <button className={`mos-btn mos-btn-${kind}`} disabled={disabled} onClick={onClick} type="button">{text}</button>;
 }
 
-function submitButton(text: string, form: string, disabled: boolean) {
+function submitButton(text: ReactNode, form: string, disabled: boolean) {
   return <button className="mos-btn mos-btn-primary" disabled={disabled} form={form} type="submit">{text}</button>;
 }
 
@@ -267,7 +267,7 @@ export function AddAssistantDialog({ busy, chatGptAdded, connected, error, issue
     if (step === 'chatgpt') {
       return {
         body: <ChatGptBody apiKey={apiKey} error={error} onApiKey={setApiKey} onOwnerPassword={setOwnerPassword} onSubmit={() => { if (ready) onConnectChatGpt(tunnelId.trim(), apiKey.trim(), ownerPassword); }} onTunnelId={setTunnelId} ownerPassword={ownerPassword} tunnelId={tunnelId} />,
-        footer: <>{button('Back', () => setStep('pick'), { disabled: busy })}{submitButton(busy ? 'Connecting...' : 'Connect', 'suite-ai-chatgpt', busy || !ready)}</>,
+        footer: <>{button('Back', () => setStep('pick'), { disabled: busy })}{submitButton(busy ? <><Spinner reason="network" />Connecting</> : 'Connect', 'suite-ai-chatgpt', busy || !ready)}</>,
         onClose: closeUnlessBusy,
         title: 'Connect ChatGPT',
       };
@@ -275,7 +275,7 @@ export function AddAssistantDialog({ busy, chatGptAdded, connected, error, issue
     if (step === 'name') {
       return {
         body: <NameBody error={error} name={name} onName={setName} onOwnerPassword={setOwnerPassword} onSubmit={() => { if (name.trim() && ownerPassword) onCreate(name.trim(), ownerPassword); }} ownerPassword={ownerPassword} />,
-        footer: <>{button('Back', () => setStep('pick'), { disabled: busy })}{submitButton(busy ? 'Creating...' : 'Create token', 'suite-ai-connect', busy || !name.trim() || !ownerPassword)}</>,
+        footer: <>{button('Back', () => setStep('pick'), { disabled: busy })}{submitButton(busy ? <><Spinner />Creating</> : 'Create token', 'suite-ai-connect', busy || !name.trim() || !ownerPassword)}</>,
         onClose: closeUnlessBusy,
         title: 'Add an AI assistant',
       };

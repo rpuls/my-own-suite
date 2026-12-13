@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
 
-import { AdvancedPanel, Notice, Panel, PanelBand, PanelHead, PanelItem, PanelList } from '../../components/ui';
+import { AdvancedPanel, Notice, Panel, PanelBand, PanelHead, PanelItem, PanelList, Spinner } from '../../components/ui';
 import { requiredSetupMissing } from './AppConfigDialog';
 import { setStep } from '../../components/ProgressSteps';
 import type { Owner } from '../setup/types';
@@ -366,7 +366,7 @@ export function AppsScreen({ owner }: { owner: Owner }) {
               again. It is offered only once the repository has actually resolved,
               and only while it is not already added. */}
           {externalResolved && !externalResolved.added ? <button className="mos-btn mos-btn-secondary" disabled={externalAdding} onClick={() => void addExternalSource(externalResolved.source)} type="button">
-            {externalAdding ? 'Adding...' : 'Add this source'}
+            {externalAdding ? <><Spinner reason="network" />Adding</> : 'Add this source'}
           </button> : null}
         </div>
         {externalLoading ? <p className="suite-meta">Checking that repository for MOS app packages...</p> : null}

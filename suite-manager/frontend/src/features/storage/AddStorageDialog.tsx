@@ -78,8 +78,8 @@ export function AddStorageDialog({ editing = null, editingShare = null, onClose,
   const title = isEdit ? 'Edit connection' : step === 'online' ? 'Connect storage online' : step === 'share' ? 'Connect a shared folder' : 'Add storage';
   const footer = step === 'online' || step === 'share' ? <>
     {!isEdit ? <button className="mos-btn mos-btn-secondary" disabled={Boolean(busy)} onClick={() => { setStep('choose'); setTest(null); setError(''); }} type="button">Back</button> : null}
-    <button className="mos-btn mos-btn-secondary" disabled={Boolean(busy) || !complete} onClick={() => void tryIt()} type="button">{busy === 'test' ? <><Spinner />Trying it</> : test ? 'Test again' : 'Test connection'}</button>
-    <button className="mos-btn mos-btn-primary" disabled={Boolean(busy) || !complete} onClick={() => void connect()} type="button">{busy === 'save' ? <><Spinner />Connecting</> : isEdit ? 'Save' : 'Connect'}</button>
+    <button className="mos-btn mos-btn-secondary" disabled={Boolean(busy) || !complete} onClick={() => void tryIt()} type="button">{busy === 'test' ? <><Spinner reason="network" />Trying it</> : test ? 'Test again' : 'Test connection'}</button>
+    <button className="mos-btn mos-btn-primary" disabled={Boolean(busy) || !complete} onClick={() => void connect()} type="button">{busy === 'save' ? <><Spinner reason="network" />Connecting</> : isEdit ? 'Save' : 'Connect'}</button>
   </> : step === 'drive' ? <button className="mos-btn mos-btn-primary" onClick={onClose} type="button">Done</button> : null;
 
   return <Dialog footer={footer} onClose={() => { if (!busy) onClose(); }} title={title}>

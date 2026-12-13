@@ -1,6 +1,6 @@
 import { useState, type FormEvent } from 'react';
 
-import { Notice, Panel, PanelBody, PanelHead, TextInput } from '../../components/ui';
+import { Notice, Panel, PanelBody, PanelHead, Spinner, TextInput } from '../../components/ui';
 import { postJson } from '../../lib/api';
 import { EditToggle } from './EditToggle';
 
@@ -71,7 +71,7 @@ export function OwnerAccountPanel() {
         </div>
         {error ? <Notice title="Your password was not changed" variant="error"><p>{error}</p></Notice> : null}
         <div className="suite-settings-actions">
-          <button className="mos-btn mos-btn-primary" disabled={!canSubmit} type="submit">{saving ? 'Changing password...' : 'Change password'}</button>
+          <button className="mos-btn mos-btn-primary" disabled={!canSubmit} type="submit">{saving ? <><Spinner />Changing password</> : 'Change password'}</button>
         </div>
       </form> : null}
       {changed ? <Notice title="Password changed" variant="success"><p>Your new password is active. Every other signed-in browser was signed out; this one stays signed in.</p></Notice> : null}

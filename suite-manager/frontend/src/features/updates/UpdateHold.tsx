@@ -93,8 +93,8 @@ function WaitingForBackup({ progress }: { progress: UpdateProgress }) {
     <p className="suite-hold-copy">{progress.job?.checkpoint?.waiting?.reason} MOS backs up before it changes anything, and carries on by itself once it can.</p>
     {error ? <p className="suite-error">{error}</p> : null}
     <div className="suite-hold-actions">
-      <button className="mos-btn mos-btn-secondary" disabled={Boolean(busy)} onClick={() => void answer('cancel')} type="button">{busy === 'cancel' ? 'Cancelling...' : 'Cancel update'}</button>
-      <button className="mos-btn mos-btn-ghost" disabled={Boolean(busy)} onClick={() => void answer('skip-backup')} type="button">{busy === 'skip-backup' ? 'Starting...' : 'Update without a backup'}</button>
+      <button className="mos-btn mos-btn-secondary" disabled={Boolean(busy)} onClick={() => void answer('cancel')} type="button">{busy === 'cancel' ? <><Spinner />Cancelling</> : 'Cancel update'}</button>
+      <button className="mos-btn mos-btn-ghost" disabled={Boolean(busy)} onClick={() => void answer('skip-backup')} type="button">{busy === 'skip-backup' ? <><Spinner />Starting</> : 'Update without a backup'}</button>
     </div>
   </ScreenHold>;
 }
@@ -143,7 +143,7 @@ export function UpdateHold() {
   if (hold.phase === 'done') {
     return <ScreenHold label="MOS is up to date" tone="success">
       <HoldHead icon={<Icon name="check" />} title="MOS is up to date" />
-      <p className="suite-hold-copy suite-hold-working"><Spinner />Opening the new version of Suite Manager…</p>
+      <p className="suite-hold-copy suite-hold-working"><Spinner reason="restart" />Opening the new version of Suite Manager…</p>
     </ScreenHold>;
   }
 
@@ -164,8 +164,8 @@ export function UpdateHold() {
   const step = restarting ? RESTART_STEP : progressStep(progress.job?.stage || null);
   const note = backupNote(progress);
   return <ScreenHold label={restarting ? 'MOS is restarting' : 'MOS is updating'}>
-    <HoldHead icon={<Spinner />} subtitle={targetOf(progress)} title={restarting ? 'MOS is restarting' : 'MOS is updating'} />
-    <Stepper currentStepIndex={step} steps={PROGRESS_STEPS} working />
+    <HoldHead icon={<Spinner reason="restart" />} subtitle={targetOf(progress)} title={restarting ? 'MOS is restarting' : 'MOS is updating'} />
+    <Stepper currentStepIndex={step} reason="restart" steps={PROGRESS_STEPS} working />
     <div className="suite-hold-copy">
       <strong>{STEP_TITLES[Math.min(step, RESTART_STEP)]}</strong>
       <p>{restarting

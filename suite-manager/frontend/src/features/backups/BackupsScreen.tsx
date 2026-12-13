@@ -382,7 +382,7 @@ export function BackupsScreen() {
         <Panel>
           <PanelHead title={progress?.headline || 'Restoring your backup'}>
             <p className="suite-bk-working">
-              {progress || !silent ? <Spinner /> : null}
+              {progress || !silent ? <Spinner reason="apps" /> : null}
               {progress ? progress.sentence : silent ? 'MOS is not saying where this has got to.' : stageWords(activeJob)}{stepLine(progress)}
             </p>
             {count ? <>
@@ -449,7 +449,7 @@ export function BackupsScreen() {
             </div>
           </div>
           <div className="suite-bk-banner-action">
-            {backingUp ? <p className="suite-bk-working"><Spinner />{jobLine(activeJob)}. Apps come back on their own.</p>
+            {backingUp ? <p className="suite-bk-working"><Spinner reason="apps" />{jobLine(activeJob)}. Apps come back on their own.</p>
               : workingLine ? <p className="suite-bk-working"><Spinner />{workingLine}</p>
               : places.length ? <button
                 className="mos-btn mos-btn-primary"

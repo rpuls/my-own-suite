@@ -1,7 +1,7 @@
 import { useState } from 'react';
 
 import { AuthStage } from '../../components/AuthStage';
-import { Checkbox, Icon, Notice } from '../../components/ui';
+import { Checkbox, Icon, Notice, Spinner } from '../../components/ui';
 import { TERMS_URL } from '../../lib/links';
 import type { Owner, TermsState } from './types';
 
@@ -60,7 +60,7 @@ export function TermsGateScreen({ onAccept, onLogout, owner, terms }: TermsGateS
         {error ? <Notice title="Your acceptance was not recorded" variant="error"><p>{error}</p></Notice> : null}
         <div className="suite-hero-actions">
           <button className="mos-btn mos-btn-primary" disabled={!confirmed || saving} onClick={() => void accept()} type="button">
-            {saving ? 'Saving...' : 'Accept and continue'}
+            {saving ? <><Spinner />Saving</> : 'Accept and continue'}
           </button>
           <button className="mos-btn mos-btn-secondary" disabled={saving} onClick={() => void onLogout()} type="button">
             Sign out

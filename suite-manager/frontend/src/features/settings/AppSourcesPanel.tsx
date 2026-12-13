@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 
-import { ActionMenu, AdvancedPanel, Dialog, Icon, Notice, Panel, PanelBand, PanelBody, PanelHead, PanelHeadButton, PanelItem, PanelList } from '../../components/ui';
+import { ActionMenu, AdvancedPanel, Dialog, Icon, Notice, Panel, PanelBand, PanelBody, PanelHead, PanelHeadButton, PanelItem, PanelList, Spinner } from '../../components/ui';
 import { jsonResponse } from '../../lib/api';
 import { appSourceLabel, sourceCheckedLabel, sourceFailureCopy as failureCopy, sourceFetchSummary } from '../../lib/app-sources';
 import type { AppSource, SourceCatalog } from '../../lib/app-sources';
@@ -221,7 +221,7 @@ export function AppSourcesPanel() {
     {removing ? <Dialog
       footer={<>
         <button className="mos-btn mos-btn-secondary" disabled={Boolean(busyId)} onClick={() => setRemoving(null)} type="button">Keep it</button>
-        <button className="mos-btn mos-btn-danger" disabled={Boolean(busyId)} onClick={() => void remove(removing)} type="button">{busyId ? 'Removing...' : 'Remove source'}</button>
+        <button className="mos-btn mos-btn-danger" disabled={Boolean(busyId)} onClick={() => void remove(removing)} type="button">{busyId ? <><Spinner />Removing</> : 'Remove source'}</button>
       </>}
       onClose={() => setRemoving(null)}
       title={`Remove ${appSourceLabel(removing.repository)}?`}

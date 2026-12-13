@@ -18,7 +18,7 @@ test('branding sync writes shared CSS to MOS targets from the canonical source',
   const homepageMark = fs.readFileSync(
     path.join(repoRoot, 'infrastructure', 'homepage', 'images', 'my-own-suite-mark.png'),
   );
-  // The one frame every screen outside Suite Manager renders the mark through.
+  // The one frame every screen outside Suite Manager renders the mark through: inline, so it follows the theme.
   const authStageSource = fs.readFileSync(
     path.join(repoRoot, 'suite-manager', 'frontend', 'src', 'components', 'AuthStage.tsx'),
     'utf8',
@@ -39,6 +39,12 @@ test('branding sync writes shared CSS to MOS targets from the canonical source',
   assert.match(homepageCss, /linear-gradient\(155deg/);
   assert.ok(siteCss.endsWith(canonical));
   assert.deepEqual(homepageMark, canonicalMark);
-  assert.match(authStageSource, /\/suite-manager\/assets\/brand\/my-own-suite-mark\.png/);
-  assert.doesNotMatch(authStageSource, /src="\/brand\//);
+  assert.match(authStageSource, /<Mark /);
+  assert.doesNotMatch(authStageSource, /my-own-suite-mark\.png/);
+  for (const file of fs.readdirSync(path.join(repoRoot, 'branding', 'spinners'))) {
+    assert.deepEqual(
+      fs.readFileSync(path.join(repoRoot, 'suite-manager', 'frontend', 'src', 'branding', 'spinners', file)),
+      fs.readFileSync(path.join(repoRoot, 'branding', 'spinners', file)),
+    );
+  }
 });

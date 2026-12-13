@@ -2,7 +2,7 @@
 // update, or the apps a suite address move rebuilds one at a time. Named stages
 // that can fail one by one say what a spinning button cannot.
 
-import { Notice } from './ui';
+import { Notice, Spinner } from './ui';
 
 export type ProgressStep = {
   detail: string;
@@ -28,7 +28,7 @@ export function ProgressSteps({ error, errorTitle, steps }: { error: string; err
   return <div className="suite-app-install-progress" role="status" aria-live="polite">
     <ol>
       {steps.map((step) => <li className={`is-${step.status}`} key={step.id}>
-        <span className="suite-app-step-dot" aria-hidden="true" />
+        {step.status === 'running' ? <Spinner reason="apps" /> : <span className="suite-app-step-dot" aria-hidden="true" />}
         <span>
           {/* Hidden from the live region, which would otherwise announce every tick. */}
           <strong>{step.label}{elapsed(step) ? <span aria-hidden="true" className="suite-app-step-elapsed"> · {elapsed(step)}</span> : null}</strong>

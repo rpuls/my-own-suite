@@ -12,8 +12,8 @@ export type TimelineStep = {
   // A dashboard change the owner can step back from under Customize → History.
   undoable: boolean;
   detail: string | null;
-  iconUrl: string | null;
   key: number;
+  sourceId: string | null;
   sourceName: string;
   text: string;
   tone: StepTone;
@@ -46,8 +46,6 @@ const REFUSAL_WORDS: Partial<Record<AiOutcome, string>> = {
   'too-large': 'Too large to pass on, so nothing happened',
 };
 
-const BUILTIN_ICON = '/suite-manager/assets/brand/my-own-suite-mark.png';
-
 function title(entry: AiActivityEntry) {
   return entry.toolTitle || entry.tool;
 }
@@ -77,17 +75,9 @@ function detailOf(entry: AiActivityEntry) {
   return REFUSAL_WORDS[entry.outcome] ?? null;
 }
 
-export function sourceIconUrl(sourceId: string) {
-  return sourceId === 'mos' ? BUILTIN_ICON : `/suite-manager/api/apps/packages/${encodeURIComponent(sourceId)}/icon`;
-}
-
-function iconOf(entry: AiActivityEntry) {
-  return entry.sourceId ? sourceIconUrl(entry.sourceId) : null;
-}
-
 function stepOf(entry: AiActivityEntry): TimelineStep {
   const undoable = entry.outcome === 'ok' && (entry.tool === 'mos_dashboard_change' || entry.tool === 'mos_dashboard_restore');
-  return { count: entry.repeats, detail: detailOf(entry), iconUrl: iconOf(entry), key: entry.id, sourceName: entry.sourceName, text: textOf(entry), tone: toneOf(entry), undoable };
+  return { count: entry.repeats, detail: detailOf(entry), key: entry.id, sourceId: entry.sourceId || null, sourceName: entry.sourceName, text: textOf(entry), tone: toneOf(entry), undoable };
 }
 
 function dayKey(at: string) {

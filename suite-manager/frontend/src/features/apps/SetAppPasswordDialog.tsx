@@ -1,6 +1,6 @@
 import { useState } from 'react';
 
-import { Dialog, Notice, TextInput } from '../../components/ui';
+import { Dialog, Notice, Spinner, TextInput } from '../../components/ui';
 import { accountProblem, type AccountRules } from './model';
 
 // Replacing an app's password widens access, so it asks for the Suite Manager password too.
@@ -45,7 +45,7 @@ export function SetAppPasswordDialog({ appName, onClose, packageId, rules, signI
   return <Dialog
     footer={<>
       <button className="mos-btn mos-btn-ghost" disabled={busy} onClick={onClose} type="button">{done ? 'Done' : 'Cancel'}</button>
-      {done ? null : <button className="mos-btn mos-btn-primary" disabled={busy || Boolean(problem) || !ownerPassword} onClick={() => void submit()} type="button">{busy ? 'Setting...' : 'Set new password'}</button>}
+      {done ? null : <button className="mos-btn mos-btn-primary" disabled={busy || Boolean(problem) || !ownerPassword} onClick={() => void submit()} type="button">{busy ? <><Spinner reason="apps" />Setting</> : 'Set new password'}</button>}
     </>}
     onClose={() => { if (!busy) onClose(); }}
     status={busy ? `Setting the new ${appName} password.` : null}
