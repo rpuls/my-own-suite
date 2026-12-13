@@ -29,6 +29,9 @@ losetup --find --show "$image"`,
 
 const STORAGE = '/suite-manager/api/storage';
 
+// The only drives a run may put anything on: the images ATTACH_IMAGE makes. A drive with another label is the owner's.
+const LAB_DRIVE_LABELS = new Set(['LABDRIVE', 'LABNTFS']);
+
 async function listDrives(page) {
   return ((await apiJson(page, STORAGE).catch(() => ({ storage: [] }))).storage || []).filter((item) => item.kind === 'drive');
 }
@@ -39,12 +42,12 @@ function holdsAppFiles(item) {
 
 export async function drive(ctx, fileSystem) {
   const wanted = fileSystem || null;
-  const offered = async () => (await listDrives(ctx.page)).filter((item) => holdsAppFiles(item) && (!wanted || item.fileSystem === wanted));
+  const offered = async () => (await listDrives(ctx.page)).filter((item) => holdsAppFiles(item) && LAB_DRIVE_LABELS.has(item.label) && (!wanted || item.fileSystem === wanted));
   if (!(await offered()).length) {
     await runOnLab(ctx.env.labShell, ATTACH_IMAGE[wanted || 'vfat']);
     await expect.poll(async () => (await offered()).length, { message: `the lab's ${wanted || ''} drive should be offered for app files`, timeout: 60000 }).toBeGreaterThan(0);
   }
-  if (wanted) ctx.labDrive = (await offered())[0].id;
+  ctx.labDrive = (await offered())[0].id;
 }
 
 export async function appDriveOf(ctx) {

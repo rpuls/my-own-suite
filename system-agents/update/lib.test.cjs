@@ -5,7 +5,7 @@ const path = require('node:path');
 const test = require('node:test');
 const { execFileSync } = require('node:child_process');
 
-const { StepFailure, buildPaths, collectStatus, runApply, stageForLog, summarizeJob, writeUpdateTrack } = require('./lib.cjs');
+const { JOB_RECORD_VERSION, StepFailure, buildPaths, collectStatus, runApply, stageForLog, summarizeJob, upgradeJobRecord, writeUpdateTrack } = require('./lib.cjs');
 
 function run(cwd, args) {
   return execFileSync('git', args, { cwd, encoding: 'utf8' }).trim();
@@ -309,6 +309,32 @@ test('a job summary carries the failure output only when there is one', () => {
   assert.equal(summarizeJob({ id: 'a', status: 'succeeded' }).output, null);
   assert.equal(summarizeJob({ id: 'a', output: '', status: 'failed' }).output, null);
   assert.equal(summarizeJob({ id: 'a', output: 'npm ERR! 404', status: 'failed' }).output, 'npm ERR! 404');
+});
+
+test('a job summary states the record version it was written in', () => {
+  assert.equal(summarizeJob({ id: 'a', status: 'succeeded' }).recordVersion, JOB_RECORD_VERSION);
+});
+
+test('a finished job stored without a record version is rewritten, and a running one is left alone', () => {
+  const stateRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'mos-update-job-record-'));
+  const paths = buildPaths(stateRoot, stateRoot);
+  const storedBefore = { completedAt: 'then', id: 'job-1', status: 'succeeded', updatedAt: 'then' };
+  write(path.join(paths.jobsDir, 'job-1.json'), JSON.stringify(storedBefore));
+  write(paths.currentJobPath, JSON.stringify(storedBefore));
+
+  assert.equal(upgradeJobRecord(paths), true);
+  const current = JSON.parse(fs.readFileSync(paths.currentJobPath, 'utf8'));
+  assert.equal(current.recordVersion, JOB_RECORD_VERSION);
+  assert.deepEqual(current.logs, []);
+  assert.equal(JSON.parse(fs.readFileSync(path.join(paths.jobsDir, 'job-1.json'), 'utf8')).recordVersion, JOB_RECORD_VERSION);
+  assert.equal(upgradeJobRecord(paths), false);
+
+  const running = JSON.stringify({ id: 'job-2', status: 'running' });
+  write(paths.currentJobPath, running);
+  assert.equal(upgradeJobRecord(paths), false);
+  assert.equal(fs.readFileSync(paths.currentJobPath, 'utf8'), running);
+  fs.rmSync(paths.currentJobPath);
+  assert.equal(upgradeJobRecord(paths), false);
 });
 
 test('a command line inside an apply step keeps the job on that step', () => {

@@ -172,7 +172,7 @@ test('compare pairs the first and last time a screen was taken, across steps and
 
 test('@upgrade updates every app that is offered an update, between using it and checking it', () => {
   assert.deepEqual(tokens(resolvePath(['@upgrade', 'plain-a,plain-b'], catalog)), [
-    'reset', 'owner', 'install:plain-a', 'install:plain-b', 'connect', 'app:plain-a', 'app:plain-b',
+    'reset', 'owner', 'drive', 'install:plain-a', 'install:plain-b', 'connect', 'app:plain-a', 'app:plain-b',
     'platform-update:wait', 'update-offered:plain-a', 'update-offered:plain-b', 'verify:plain-a', 'verify:plain-b', 'diagnostics', 'install-leaks', 'routes', 'network',
   ]);
 });

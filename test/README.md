@@ -53,6 +53,9 @@ cmd /c npm run e2e:full                           # the same as `e2e -- @full`
 - `--continue <run>` carries an earlier run's app data and screenshots into a new run, so `verify:<app>` and `compare` work across runs: install and use an app, change the lab, then check it.
 - `platform-update:wait` waits up to 40 minutes for the lab's update track to offer a new commit. The lab follows the branch it was installed from (`MOS_SMOKE_REPO_REF` at `smoke:hyperv:reset`), so pushing a commit to that branch while the step waits is how an update under test reaches the lab.
 
+- `release-state` (in `scripts/checks.cjs`, so on every push) is `@upgrade` at unit level: the previous release tag's own code records a state directory with a fake app agent (`scripts/release-state-record.cjs`), and the current code opens it. The record is built once per machine into the git-ignored `.cache/release-state/<tag>/`, which costs that tag's `npm ci`, a minute or two the first time; CI builds it on every run. Delete the folder to rebuild it, and `node scripts/release-state-check.cjs --ref <commit>` builds one from any commit.
+- A passed `@upgrade` run writes `platform: { updatedFrom, updatedTo }` into its `summary.json`, from the commits the `platform-update` step moved the lab between. `release:prepare` accepts the newest such run whose `updatedFrom` is the previous release's commit and whose `updatedTo` has no later change to the cross-version surface (`scripts/upgrade-proof.cjs`), and records it in `releases/stable.json`.
+
 ### App modules
 
 Core test code names no app; a unit test enforces it. Everything particular to an app lives in its package at `apps/<id>/e2e/index.mjs`, whose default export is:

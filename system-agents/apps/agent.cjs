@@ -72,6 +72,8 @@ adapter.sweepInterruptedPromotions()
   .then(() => {
     // After serving, so a managed update's health wait never waits on apps restarting.
     void adapter.reopenOutdatedMounts().catch(() => {});
-    void adapter.reconnectShares();
-    setInterval(() => void adapter.reconnectShares(), SHARE_RECONNECT_INTERVAL_MS);
+    // A record this MOS cannot read refuses requests by name; it must not end the agent.
+    const reportFailure = (error) => process.stderr.write(`[mos-app-agent] ${error.message}\n`);
+    void adapter.reconnectShares().catch(reportFailure);
+    setInterval(() => void adapter.reconnectShares().catch(reportFailure), SHARE_RECONNECT_INTERVAL_MS);
   });

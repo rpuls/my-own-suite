@@ -16,13 +16,12 @@ function fixture(t, { address = { host: 'home.example.test', scheme: 'https' }, 
   const store = {
     getAppInstanceByPackageId: (id) => instances.find((instance) => instance.packageId === id) || null,
     getAppInstances: () => instances,
-    getAppProjections: () => [{ content: { routes: [{ host: 'photos' }] }, kind: 'caddy' }],
     getAppSignIn: (id) => (choices.has(id) ? choices.get(id) : null),
     setAppSignIn: ({ enabled, instanceId }) => choices.set(instanceId, enabled),
   };
   const forgotten = [];
   const clients = new OidcClients({
-    appPackages: { installedPackageFor: () => ({ manifest: { id: 'photos', ...(oidc ? { oidc } : {}) } }) },
+    appPackages: { installedPackageFor: () => ({ manifest: { id: 'photos', ...(oidc ? { oidc } : {}) } }), projectedRouteHostsOf: () => ['photos'] },
     easyDoorBase: () => easyDoorBase,
     forgetClient: (clientId) => forgotten.push(clientId),
     secretDir,

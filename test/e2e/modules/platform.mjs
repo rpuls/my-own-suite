@@ -4,6 +4,7 @@ import { apiJson } from '../support/api.mjs';
 import { ensureOwnerSession } from '../support/auth.mjs';
 
 const STATUS = '/suite-manager/api/updates/status';
+const PROGRESS = '/suite-manager/api/updates/progress';
 const ACTIVE = new Set(['queued', 'running', 'pending', 'waiting', 'starting']);
 
 async function readStatus(page) {
@@ -61,4 +62,17 @@ export async function platformUpdate(ctx, mode) {
     after = await readStatus(page);
     return after?.track?.currentCommit;
   }, { intervals: [5000], message: `The lab should run the commit it updated to (${brief(after)})`, timeout: 180000 }).toBe(target);
+  ctx.recordFact('platform', { updatedFrom: ctx.platformUpdatedFrom, updatedTo: target });
+  await waitForAppsBack(page);
+}
+
+// A platform update is finished when every installed app has been brought onto it.
+async function waitForAppsBack(page) {
+  let apps = null;
+  await expect.poll(async () => {
+    apps = (await apiJson(page, PROGRESS).catch(() => null))?.apps ?? null;
+    return apps?.state;
+  }, { intervals: [5000], message: 'Every app should come back after the platform update', timeout: 30 * 60 * 1000 }).toMatch(/^(done|partial)$/u);
+  const failed = apps.queue.filter((app) => app.state === 'failed').map((app) => app.name);
+  expect(failed, `These apps did not come back after the platform update: ${failed.join(', ')}`).toEqual([]);
 }

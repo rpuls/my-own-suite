@@ -241,10 +241,9 @@ function assertAddressRequest(input) {
 // `allowInstance` is what separates an uninstall from a stop: only an uninstall
 // may name the instance whose snapshot and images are to be discarded, so a stop
 // cannot reach either.
-function assertRuntimeRemoveRequest(input, { allowInstance = false, allowVolumes = false } = {}) {
-  const optional = ['services', ...(allowVolumes ? ['volumes'] : [])];
+function assertRuntimeRemoveRequest(input, { allowInstance = false } = {}) {
   const required = ['packageId', ...(allowInstance ? ['installedSourceRevision', 'instanceId'] : [])];
-  if (!allowedKeys(input, { optional, required })) {
+  if (!exactKeys(input, required)) {
     throw new AppRuntimeError('INVALID_APP_RUNTIME_REQUEST', 'Only the documented app runtime removal fields are accepted.');
   }
   assertString(input.packageId, 'packageId', PACKAGE_ID_PATTERN);
@@ -252,15 +251,7 @@ function assertRuntimeRemoveRequest(input, { allowInstance = false, allowVolumes
     assertString(input.instanceId, 'instanceId', /^[0-9a-f-]{36}$/u);
     assertString(input.installedSourceRevision, 'installedSourceRevision', SOURCE_REVISION_PATTERN);
   }
-  const services = input.services === undefined ? [] : input.services;
-  if (!Array.isArray(services) || services.length > 8 || services.some((service) => !DNS_LABEL_PATTERN.test(String(service)))) {
-    throw new AppRuntimeError('INVALID_APP_RUNTIME_REQUEST', 'The app runtime removal service list is invalid.');
-  }
-  const volumes = input.volumes === undefined ? [] : input.volumes;
-  if (!Array.isArray(volumes) || volumes.length > 16 || volumes.some((volume) => !DNS_LABEL_PATTERN.test(String(volume)))) {
-    throw new AppRuntimeError('INVALID_APP_RUNTIME_REQUEST', 'The app runtime removal volume list is invalid.');
-  }
-  return { installedSourceRevision: input.installedSourceRevision, instanceId: input.instanceId, packageId: input.packageId, services, volumes };
+  return { installedSourceRevision: input.installedSourceRevision, instanceId: input.instanceId, packageId: input.packageId };
 }
 
 // The holder owns the network the two packages meet on and the joiner is attached
@@ -543,6 +534,7 @@ class AppAgentCore {
     return {
       contractVersion: APP_AGENT_CONTRACT_VERSION,
       hostArchitecture: HOST_ARCHITECTURES[process.arch] || null,
+      platformRevision: this.adapter.platformRevision ?? null,
       service: 'mos-app-agent',
     };
   }
@@ -727,13 +719,11 @@ class AppAgentCore {
   }
 
   async remove(input) {
-    const { installedSourceRevision, instanceId, packageId, services, volumes } = assertRuntimeRemoveRequest(input, { allowInstance: true, allowVolumes: true });
+    const { installedSourceRevision, instanceId, packageId } = assertRuntimeRemoveRequest(input, { allowInstance: true });
     const result = await this.adapter.removeAppService({
       ...(instanceId ? { instanceId } : {}),
       ...(installedSourceRevision ? { installedSourceRevision } : {}),
       packageId,
-      serviceIds: services,
-      volumes,
     });
     return {
       ...result,
@@ -743,8 +733,8 @@ class AppAgentCore {
   }
 
   async stop(input) {
-    const { packageId, services } = assertRuntimeRemoveRequest(input);
-    const result = await this.adapter.stopAppService({ packageId, serviceIds: services });
+    const { packageId } = assertRuntimeRemoveRequest(input);
+    const result = await this.adapter.stopAppService({ packageId });
     return {
       ...result,
       packageId,
@@ -762,4 +752,4 @@ class AppAgentCore {
   }
 }
 
-module.exports = { AppAgentCore, AppRuntimeError, aliasedEasyDoorBase, assertAiTokenRequest, assertClaimRequest, assertHealthCheckRequest, assertNetworkConnectRequest, assertPackageSnapshotExternalRequest, assertPackageSnapshotRequest, assertRuntimeRemoveRequest, assertRuntimeRequest, exactKeys, packageImageTag, renderAppRoutes, resolveEnvironment };
+module.exports = { AppAgentCore, AppRuntimeError, aliasedEasyDoorBase, assertAiTokenRequest, assertClaimRequest, assertHealthCheckRequest, assertNetworkConnectRequest, assertPackageSnapshotExternalRequest, assertPackageSnapshotRequest, assertPackageUpdateActivateRequest, assertRuntimeRemoveRequest, assertRuntimeRequest, exactKeys, packageImageTag, renderAppRoutes, resolveEnvironment };

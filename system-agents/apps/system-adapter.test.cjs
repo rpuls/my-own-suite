@@ -255,6 +255,7 @@ test('system adapter builds, runs, health-checks, writes routes, and reloads Cad
     appPackageRoot,
     caddyBinary: 'caddy',
     dockerBinary: 'docker',
+    platformRevision: 'f'.repeat(40),
     routesPath,
     async execute(file, args, options = {}) {
       if (args[0] === 'image' && args[1] === 'inspect') throw new Error('No such image');
@@ -311,6 +312,7 @@ test('system adapter builds, runs, health-checks, writes routes, and reloads Cad
   assert.ok(commands[6].args.includes('mos.package-version=0.1.0'));
   assert.ok(commands[6].args.includes(`mos.package-digest=${packageDigest}`));
   assert.ok(commands[6].args.includes('mos.source-revision=0123456789abcdef0123456789abcdef01234567'));
+  assert.ok(commands[6].args.includes(`mos.platform-revision=${'f'.repeat(40)}`));
   assert.ok(commands[6].args.includes('mos-app-example-tool-configs:/configs'));
   assert.match(await fsp.readFile(routesPath, 'utf8'), /mos-app-route:start example-tool/u);
   assert.match(await fsp.readFile(routesPath, 'utf8'), /reverse_proxy http:\/\/127\.0\.0\.1:18123/u);
@@ -444,19 +446,22 @@ http://second-app.mos.home {
     async execute(file, args, options = {}) {
       if (args[0] === 'image' && args[1] === 'inspect') throw new Error('No such image');
       commands.push({ args, cwd: options.cwd, file });
+      if (args[0] === 'ps') return { stdout: 'c1\nc2\n' };
+      if (args[0] === 'volume' && args[1] === 'ls') return { stdout: 'mos-app-second-app-data\nmos-app-second-app-cache\n' };
+      return { stdout: '' };
     },
   });
 
-  const result = await adapter.removeAppService({ packageId: 'second-app', volumes: ['data', 'cache'] });
+  const result = await adapter.removeAppService({ packageId: 'second-app' });
 
   assert.deepEqual(result.steps, ['stopped', 'volumes-removed', 'route-removed', 'caddy-reloaded']);
   assert.deepEqual(commands.map((command) => [command.file, command.args.slice(0, 3)]), [
-    ['docker', ['rm', '-f', 'mos-app-second-app']],
+    ['docker', ['ps', '-aq', '--filter']],
+    ['docker', ['rm', '-f', 'c1']],
     ['docker', ['network', 'inspect', '--format']],
     ['docker', ['network', 'rm', 'mos-app-second-app']],
-    ['docker', ['volume', 'inspect', 'mos-app-second-app-data']],
+    ['docker', ['volume', 'ls', '-q']],
     ['docker', ['volume', 'rm', 'mos-app-second-app-data']],
-    ['docker', ['volume', 'inspect', 'mos-app-second-app-cache']],
     ['docker', ['volume', 'rm', 'mos-app-second-app-cache']],
     ['caddy', ['validate', '--adapter', 'caddyfile']],
     ['/usr/bin/systemctl', ['reload', 'caddy.service']],
@@ -483,15 +488,16 @@ http://second-app.mos.home {
     routesPath,
     async execute(file, args) {
       commands.push({ args, file });
+      return { stdout: args[0] === 'ps' ? 'c1\nc2\n' : '' };
     },
   });
 
-  const result = await adapter.stopAppService({ packageId: 'second-app', serviceIds: ['web'] });
+  const result = await adapter.stopAppService({ packageId: 'second-app' });
 
   assert.deepEqual(result.steps, ['stopped']);
   assert.deepEqual(commands.map((command) => command.args), [
-    ['rm', '-f', 'mos-app-second-app'],
-    ['rm', '-f', 'mos-app-second-app-web'],
+    ['ps', '-aq', '--filter', 'label=mos.package=second-app'],
+    ['rm', '-f', 'c1', 'c2'],
     ['network', 'inspect', '--format', '{{range .Containers}}{{.Name}} {{end}}', 'mos-app-second-app'],
     ['network', 'rm', 'mos-app-second-app'],
   ]);
@@ -912,7 +918,10 @@ http://example-tool.mos.home {
     caddyBinary: 'caddy',
     dockerBinary: 'docker',
     routesPath,
-    async execute(file, args) { commands.push({ args, file }); },
+    async execute(file, args) {
+      commands.push({ args, file });
+      return { stdout: '' };
+    },
   });
   return { adapter, commands, installedDigest, instanceRoot };
 }
@@ -923,7 +932,7 @@ test('an uninstall reclaims its app images and the snapshot directory that outli
   const revision = 'e'.repeat(40);
   const { adapter, commands, installedDigest, instanceRoot } = await uninstallableInstance(root, { instanceId });
 
-  const result = await adapter.removeAppService({ installedSourceRevision: revision, instanceId, packageId: 'example-tool', serviceIds: ['app', 'db'], volumes: ['data'] });
+  const result = await adapter.removeAppService({ installedSourceRevision: revision, instanceId, packageId: 'example-tool' });
 
   assert.equal(result.imagesReclaimed, 2);
   assert.deepEqual(removedImages(commands), [imageFor('app', installedDigest, revision), imageFor('db', installedDigest, revision)]);
@@ -940,7 +949,7 @@ test('an uninstall reclaims the generation its app kept for rollback', async () 
   const retained = `mos-app-example-tool-app:0.9.0-pkg-${'a'.repeat(12)}-src-${'b'.repeat(12)}`;
   const { adapter, commands, installedDigest } = await uninstallableInstance(root, { instanceId, previousImageTags: [retained] });
 
-  const result = await adapter.removeAppService({ installedSourceRevision: revision, instanceId, packageId: 'example-tool', serviceIds: ['app', 'db'] });
+  const result = await adapter.removeAppService({ installedSourceRevision: revision, instanceId, packageId: 'example-tool' });
 
   // Nothing is rolling back to a package that is being uninstalled.
   assert.equal(result.imagesReclaimed, 3);
@@ -953,7 +962,7 @@ test('an uninstall never reclaims images for a package its snapshot is not', asy
   const retained = `mos-app-other-app-app:0.9.0-pkg-${'a'.repeat(12)}-src-${'b'.repeat(12)}`;
   const { adapter, commands, instanceRoot } = await uninstallableInstance(root, { instanceId, previousImageTags: [retained] });
 
-  const result = await adapter.removeAppService({ installedSourceRevision: 'e'.repeat(40), instanceId, packageId: 'other-app', serviceIds: ['app'] });
+  const result = await adapter.removeAppService({ installedSourceRevision: 'e'.repeat(40), instanceId, packageId: 'other-app' });
 
   // The snapshot holds example-tool, so nothing here can name an image of the
   // app the caller claims to be uninstalling except the tags it recorded itself.
@@ -968,9 +977,10 @@ test('an uninstall survives an image docker will not remove', async () => {
   const { adapter, instanceRoot } = await uninstallableInstance(root, { instanceId });
   adapter.execute = async (file, args) => {
     if (args[0] === 'image' && args[1] === 'rm') throw new Error('image is being used by running container');
+    return { stdout: '' };
   };
 
-  const result = await adapter.removeAppService({ installedSourceRevision: 'e'.repeat(40), instanceId, packageId: 'example-tool', serviceIds: ['app'] });
+  const result = await adapter.removeAppService({ installedSourceRevision: 'e'.repeat(40), instanceId, packageId: 'example-tool' });
 
   assert.equal(result.imagesReclaimed, 0);
   assert.ok(result.steps.includes('stopped'));
@@ -1633,4 +1643,9 @@ test('a drive that opens read-only keeps the apps writing to it stopped until it
   const readOnly = driveAdapter({ attach: async () => ({ readOnly: true }) }, { writers: ['w1'] });
   assert.deepEqual(await readOnly.adapter.reattachDrive('1A2B-3C4D'), { attached: true, held: 1, restarted: 1 });
   assert.deepEqual(readOnly.commands(), ['stop w1', 'restart c1']);
+});
+
+test('containers carry no platform-revision label when the agent could not learn its revision', () => {
+  assert.deepEqual(new SystemAppAdapter({ platformRevision: null }).platformRevisionLabelArgs(), []);
+  assert.deepEqual(new SystemAppAdapter({ platformRevision: 'a'.repeat(40) }).platformRevisionLabelArgs(), ['--label', `mos.platform-revision=${'a'.repeat(40)}`]);
 });

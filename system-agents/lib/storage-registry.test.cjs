@@ -4,7 +4,7 @@ const os = require('node:os');
 const path = require('node:path');
 const test = require('node:test');
 
-const { StorageRegistry, isRememberedDrive, publicBucket } = require('./storage-registry.cjs');
+const { StorageRecordError, StorageRegistry, isRememberedDrive, publicBucket } = require('./storage-registry.cjs');
 
 const DRIVE = { apps: ['media-app'], fileSystem: 'ntfs', label: 'Expansion' };
 const BUCKET = { accessKeyId: 'AKIAEXAMPLE', backups: true, bucket: 'family', createdAt: '2026-10-18T03:00:00.000Z', endpoint: 'https://s3.test', folder: 'home', id: 'object:0123456789ab', label: 'Family backups', region: 'eu-central-1', secretAccessKey: 'super-secret-value' };
@@ -21,16 +21,26 @@ function withDrive(fields = DRIVE, id = 'DRIVE-0001') {
   return store;
 }
 
-test('a record that is missing, unreadable or of another version reads as empty', () => {
-  assert.deepEqual(registry().read().drives, {});
-  assert.deepEqual(registry('not json').read().drives, {});
-  const kept = withDrive();
-  const { version } = kept.read();
-  assert.deepEqual(Object.keys(kept.read().drives), ['DRIVE-0001']);
-  for (const other of [version - 1, version + 1]) {
+test('a record that was never written reads as empty', () => {
+  assert.deepEqual(registry().read(), { buckets: {}, drives: {}, shares: {}, version: 2 });
+  assert.deepEqual(Object.keys(withDrive().read().drives), ['DRIVE-0001']);
+});
+
+test('a record of another version is refused by name, left as it is, and never read as empty', () => {
+  const { version } = registry().read();
+  for (const other of [version - 1, version + 1, undefined]) {
     const foreign = registry({ buckets: { [BUCKET.id]: BUCKET }, drives: { 'DRIVE-0001': DRIVE }, version: other });
-    assert.deepEqual(foreign.read(), { buckets: {}, drives: {}, shares: {}, version });
+    const before = fs.readFileSync(foreign.registryPath, 'utf8');
+    const expected = `storage.json at ${foreign.registryPath} has record version ${other ?? 'none'}; this MOS reads version ${version} and ships no migration for it.`;
+    assert.throws(() => foreign.read(), (error) => error instanceof StorageRecordError && error.statusCode === 409 && error.message === expected);
+    assert.throws(() => foreign.update((record) => { record.drives.other = {}; }), StorageRecordError);
+    assert.equal(fs.readFileSync(foreign.registryPath, 'utf8'), before);
   }
+});
+
+test('a record that is not JSON is refused by name rather than read as empty', () => {
+  const broken = registry('not json');
+  assert.throws(() => broken.read(), (error) => error instanceof StorageRecordError && error.message.includes(broken.registryPath) && /is not valid JSON/u.test(error.message));
 });
 
 test('an update lands whole, root-only, with no lock or temporary file left behind', () => {

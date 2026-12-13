@@ -282,7 +282,7 @@ function createServices({
     stateDir,
     store: setup.store,
   });
-  const updates = new UpdateService({ agent: updateAgent, backupAgent, diagnosticsAgent });
+  const updates = new UpdateService({ agent: updateAgent, appPackages, backupAgent, diagnosticsAgent });
   const attention = new AttentionService({ aiConnections, appPackages, backupAgent, chatGptTunnel, installJobs, storage, store: setup.store, updateJobs, updates });
 
   const services = {
@@ -335,8 +335,11 @@ async function startCatalogRefresh(catalogService) {
 }
 
 // Candidates left by a Suite Manager killed mid-download belong to nobody once it restarts.
-async function startServices({ addressService, appPackages, appUrls, attention, catalogService, files, setup }) {
+async function startServices({ addressService, appPackages, appUrls, attention, catalogService, files, homepageConfig, logger, setup }) {
   const recoveries = await appPackages.recoverInterruptedUpdates({ publicUrlFor: appUrls.publicUrls() });
+  // Not awaited: the Updates screen polls this while the apps come back, so HTTP must be up.
+  void appPackages.reapplyPlatformRuntimes({ homepageService: homepageConfig, publicUrlFor: appUrls.publicUrls() })
+    .then((result) => logger?.info('apps-reapplied', { platformRevision: result.platformRevision ?? null, status: result.status }));
   const sweptCandidates = sweepCandidateRoot(setup.store.stateDir);
   await files.sweep().catch(() => {});
   void startCatalogRefresh(catalogService);

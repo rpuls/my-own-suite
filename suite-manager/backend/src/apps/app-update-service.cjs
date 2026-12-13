@@ -9,7 +9,6 @@ const {
   createConfigRows,
   digestFor,
   healthHostFor,
-  homepageProjectionApplied,
   isRecord,
   materializeRuntimeCaddy,
   materializeRuntimeCompose,
@@ -39,6 +38,13 @@ const ROLLBACK_REQUIRED_STAGES = Object.freeze(['candidate-built', 'candidate-he
 function updateRecoveryStateForStage(stage) {
   if (stage === 'snapshot-promoted') return 'commit-required';
   return ROLLBACK_REQUIRED_STAGES.includes(stage) ? 'rollback-required' : 'retry-safe';
+}
+
+// What the activate has just put on the host: the runtime kinds always, and the
+// Homepage tile only for an app that already had one.
+function appliedAfterUpdate(projections, homepageHadTile) {
+  const kinds = homepageHadTile ? ['compose', 'caddy', 'health', 'homepage'] : ['compose', 'caddy', 'health'];
+  return projections.filter((projection) => kinds.includes(projection.kind)).map(({ digest, kind }) => ({ digest, kind }));
 }
 
 function updateRuntimeRequest({ ai = null, config, env = [], expectedInstalledDigest, healthHost, instance, manifest, oidc = null, packageDigest, projections, requestContext, smtp = null, sourceRevision }) {
@@ -260,13 +266,12 @@ class AppUpdateService {
       ownerEnv: this.store.getAppEnv(instance.id),
       packageId: instance.packageId,
     });
-    const homepageApplied = homepageProjectionApplied(this.store.getAppProjections(instance.id));
     const committed = this.store.completeAppUpdate({
+      applied: appliedAfterUpdate(projections, this.apps.hasHomepageTile(instance)),
       at: this.now().toISOString(),
       config: addedConfig,
       folders: addedFolders,
       fromRecovery: true,
-      homepageApplied,
       instance: {
         categorySnapshot: recovery.categorySnapshot,
         displayNameSnapshot: recovery.displayNameSnapshot,
@@ -278,7 +283,6 @@ class AppUpdateService {
       },
       instanceId: instance.id,
       operationId: operation.id,
-      projections,
       snapshotPath: instance.snapshotPath,
     });
     this.apps.dropRetiredConfig(instance, recovery.retiredConfig ?? []);
@@ -325,12 +329,13 @@ class AppUpdateService {
 
     // The snapshot on disk is still the recorded one, so recovery means putting
     // the recorded runtime back in charge. The candidate runtime the agent must
-    // tear down is rebuilt from what the update stashed for exactly this:
-    // secret-free candidate projections plus the collected config rows.
+    // tear down is rendered from the candidate the agent staged, plus the
+    // collected config rows the update recorded.
     const recovery = operation.request?.recovery;
-    if (!Array.isArray(recovery?.candidateProjections) || !recovery.candidateProjections.length) {
+    if (!recovery) {
       throw new AppPackageServiceError('APP_UPDATE_RECOVERY_UNAVAILABLE', 'The interrupted app update did not record what a runtime restore needs.', 409);
     }
+    const candidatePackage = this.readStagedCandidate(instance, operation.candidateDigest);
     const installedPackage = this.apps.installedPackageFor(instance);
     const configRows = this.apps.configWithSecrets(instance.id);
     const heldKeys = new Set(configRows.map((row) => row.key));
@@ -345,11 +350,17 @@ class AppUpdateService {
       if (!row.secretRef) return base;
       try { return { ...base, rawValue: readSecretValue(this.secretDir, row.secretRef) }; } catch { return base; }
     });
-    const installedProjections = this.store.getAppProjections(instance.id);
+    const installedProjections = this.apps.renderedProjections(instance, installedPackage);
+    const candidateProjections = renderInstanceProjections(candidatePackage.manifest, [...this.store.getAppConfig(instance.id), ...addedConfig], {
+      folders: [...this.store.getAppInstanceFolders(instance.id), ...(recovery.addedFolders || [])],
+      instanceId: instance.id,
+      integrations: this.store.getAppIntegrations(),
+      ownerEnv: this.store.getAppEnv(instance.id),
+      packageId: instance.packageId,
+    });
     // A missing owner env secret is tolerated for the same reason a missing
     // collected one is: the rollback needs the candidate's service identities to
-    // tear it down, and the installed runtime it restores is re-applied from
-    // stored projections afterwards either way.
+    // tear it down.
     const recoveryEnvRows = this.apps.ownerEnvWithSecrets(instance.id, { tolerateMissing: true });
     const installedRuntime = updateRuntimeRequest({
       config: configRows,
@@ -369,11 +380,11 @@ class AppUpdateService {
       config: [...configRows, ...addedConfig],
       env: recoveryEnvRows,
       expectedInstalledDigest: instance.packageDigest,
-      healthHost: recovery.candidateHealthHost,
+      healthHost: healthHostFor(candidatePackage.manifest),
       instance,
-      manifest: { version: operation.request.packageVersion },
+      manifest: candidatePackage.manifest,
       packageDigest: operation.candidateDigest,
-      projections: recovery.candidateProjections.map((projection) => ({ ...projection, content: JSON.parse(projection.contentJson) })),
+      projections: candidateProjections,
       requestContext,
       ai: this.apps.aiRuntimeValues(instance.packageId),
       oidc: this.apps.oidcRuntimeValues(instance.packageId),
@@ -391,6 +402,17 @@ class AppUpdateService {
       instance: this.apps.publicView(this.apps.withGuideState(this.store.getAppInstanceByPackageId(packageId))),
       integrations,
     };
+  }
+
+  // The candidate the agent staged beside the installed snapshot, proved to be
+  // the one this update recorded before anything is rendered from it.
+  readStagedCandidate(instance, candidateDigest) {
+    try {
+      const candidateDir = path.join(path.dirname(instance.snapshotPath), 'candidate');
+      const candidatePackage = readAppPackageManifest(candidateDir);
+      if (digestAppPackage(candidateDir) === candidateDigest) return candidatePackage;
+    } catch {}
+    throw new AppPackageServiceError('APP_UPDATE_CANDIDATE_UNREADABLE', 'The update candidate the agent staged cannot be read back, so the interrupted update cannot be rolled back from here.', 409);
   }
 
   // New folders go on the drive the app already uses, or for an app with none on
@@ -585,10 +607,9 @@ class AppUpdateService {
           operationId: newOperationId,
           // `recovery` is everything a later process needs to finish this update
           // when this one dies after the point of no return: commit inputs the
-          // candidate download no longer exists to provide, the secret-free
-          // candidate projections a recovery rollback rebuilds the runtime
-          // request from, and the collected config rows (values for plain
-          // fields, file references for secrets — never secret material).
+          // candidate download no longer exists to provide, and the collected
+          // config rows (values for plain fields, file references for secrets —
+          // never secret material).
           request: {
             packageId,
             packageVersion: candidate.manifest.version,
@@ -602,12 +623,6 @@ class AppUpdateService {
                 valueJson: row.valueJson ?? null,
               })),
               addedFolders,
-              candidateHealthHost: healthHostFor(candidate.manifest),
-              candidateProjections: candidateProjections.map((projection) => ({
-                contentJson: projection.contentJson,
-                digest: projection.digest,
-                kind: projection.kind,
-              })),
               candidateSource: candidate.source,
               categorySnapshot: candidate.manifest.category,
               displayNameSnapshot: candidate.manifest.name,
@@ -652,8 +667,8 @@ class AppUpdateService {
       // one, so it is rebuilt from the values it actually runs with rather than
       // from the candidate's.
       const installedConfig = installedConfigRows;
-      const installedProjections = this.store.getAppProjections(instance.id);
-      const homepageWasApplied = homepageProjectionApplied(installedProjections);
+      const installedProjections = this.apps.renderedProjections(instance, installedPackage);
+      const homepageWasApplied = this.apps.hasHomepageTile(instance);
       const installedRuntime = updateRuntimeRequest({
         config: installedConfig,
         // Owner env belongs to the instance rather than to either package
@@ -709,6 +724,7 @@ class AppUpdateService {
       operation = this.store.advanceAppUpdate({ instanceId: instance.id, operationId, stage: 'snapshot-promoted' });
       lastDurableStage = 'snapshot-promoted';
       operation = this.store.completeAppUpdate({
+        applied: appliedAfterUpdate(candidateProjections, homepageWasApplied),
         at: this.now().toISOString(),
         config: addedConfig,
         folders: addedFolders,
@@ -723,14 +739,13 @@ class AppUpdateService {
         },
         instanceId: instance.id,
         operationId,
-        projections: candidateProjections,
+        platformRevision: await this.apps.agentPlatformRevision(),
         snapshotPath: promoted.snapshotPath,
-        homepageApplied: homepageWasApplied,
       });
       this.apps.dropRetiredConfig(instance, this.apps.retiredConfigKeys({ from: installedPackage.manifest, to: candidate.manifest }));
-      // Reconciled after the commit on purpose: reapplying a consumer re-applies
-      // its stored projections, and only after completeAppUpdate do those
-      // describe the runtime that is actually serving. Run before the commit,
+      // Reconciled after the commit on purpose: reapplying a consumer renders
+      // from the installed snapshot, and only after completeAppUpdate is that the
+      // runtime that is actually serving. Run before the commit,
       // this call painted the outgoing compose back over the just-activated
       // candidate. A relationship that fails here is reported on its
       // integration row and in this result; it never un-happens the committed

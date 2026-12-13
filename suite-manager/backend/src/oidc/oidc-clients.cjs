@@ -16,11 +16,6 @@ function issuerOf(address) {
   return `${address.scheme === 'https' ? 'https' : 'http'}://${address.host}${OIDC_PATH}`;
 }
 
-function routeHostsOf(store, instanceId) {
-  const caddy = store.getAppProjections(instanceId).find((projection) => projection.kind === 'caddy')?.content;
-  return (Array.isArray(caddy?.routes) ? caddy.routes : []).map((route) => route.host).filter(Boolean);
-}
-
 // Every name the app answers on: its route hosts under the recorded base and,
 // while there is one, the Easy Door base the agent serves them on as well.
 function appOrigins({ address, easyDoorBase, routeHosts }) {
@@ -110,7 +105,7 @@ class OidcClients {
       clientName: this.manifestOf(instance).name || instance.packageId,
       clientSecret: this.clientSecretOf(instance),
       oidc: this.declaredOidc(instance),
-      origins: appOrigins({ address: this.suiteAddress.read(), easyDoorBase: this.easyDoorBase(), routeHosts: routeHostsOf(this.store, instance.id) }),
+      origins: appOrigins({ address: this.suiteAddress.read(), easyDoorBase: this.easyDoorBase(), routeHosts: this.appPackages.projectedRouteHostsOf(instance) }),
     });
   }
 

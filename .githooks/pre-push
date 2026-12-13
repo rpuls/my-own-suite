@@ -7,8 +7,17 @@
 #   <local ref> <local sha> <remote ref> <remote sha>
 
 branch_push=0
+surface_ranges=""
 
-while read -r _local_ref local_sha remote_ref _remote_sha; do
+# A change to what an upgraded server must open is only a notice at push time;
+# the proof itself is demanded when a release is prepared.
+upgrade_notice() {
+  for range in $surface_ranges; do
+    node scripts/upgrade-proof.cjs notice "${range%%:*}" "${range##*:}"
+  done
+}
+
+while read -r _local_ref local_sha remote_ref remote_sha; do
   case "$remote_ref" in
     refs/heads/main)
       # Blocks pushes that would update main, not pushes that happen to be made
@@ -22,7 +31,15 @@ while read -r _local_ref local_sha remote_ref _remote_sha; do
     refs/heads/*)
       # An all-zero local sha is a branch deletion, which has nothing to check.
       case "$local_sha" in
-        *[!0]*) branch_push=1 ;;
+        *[!0]*)
+          branch_push=1
+          base="$remote_sha"
+          case "$base" in
+            *[!0]*) ;;
+            *) base=$(git merge-base "$local_sha" origin/staging 2>/dev/null || git merge-base "$local_sha" origin/main 2>/dev/null) ;;
+          esac
+          [ -n "$base" ] && surface_ranges="$surface_ranges $base:$local_sha"
+          ;;
       esac
       ;;
   esac
@@ -32,6 +49,7 @@ done
 
 if [ -n "$MOS_SKIP_CHECKS" ]; then
   echo "pre-push: workspace checks skipped (MOS_SKIP_CHECKS is set)."
+  upgrade_notice
   exit 0
 fi
 
@@ -51,4 +69,5 @@ if ! npm run --silent check:workspace; then
   exit 1
 fi
 
+upgrade_notice
 exit 0

@@ -46,6 +46,14 @@ const CHECKS = [
     })),
   },
   {
+    id: 'app-platform-reapply',
+    tile: 'apps',
+    inDiagnostics: false,
+    find: ({ reapply }) => (reapply?.apps || []).filter((app) => app.state === 'failed').map((app) => ({
+      app: app.packageId, detail: 'Its page under Apps says what happened.', key: app.packageId, text: `${app.name} did not come back after the update`,
+    })),
+  },
+  {
     id: 'app-needs-config',
     tile: 'apps',
     find: ({ apps }) => (apps || []).filter((app) => app.status === 'needs-config').map((app) => ({
@@ -166,6 +174,7 @@ class AttentionService {
       apps,
       backups,
       now: this.now().getTime(),
+      reapply: this.appPackages.lastPlatformReapply ?? null,
       storage: Array.isArray(storage?.storage) ? storage.storage : null,
       tunnel: tunnel && tunnelClient ? { ...tunnel, name: tunnelClient.name } : null,
       updates,

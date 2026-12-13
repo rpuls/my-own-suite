@@ -60,3 +60,10 @@ test('every catalog app ships an E2E module with a journey and a verify', async 
     }
   }
 });
+
+test('the lab never puts files on a drive the run did not make', () => {
+  const read = (file) => fs.readFileSync(path.join(e2eRoot, 'modules', file), 'utf8');
+
+  assert.doesNotMatch(read('apps.mjs'), /offered\[0\]/u);
+  assert.match(read('drive.mjs'), /LAB_DRIVE_LABELS\.has\(item\.label\)/u);
+});

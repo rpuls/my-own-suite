@@ -1,3 +1,4 @@
+const { execFileSync } = require('node:child_process');
 const crypto = require('node:crypto');
 const fs = require('node:fs');
 const fsp = require('node:fs/promises');
@@ -392,6 +393,19 @@ function serviceVolumeNames(packageId, service) {
   return (service.volumes || []).map(String).filter((volume) => volume.indexOf(':') > 0).map((volume) => appVolumeName(packageId, volume.slice(0, volume.indexOf(':'))));
 }
 
+const PLATFORM_REPO_ROOT = path.resolve(__dirname, '..', '..');
+
+// The commit of the checkout this agent runs from; null when git cannot say,
+// which a caller reads as "unknown platform", never as a match.
+function readPlatformRevision(repoRoot = PLATFORM_REPO_ROOT) {
+  try {
+    const revision = execFileSync('git', ['-C', repoRoot, 'rev-parse', 'HEAD'], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).trim();
+    return /^[0-9a-f]{40}$/u.test(revision) ? revision : null;
+  } catch {
+    return null;
+  }
+}
+
 class SystemAppAdapter {
   constructor({
     appsRoot = APPS_ROOT,
@@ -407,6 +421,7 @@ class SystemAppAdapter {
     execute = exec,
     executeCapture = undefined,
     now = () => Date.now(),
+    platformRevision = readPlatformRevision(),
     pause = (ms) => new Promise((resolve) => { setTimeout(resolve, ms); }),
     pausedPages,
     probeAddress: probe = probeAddress,
@@ -423,6 +438,7 @@ class SystemAppAdapter {
     this.dockerBinary = dockerBinary;
     this.execute = execute;
     this.now = now;
+    this.platformRevision = platformRevision;
     // Derived from the plain runner rather than defaulted to the real system,
     // so a harness that stubs only `execute` sees the explicit labeled
     // `volume create` instead of this adapter reaching around the stub to the
@@ -900,6 +916,10 @@ class SystemAppAdapter {
     }
   }
 
+  platformRevisionLabelArgs() {
+    return this.platformRevision ? ['--label', `mos.platform-revision=${this.platformRevision}`] : [];
+  }
+
   // Every package gets its own network, whether it runs one service or ten. A
   // package left on Docker's default bridge is reachable by every other package
   // there, which is access no owner granted: connecting two apps is what joins
@@ -921,6 +941,7 @@ class SystemAppAdapter {
         '--label', `mos.package-version=${packageVersion}`,
         '--label', `mos.package-digest=${packageDigest}`,
         '--label', `mos.source-revision=${sourceRevision}`,
+        ...this.platformRevisionLabelArgs(),
         ...Object.entries(service.environment || {}).sort(([left], [right]) => left.localeCompare(right)).flatMap(([key, value]) => ['--env', `${key}=${value}`]),
         ...mounts.get(service.id),
         service.imageTag,
@@ -1256,6 +1277,7 @@ class SystemAppAdapter {
           '--label', `mos.package-version=${packageVersion}`,
           '--label', `mos.package-digest=${packageDigest}`,
           '--label', `mos.source-revision=${sourceRevision}`,
+          ...this.platformRevisionLabelArgs(),
           ...Object.entries(service.environment || {}).sort(([left], [right]) => left.localeCompare(right)).flatMap(([key, value]) => ['--env', `${key}=${value}`]),
           ...mounts.get(service.id),
           service.imageTag,
@@ -1475,13 +1497,22 @@ class SystemAppAdapter {
     }
   }
 
-  async stopAppService({ packageId, serviceIds = [] }) {
+  // The agent made the runtime, so it finds it by the labels it put on it, not by a list from a caller.
+  async dockerIdsLabeled(kind, packageId) {
+    const listing = kind === 'container' ? ['ps', '-aq'] : ['volume', 'ls', '-q'];
+    const output = await this.executeCapture(this.dockerBinary, [...listing, '--filter', `label=${OWNERSHIP_LABELS.package}=${packageId}`], { timeoutMs: 30000 });
+    return String(output).split(/\s+/u).filter(Boolean);
+  }
+
+  async removePackageRuntime(packageId) {
+    const containers = await this.dockerIdsLabeled('container', packageId);
+    if (containers.length) await this.execute(this.dockerBinary, ['rm', '-f', ...containers], { timeoutMs: 30000 }).catch(() => {});
+    await this.removePackageNetwork(packageId);
+  }
+
+  async stopAppService({ packageId }) {
     try {
-      await this.execute(this.dockerBinary, ['rm', '-f', `mos-app-${packageId}`], { timeoutMs: 30000 }).catch(() => {});
-      for (const serviceId of serviceIds) {
-        await this.execute(this.dockerBinary, ['rm', '-f', `mos-app-${packageId}-${serviceId}`], { timeoutMs: 30000 }).catch(() => {});
-      }
-      await this.removePackageNetwork(packageId);
+      await this.removePackageRuntime(packageId);
       return { steps: ['stopped'] };
     } catch {
       throw new AppApplyError('stop');
@@ -1513,24 +1544,17 @@ class SystemAppAdapter {
     return { imagesReclaimed, snapshotRemoved };
   }
 
-  async removeAppService({ installedSourceRevision, instanceId, packageId, serviceIds = [], volumes = [] }) {
+  async removeAppService({ installedSourceRevision, instanceId, packageId }) {
     const routeSnapshot = `${this.routesPath}.before-${process.pid}`;
     let routesChanged = false;
     let activity = STAGE_ACTIVITY.remove;
     try {
-      await this.execute(this.dockerBinary, ['rm', '-f', `mos-app-${packageId}`], { timeoutMs: 30000 }).catch(() => {});
-      for (const serviceId of serviceIds) {
-        await this.execute(this.dockerBinary, ['rm', '-f', `mos-app-${packageId}-${serviceId}`], { timeoutMs: 30000 }).catch(() => {});
-      }
-      await this.removePackageNetwork(packageId);
+      await this.removePackageRuntime(packageId);
       this.storage.release(packageId);
-      for (const volume of volumes) {
-        const volumeName = appVolumeName(packageId, volume);
-        const exists = await this.execute(this.dockerBinary, ['volume', 'inspect', volumeName], { timeoutMs: 30000 }).then(() => true, () => false);
-        if (exists) {
-          activity = `docker volume rm for ${volumeName}`;
-          await this.execute(this.dockerBinary, ['volume', 'rm', volumeName], { timeoutMs: 120000 });
-        }
+      const volumes = await this.dockerIdsLabeled('volume', packageId);
+      for (const volumeName of volumes) {
+        activity = `docker volume rm for ${volumeName}`;
+        await this.execute(this.dockerBinary, ['volume', 'rm', volumeName], { timeoutMs: 120000 });
       }
 
       const currentRoutes = fs.existsSync(this.routesPath) ? await fsp.readFile(this.routesPath, 'utf8') : null;

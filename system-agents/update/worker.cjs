@@ -2,7 +2,7 @@
 
 const path = require('node:path');
 
-const { buildPaths, collectStatus, readJson, readLastStatus, runApply, stageForLog, summarizeJob, writeJson } = require('./lib.cjs');
+const { JOB_RECORD_VERSION, buildPaths, collectStatus, readJson, readLastStatus, runApply, stageForLog, summarizeJob, writeJson } = require('./lib.cjs');
 const { CANCELLED, CheckpointFailure, checkpointTarget, takeCheckpoint } = require('./checkpoint.cjs');
 const { BackupAgentClient } = require('../../suite-manager/backend/src/backups/backup-agent-client.cjs');
 
@@ -18,7 +18,7 @@ const paths = buildPaths(repoRoot, stateRoot);
 
 function updateJob(patch) {
   const current = readJson(jobFile);
-  const next = { ...current, ...patch, updatedAt: new Date().toISOString() };
+  const next = { ...current, ...patch, recordVersion: JOB_RECORD_VERSION, updatedAt: new Date().toISOString() };
   writeJson(jobFile, next);
   writeJson(paths.currentJobPath, summarizeJob(next));
   return next;

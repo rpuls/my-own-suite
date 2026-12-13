@@ -66,7 +66,9 @@ export default class PathReporter {
     const result = this.result;
     const status = result?.status === 'passed' ? 'passed' : result ? 'failed' : 'crashed';
     const error = result?.error ? firstLines(result.error.message, 14).join('\n') : this.globalError || null;
-    const summary = { attachments: this.attachments, durationMs: Date.now() - this.started, error, status, steps: this.steps };
+    const factsFile = path.join(this.resultsDir, 'facts.json');
+    const facts = fs.existsSync(factsFile) ? JSON.parse(fs.readFileSync(factsFile, 'utf8')) : {};
+    const summary = { ...facts, attachments: this.attachments, durationMs: Date.now() - this.started, error, status, steps: this.steps };
     fs.writeFileSync(path.join(this.resultsDir, 'summary.json'), `${JSON.stringify(summary, null, 2)}\n`);
     await new Promise((resolve) => this.log.end(resolve));
 

@@ -141,7 +141,7 @@ export type AppPackageSummary = {
     lastFailure?: { completedAt: string | null; diagnostics: string | null; errorCode: string | null; kind: string; startedAt: string } | null;
     packageId: string;
     packageVersion: string;
-    projections: Array<{ appliedDigest: string | null; content: unknown; digest: string; kind: string; status: string; updatedAt?: string }>;
+    projections: Array<{ appliedDigest: string | null; digest: string; kind: string; status: string; updatedAt?: string }>;
     status: string;
     updateRecovery?: { errorCode: string; state: 'retry-safe' | 'rollback-required' | 'commit-required' } | null;
     updatedAt?: string;

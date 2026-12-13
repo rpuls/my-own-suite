@@ -344,7 +344,6 @@ function publicInstance(instance, projections = [], configRows = [], envRows = [
     lastFailure: instance.lastFailure || null,
     projections: projections.map((projection) => ({
       appliedDigest: projection.appliedDigest,
-      content: projection.content,
       digest: projection.digest,
       kind: projection.kind,
       status: projection.status,
@@ -736,11 +735,6 @@ function integrationEnvPatches(manifest, configRows, integrations, instanceId) {
   return patches;
 }
 
-// The one way an instance's projections are produced. Everything that persists
-// projections for an instance with integration relationships must render
-// through here, so that stored projections are always reproducible from their
-// inputs and an update rendered from the candidate manifest cannot lose the
-// integration env a connect once carried.
 // Every environment variable name on a service that MOS itself decides: the
 // keys the manifest declares, plus the keys a connected integration contributes
 // to that service for this instance. Computed rather than listed, so a package
@@ -775,6 +769,9 @@ function ownerEnvPatches(manifest, configRows, integrations, instanceId, envRows
   return [...services].map(([service, values]) => ({ service, values }));
 }
 
+// The one way an instance's projections are produced, on every use and never
+// stored: a connect's integration env or an owner's variable is part of the
+// render because its row exists, not because anything patched a stored copy.
 function renderInstanceProjections(manifest, configRows = [], { folders = [], instanceId, integrations = [], ownerEnv = [], packageId = manifest.id } = {}) {
   let projections = renderDryRunProjections(manifest, configRows, { folders, packageId });
   // Owner env first, integration env second: a later patch wins the key, so
@@ -787,6 +784,19 @@ function renderInstanceProjections(manifest, configRows = [], { folders = [], in
     projections = cloneProjectionWithServiceEnv(projections, patch.service, patch.values);
   }
   return projections;
+}
+
+// A rendered projection with what the host was last told about it. Only an
+// applied digest equal to the rendered one counts as applied: anything else is
+// a projection the running code has rendered and nobody has applied yet.
+function withAppliedIdentity(projection, applied, fallbackUpdatedAt) {
+  const current = applied?.digest === projection.digest;
+  return {
+    ...projection,
+    appliedDigest: current ? applied.digest : null,
+    status: current ? applied.status : 'rendered',
+    updatedAt: applied?.updatedAt ?? fallbackUpdatedAt,
+  };
 }
 
 function runtimeConnectionState(app) {
@@ -834,6 +844,7 @@ module.exports = {
   redactionSecretsFor,
   renderDryRunProjections,
   renderInstanceProjections,
+  withAppliedIdentity,
   requestContextForPackage,
   resolveCapabilityValue,
   resolveConfigTemplate,
