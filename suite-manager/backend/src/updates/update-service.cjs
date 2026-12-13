@@ -337,23 +337,16 @@ class UpdateService {
     return this.status();
   }
 
+  // The agent refuses a switch under a running update and answers with a full status,
+  // so a switch checks the origin once and the owner can flip back straight away.
   async configureTrack(input = {}) {
-    const status = await this.status();
-    if (!status.trackConfigurationAvailable) {
-      const error = new Error('Update track switching is unavailable on this install.');
-      error.statusCode = 503;
-      throw error;
-    }
-    if (status.currentJob && (status.currentJob.status === 'queued' || status.currentJob.status === 'running')) {
-      const error = new Error('Wait for the current update job to finish before switching tracks.');
-      error.statusCode = 409;
-      throw error;
-    }
     const trackId = input.track === 'stable' ? 'stable' : input.track === 'staging' ? 'staging' : 'main';
-    await this.agent.configureTrack(trackId === 'stable'
-      ? { ref: 'main', track: 'stable' }
-      : { ref: trackId, track: 'branch' });
-    return this.status();
+    const [agentPayload, summary, hostPatches] = await Promise.all([
+      this.agent.configureTrack(trackId === 'stable' ? { ref: 'main', track: 'stable' } : { ref: trackId, track: 'branch' }),
+      this.backupSummary(),
+      this.hostPatches(),
+    ]);
+    return normalizeStatus(agentPayload, true, summary, hostPatches);
   }
 }
 

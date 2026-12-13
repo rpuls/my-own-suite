@@ -1538,6 +1538,11 @@ a.suite-files-name {
   font-size: 1rem;
 }
 
+/* A summary can wrap to two lines; the icon stays with the name. */
+.suite-app-catalog-sections .mos-disclosure-lead {
+  align-self: flex-start;
+}
+
 .suite-app-related-list button:hover .suite-app-icon {
   transform: scale(1.02);
 }

@@ -207,6 +207,19 @@ function verifiedHeldPackages(body) {
   return hostHeldPackages(index);
 }
 
+// /v1/track answers with this too, so a track switch costs one check against the origin, not three.
+function statusPayload(currentJob, updaterStatus) {
+  return {
+    capabilities: { updates: { capabilities: ['apply', 'cancel', 'checkpoint', 'configure-track', 'skip-backup'] } },
+    currentJob: summarizeJob(currentJob),
+    lastJob: summarizeJob(readLatestJob()),
+    repoDir: repoRoot,
+    service: 'mos-update-agent',
+    socketPath,
+    updaterStatus,
+  };
+}
+
 fs.mkdirSync(paths.jobsDir, { recursive: true });
 
 const server = http.createServer(async (request, response) => {
@@ -214,15 +227,7 @@ const server = http.createServer(async (request, response) => {
   try {
     if (request.method === 'GET' && url.pathname === '/v1/status') {
       const currentJob = readCurrentJob();
-      respond(response, 200, {
-        capabilities: { updates: { capabilities: ['apply', 'cancel', 'checkpoint', 'configure-track', 'skip-backup'] } },
-        currentJob: summarizeJob(currentJob),
-        lastJob: summarizeJob(readLatestJob()),
-        repoDir: repoRoot,
-        service: 'mos-update-agent',
-        socketPath,
-        updaterStatus: await currentStatus(currentJob),
-      });
+      respond(response, 200, statusPayload(currentJob, await currentStatus(currentJob)));
       return;
     }
     if (request.method === 'GET' && url.pathname === '/v1/summary') {
@@ -342,7 +347,7 @@ const server = http.createServer(async (request, response) => {
         return;
       }
       const track = writeUpdateTrack(paths, await readBody(request, 32 * 1024));
-      respond(response, 200, { track, updaterStatus: await collectStatus(paths) });
+      respond(response, 200, { ...statusPayload(existing, await currentStatus(existing)), track });
       return;
     }
     respond(response, 404, { code: 'NOT_FOUND', error: 'Not found.' });

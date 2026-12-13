@@ -267,14 +267,25 @@ export function UpdatesScreen() {
     }
   }
 
-  async function switchTrack() {
-    await runAction('track', async () => {
-      await postJson('/suite-manager/api/updates/track', { track }, 'Unable to switch update track.');
-    });
+  // Picking a track is the switch; the answer already carries the check on the new track.
+  async function switchTrack(next: TrackChoice) {
+    const previous = track;
+    setTrack(next);
+    setBusy('track');
+    setError('');
+    try {
+      const switched = await postJson<UpdateStatus>('/suite-manager/api/updates/track', { track: next }, 'Unable to switch update track.');
+      setStatus(switched);
+      setTrack(selectedTrack(switched));
+    } catch (caught) {
+      setTrack(previous);
+      setError(caught instanceof Error ? caught.message : 'Unable to switch update track.');
+    } finally {
+      setBusy('');
+    }
   }
 
   const summary = status ? summarize(status, updating) : null;
-  const trackChanged = status ? track !== selectedTrack(status) && !updating : false;
   const pickedTrack = TRACKS.find((candidate) => candidate.id === track);
   const sourceMatch = /^(.*?)\s*(\[[^\]]+\])$/u.exec(status?.changeSummary.source || '');
   const finishedJob = job && !running ? job : null;
@@ -324,18 +335,17 @@ export function UpdatesScreen() {
                   {status.track.type === 'stable' && status.latestRelease.version ? `Update to ${status.latestRelease.version}` : 'Update now'}
                 </button> : null}
                 <button className="mos-btn mos-btn-secondary" disabled={Boolean(busy) || running || checking} onClick={() => void checkAgain()} type="button">
-                  <Icon name="refresh" />{checking ? 'Checking...' : 'Check again'}
+                  <Icon name="refresh" />{checking || busy === 'track' ? 'Checking...' : 'Check again'}
                 </button>
               </div>
               {status.trackConfigurationAvailable ? <div className="suite-updates-track">
                 <label className="suite-meta" htmlFor="suite-updates-track">Update track</label>
-                <Select disabled={Boolean(busy) || updating} id="suite-updates-track" onChange={(event) => setTrack(asTrackChoice(event.currentTarget.value))} value={track}>
+                <Select disabled={Boolean(busy) || updating || checking} id="suite-updates-track" onChange={(event) => void switchTrack(asTrackChoice(event.currentTarget.value))} value={track}>
                   {TRACKS.map((candidate) => <option key={candidate.id} value={candidate.id}>{candidate.name}</option>)}
                 </Select>
-                {trackChanged ? <button className="mos-btn mos-btn-secondary" disabled={busy === 'track'} onClick={() => void switchTrack()} type="button">{busy === 'track' ? 'Switching...' : 'Switch track'}</button> : null}
               </div> : null}
             </div>
-            {trackChanged && pickedTrack ? <p className="suite-meta suite-updates-track-help">{pickedTrack.name}: {pickedTrack.help} Switching checks again for updates on that track.</p> : null}
+            {status.trackConfigurationAvailable && pickedTrack ? <p className="suite-meta suite-updates-track-help">{pickedTrack.help}</p> : null}
           </div>
         </PanelBody>
 
