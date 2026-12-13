@@ -198,7 +198,7 @@ export function StoragePanel() {
         tone="warning"
       >
         {stick.job?.status === 'running'
-          ? <span className="suite-meta">Formatting…</span>
+          ? <span className="suite-meta suite-storage-flow-working"><Spinner />Formatting…</span>
           : <button className="mos-btn mos-btn-secondary mos-btn-sm" onClick={() => setFlow({ kind: 'format', stick })} type="button">Format for storage</button>}
       </PanelBand>)}
       {formatted ? <PanelBody><Notice title="The stick is a storage drive now" variant="success"><p>It is listed below as {inventory?.formattedLabel || 'an ordinary drive'}. Rename it, or pick it for an app or for backups.</p></Notice></PanelBody> : null}

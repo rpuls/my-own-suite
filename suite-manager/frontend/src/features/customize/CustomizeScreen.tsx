@@ -140,7 +140,7 @@ export function CustomizeScreen() {
           </Notice> : null}
           {steps.length ? <><Notice title="Homepage updated" variant="success"><p>The saved dashboard configuration is active.</p></Notice><AdvancedPanel output={steps.join('\n')} reveal="technical-mode" /></> : null}
           <div className="suite-editor-actions"><button className="mos-btn mos-btn-primary" disabled={busy || !dirty || !agentAvailable} onClick={() => void save()} type="button">{busy ? <><Spinner />Saving</> : 'Save and apply'}</button></div>
-          {busy && !content ? <p className="suite-meta">Loading Homepage configuration...</p> : <CodeEditor key={file} value={content} onChange={(value) => { setContent(value); setError(null); setSteps([]); }} />}
+          {busy && !content ? <p className="suite-meta suite-storage-flow-working"><Spinner />Loading the Homepage configuration…</p> : <CodeEditor key={file} value={content} onChange={(value) => { setContent(value); setError(null); setSteps([]); }} />}
         </div>
       </div>
     </section>

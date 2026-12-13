@@ -352,7 +352,7 @@ export function AppsScreen({ owner }: { owner: Owner }) {
     </div>
 
     {error ? <Notice title="Apps unavailable" variant="error"><p>{error}</p></Notice> : null}
-    {loading && !externalUrl ? <p className="suite-meta">Loading app catalog...</p> : null}
+    {loading && !externalUrl ? <p className="suite-meta suite-storage-flow-working"><Spinner reason="network" />Loading the app catalog…</p> : null}
 
     {/* site/src/components/InstallOnMos.astro animates this paste → results → Add this source flow for
         the public community apps page; change its labels and steps with this section so the two never drift. */}
@@ -369,7 +369,7 @@ export function AppsScreen({ owner }: { owner: Owner }) {
             {externalAdding ? <><Spinner reason="network" />Adding</> : 'Add this source'}
           </button> : null}
         </div>
-        {externalLoading ? <p className="suite-meta">Checking that repository for MOS app packages...</p> : null}
+        {externalLoading ? <p className="suite-meta suite-storage-flow-working"><Spinner reason="network" />Checking that repository for MOS app packages…</p> : null}
         {externalError && !externalLoading ? <Notice title="No app package found at that URL" variant="warning"><p>{externalError}</p></Notice> : null}
         {externalAddError ? <Notice title="This source could not be added" variant="warning"><p>{externalAddError}</p></Notice> : null}
         {externalResolved?.added ? <p className="suite-meta">You have already added this source, so its apps are listed under Sources you added.</p> : null}

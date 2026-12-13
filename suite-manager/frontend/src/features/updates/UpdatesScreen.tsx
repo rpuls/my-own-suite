@@ -387,6 +387,6 @@ export function UpdatesScreen() {
       </Panel>
 
       <HostPatchesPanel asksForPassword={asksForPassword} busy={busy} formatDate={formatDate} host={status.host} onRestart={() => void restartHost()} restarting={restarting} />
-    </div> : <p className="suite-meta">Loading update status...</p>}
+    </div> : <p className="suite-meta suite-storage-flow-working"><Spinner />Loading update status…</p>}
   </section>;
 }
