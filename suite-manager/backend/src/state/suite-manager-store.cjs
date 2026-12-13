@@ -635,6 +635,20 @@ const MIGRATIONS = [
     `,
     version: 28,
   },
+  {
+    // The owner's choice to let one app sign them in with MOS. No row means the
+    // default for the package's trust: official apps yes, external ones no.
+    name: 'app-sign-in',
+    sql: `
+      CREATE TABLE app_sign_in (
+        instance_id TEXT PRIMARY KEY,
+        enabled INTEGER NOT NULL CHECK (enabled IN (0, 1)),
+        updated_at TEXT NOT NULL,
+        FOREIGN KEY (instance_id) REFERENCES app_instances(id) ON DELETE CASCADE
+      ) STRICT;
+    `,
+    version: 29,
+  },
 ];
 
 class OwnerAlreadyExistsError extends CodedError {
@@ -1267,6 +1281,19 @@ class SuiteManagerStore {
       value: row.valueJson === null || row.valueJson === undefined ? undefined : JSON.parse(row.valueJson),
       valueJson: undefined,
     }));
+  }
+
+  // null when the owner never chose, so the caller applies the package's default.
+  getAppSignIn(instanceId) {
+    const row = this.database.prepare('SELECT enabled FROM app_sign_in WHERE instance_id = ?').get(instanceId);
+    return row ? row.enabled === 1 : null;
+  }
+
+  setAppSignIn({ at, enabled, instanceId }) {
+    this.database.prepare(`
+      INSERT INTO app_sign_in (instance_id, enabled, updated_at) VALUES (?, ?, ?)
+      ON CONFLICT (instance_id) DO UPDATE SET enabled = excluded.enabled, updated_at = excluded.updated_at
+    `).run(instanceId, enabled ? 1 : 0, at);
   }
 
   // Owner-set environment for one instance, ordered so a stored set renders in

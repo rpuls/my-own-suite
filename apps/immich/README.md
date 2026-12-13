@@ -49,6 +49,12 @@ Run again with a new password, the same steps are how MOS resets it: an API key 
 
 Immich then starts on the network, and a background job uses the key: if `/media/photos` is mounted, it creates an external library named Photos over it unless one exists, and starts a scan of it. That runs on every start, and MOS restarts the container when the drive is plugged back in, so photos copied onto the drive elsewhere are found then. A failed library step is logged with a `MOS:` prefix and retried at the next start; it never holds the server back.
 
+## Sign In With My Own Suite
+
+The manifest declares `oidc` (redirect paths `/auth/login` and `/user-settings`, `client_secret_post`). While the owner allows it, `immich-server` gets `MOS_OIDC_ISSUER`, `MOS_OIDC_CLIENT_ID`, `MOS_OIDC_CLIENT_SECRET` and `MOS_OIDC_SUBJECT`, and [entrypoint.sh](./entrypoint.sh) writes an `oauth` block into the config file: button "Sign in with My Own Suite", `autoRegister` and `autoLaunch` off, scope `openid email profile`. Password login stays on.
+
+Immich falls back to matching a sign-in by email, so at start `link_owner` sets the oldest administrator's `oauthId` to the subject once Immich answers, then records it in `/usr/src/app/upload/.mos-oidc-linked` so an unlink inside Immich is respected. `mobileOverrideEnabled` stays off: the provider approves the owner without a question, and Immich's `/api/oauth/mobile-redirect` relay would forward the code to any phone app that claims `app.immich://`. The phone app keeps the password. With the switch off the variables are absent, the block is left out, and Immich keeps OAuth off.
+
 ## Health Check
 
 Endpoint: `GET /api/server/ping` (returns `{"res":"pong"}`; the same path the upstream image's own `immich-healthcheck` uses)

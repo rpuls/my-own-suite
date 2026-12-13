@@ -24,7 +24,7 @@ const ENV_KEY_PATTERN = /^[A-Z_][A-Z0-9_]*$/u;
 // ${no-dot}, $plain — is literal text and passes through untouched, so shell
 // and app-native ${VAR} syntax in env values keeps working.
 const TEMPLATE_REFERENCE = /\$\{([a-z][a-zA-Z0-9]*)\.([^}]*)\}/gu;
-const KNOWN_NAMESPACES = new Set(['ai', 'app', 'config', 'export', 'import', 'owner', 'secret', 'smtp']);
+const KNOWN_NAMESPACES = new Set(['ai', 'app', 'config', 'export', 'import', 'oidc', 'owner', 'secret', 'smtp']);
 const APP_KEYS = new Set(['host', 'publicUrl', 'scheme']);
 const OWNER_KEYS = new Set(['email', 'name']);
 // The owner's shared outbound email relay, projected into a service's runtime
@@ -36,6 +36,9 @@ const SMTP_KEYS = new Set(SMTP_TEMPLATE_KEYS);
 // that references it must raise minimumMosVersion to 0.24.0. ${ai.apiKey} is
 // secret-grade, like ${smtp.password}.
 const AI_KEYS = new Set(AI_TEMPLATE_KEYS);
+// MOS's sign-in for this app, present only while the owner allows it and only in
+// a package that declares `oidc`. ${oidc.clientSecret} is secret-grade.
+const OIDC_KEYS = new Set(['authorizationEndpoint', 'clientId', 'clientSecret', 'discoveryUrl', 'issuer', 'subject', 'tokenEndpoint', 'userinfoEndpoint']);
 
 const SUPPORTED_SECRET_SCOPES = new Set(['consumer-instance', 'generated-client', 'provider-instance', 'relationship']);
 const SUPPORTED_INTEGRATION_APPLY_KINDS = new Set(['service-env']);
@@ -347,7 +350,7 @@ function templateRulesFor(manifest) {
   const configIds = new Set(fields.filter((field) => field.secret !== true).map((field) => String(field.id)));
   const secretIds = new Set(fields.filter((field) => field.secret === true).map((field) => String(field.id)));
   const exportIds = new Set(Object.keys(isRecord(manifest.exports) ? manifest.exports : {}));
-  return { configIds, exportIds, secretIds };
+  return { configIds, declaresOidc: isRecord(manifest.oidc), exportIds, secretIds };
 }
 
 function checkTemplateString(value, location, rules, errors) {
@@ -372,6 +375,10 @@ function checkTemplateString(value, location, rules, errors) {
       errors.push(`${location.label} references \${owner.${rest}}; supported owner keys are ${[...OWNER_KEYS].sort().join(', ')}.`);
     } else if (namespace === 'smtp' && !SMTP_KEYS.has(rest)) {
       errors.push(`${location.label} references \${smtp.${rest}}; supported smtp keys are ${[...SMTP_KEYS].sort().join(', ')}.`);
+    } else if (namespace === 'oidc' && !rules.declaresOidc) {
+      errors.push(`${location.label} references \${oidc.${rest}} but the manifest does not declare oidc.`);
+    } else if (namespace === 'oidc' && !OIDC_KEYS.has(rest)) {
+      errors.push(`${location.label} references \${oidc.${rest}}; supported oidc keys are ${[...OIDC_KEYS].sort().join(', ')}.`);
     } else if (namespace === 'ai' && !AI_KEYS.has(rest)) {
       errors.push(`${location.label} references \${ai.${rest}}; supported ai keys are ${[...AI_KEYS].sort().join(', ')}.`);
     } else if (namespace === 'export' && !rules.exportIds.has(rest.split('.')[0])) {
@@ -407,7 +414,7 @@ function validateTemplates(manifest, errors) {
   // materialized, so they are allowed there and nowhere else — validating one in
   // a location that never resolves it (a bridge, a widget, an export) would ship
   // a broken reference.
-  const serviceEnv = new Set([...runtime, 'ai', 'smtp']);
+  const serviceEnv = new Set([...runtime, 'ai', 'oidc', 'smtp']);
 
   for (const [index, field] of setupFieldsOf(manifest).entries()) {
     if (typeof field.default === 'string') {

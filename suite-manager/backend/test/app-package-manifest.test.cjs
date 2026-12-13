@@ -582,7 +582,7 @@ test('manifest validation enforces the template grammar', () => {
     'resources.services.example-app.env.SECRET_AS_CONFIG references ${config.adminToken}, which is not a declared non-secret setup field.',
   ]);
   assert.deepEqual(validateAppPackageManifest(withField({ UNKNOWN: '${mailer.host}' })), [
-    'resources.services.example-app.env.UNKNOWN references unknown template namespace "mailer" in ${mailer.host}. Known namespaces: ai, app, config, export, import, owner, secret, smtp.',
+    'resources.services.example-app.env.UNKNOWN references unknown template namespace "mailer" in ${mailer.host}. Known namespaces: ai, app, config, export, import, oidc, owner, secret, smtp.',
   ]);
   // The shared SMTP relay resolves at runtime, so it is valid in service env.
   assert.deepEqual(validateAppPackageManifest(withField({

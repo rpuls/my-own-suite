@@ -13,9 +13,9 @@
     },
     "immich": {
       "appVersion": "3.4.1",
-      "minimumMosVersion": "0.24.0",
-      "packageDigest": "sha256:2bb667eba16080491a8d0bcc9c0bbf1dd821444e1fdcbe39bec7c9fd739a07e2",
-      "packageVersion": "0.9.3",
+      "minimumMosVersion": "0.25.0",
+      "packageDigest": "sha256:cdda6a38254ea3bdf5a7a4c639a22ff01e31d5b4f186474ada0b387f22b2a6b4",
+      "packageVersion": "0.10.0",
       "path": "apps/immich",
       "privacy": {
         "posture": "external-dependency",
@@ -68,9 +68,9 @@
     },
     "paperless-ngx": {
       "appVersion": "3.5.1",
-      "minimumMosVersion": "0.24.0",
-      "packageDigest": "sha256:6d8aff156b934b58190f0ae01e6d9c71e99ad6a6e24ec8858cabe8b0f386b486",
-      "packageVersion": "0.4.5",
+      "minimumMosVersion": "0.25.0",
+      "packageDigest": "sha256:54b004c2d43d67fc94e21e4625a5d30ba3a19a6dd3390e0e0c3bc89748d97096",
+      "packageVersion": "0.5.0",
       "path": "apps/paperless-ngx",
       "privacy": {
         "posture": "private-by-default",
@@ -90,9 +90,9 @@
     },
     "seafile": {
       "appVersion": "13.0.28",
-      "minimumMosVersion": "0.24.0",
-      "packageDigest": "sha256:e75ec25a1436576d4ef0cf65c2560059693638cf3b0febb7aa3c561b5d41de3c",
-      "packageVersion": "0.4.1",
+      "minimumMosVersion": "0.25.0",
+      "packageDigest": "sha256:697b217ef36ace4e4047bf4ae37bb2621770e24ab6d8eabb16e9669accf84119",
+      "packageVersion": "0.5.0",
       "path": "apps/seafile",
       "privacy": {
         "posture": "private-by-default",

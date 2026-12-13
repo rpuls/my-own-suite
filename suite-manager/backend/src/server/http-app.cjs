@@ -2,6 +2,7 @@ const http = require('node:http');
 
 const { MANAGED_APP_HREF_PREFIX } = require('../../../../shared/homepage-contract.cjs');
 const { MCP_PATH, fromThisMachine } = require('../ai/ai-gateway.cjs');
+const { isOidcPath } = require('../oidc/oidc-provider-service.cjs');
 const { parseCookies, sessionTokenFrom } = require('./cookies.cjs');
 const { FRONTEND_ASSET_PREFIX, SUITE_MANAGER_BASE_PATH, serveFrontend, serveFrontendAsset, serveHomeIcon } = require('./frontend.cjs');
 const { isCrossOriginWrite, isHttpsRequest, normalizedHost } = require('./request.cjs');
@@ -12,12 +13,18 @@ const { routeTable } = require('./routes/index.cjs');
 const SUITE_MANAGER_API_PREFIX = `${SUITE_MANAGER_BASE_PATH}api`;
 const MANAGED_APP_HREF_PATTERN = new RegExp(`^${MANAGED_APP_HREF_PREFIX}([0-9a-f-]{36})$`, 'u');
 
+// A sibling app shares the site, so a frame could put a one-click owner control under its own button.
+function refuseFraming(response) {
+  response.setHeader('Content-Security-Policy', "frame-ancestors 'none'");
+  response.setHeader('X-Frame-Options', 'DENY');
+}
+
 function isSignedIn(setup, sessionToken) {
   return setup.status(sessionToken).status === 'signed-in';
 }
 
 function createRequestHandler(services) {
-  const { addressService, aiGateway, appPackages, appUrls, frontendDistDir, homepage, logger, setup } = services;
+  const { addressService, aiGateway, appPackages, appUrls, frontendDistDir, homepage, logger, oidc, setup } = services;
   const dispatch = createRouter(routeTable(services), { isSignedIn: (sessionToken) => isSignedIn(setup, sessionToken) });
 
   return async (request, response) => {
@@ -34,6 +41,8 @@ function createRequestHandler(services) {
         return;
       }
 
+      if (isOidcPath(url.pathname) || url.pathname === '/suite-manager' || url.pathname.startsWith(SUITE_MANAGER_BASE_PATH)) refuseFraming(response);
+
       if (url.pathname.startsWith(SUITE_MANAGER_API_PREFIX) && isCrossOriginWrite(request)) {
         jsonResponse(response, 403, { code: 'CROSS_ORIGIN_REJECTED', error: 'Suite Manager only accepts changes made from its own pages.' });
         return;
@@ -48,6 +57,11 @@ function createRequestHandler(services) {
       if (httpsOrigin && ['GET', 'HEAD'].includes(request.method) && !url.pathname.startsWith(SUITE_MANAGER_API_PREFIX)) {
         response.writeHead(308, { 'Cache-Control': 'no-store', Location: `${httpsOrigin}${request.url || '/'}` });
         response.end();
+        return;
+      }
+
+      if (oidc && isOidcPath(url.pathname)) {
+        await oidc.handle(request, response);
         return;
       }
 

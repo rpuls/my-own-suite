@@ -13,3 +13,7 @@ RUN apt-get update \
 # Manager runs them in the running container.
 COPY mos-account mos-ai-token /usr/local/bin/
 RUN sed -i 's/\r$//' /usr/local/bin/mos-account /usr/local/bin/mos-ai-token && chmod 0755 /usr/local/bin/mos-account /usr/local/bin/mos-ai-token
+
+# Link the owner to "Sign in with My Own Suite" on installs made before it existed.
+COPY mos-oidc-link /custom-cont-init.d/50-mos-oidc-link
+RUN sed -i 's/\r$//' /custom-cont-init.d/50-mos-oidc-link && chmod 0755 /custom-cont-init.d/50-mos-oidc-link

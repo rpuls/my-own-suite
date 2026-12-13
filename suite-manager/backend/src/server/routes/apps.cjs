@@ -109,7 +109,7 @@ function appUpdateRoutes({ appPackages, appUrls, homepageConfig, updateJobs }) {
   ];
 }
 
-function packageRoutes({ aiConnections, appPackages, appUrls, homepageConfig, installJobs, setup, updateJobs }) {
+function packageRoutes({ aiConnections, appPackages, appUrls, homepageConfig, installJobs, oidcClients, setup, updateJobs }) {
   const runtimeUrls = (packageId) => ({ ...appUrls.publicUrlOf(packageId), publicUrlFor: appUrls.publicUrls() });
 
   return [
@@ -163,6 +163,38 @@ function packageRoutes({ aiConnections, appPackages, appUrls, homepageConfig, in
           return;
         }
         jsonResponse(response, 200, await appPackages.resetPackageAccount(packageId, { password: typeof input.password === 'string' ? input.password : undefined }));
+      },
+    },
+    {
+      method: 'GET',
+      pattern: packageRoute('sign-in'),
+      signIn: REVIEW,
+      handler: async ({ params: [packageId], response }) => {
+        jsonResponse(response, 200, oidcClients.statusOf(packageId));
+      },
+    },
+    {
+      // The app reads its sign-in settings at start, so a running app restarts to take the change.
+      method: 'POST',
+      pattern: packageRoute('sign-in'),
+      signIn: 'Sign in to change how apps sign you in.',
+      bodyLimit: 1024,
+      handler: async ({ body, params: [packageId], response }) => {
+        const { enabled } = await body();
+        if (typeof enabled !== 'boolean') throw new CodedError('APP_SIGN_IN_INVALID', 'Say whether the app may sign you in.', { statusCode: 400 });
+        const before = oidcClients.statusOf(packageId).enabled;
+        const status = oidcClients.choose(packageId, enabled);
+        const running = appPackages.installProgressOf(packageId).runtimeApplied;
+        if (running) {
+          try {
+            await appPackages.restartPackageRuntime(packageId, runtimeUrls(packageId));
+          } catch (error) {
+            oidcClients.choose(packageId, before);
+            throw error;
+          }
+        }
+        if (!enabled) oidcClients.revoke(packageId);
+        jsonResponse(response, 200, { ...status, restarted: running });
       },
     },
     {

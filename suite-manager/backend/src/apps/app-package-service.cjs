@@ -96,6 +96,7 @@ class AppPackageService {
     limiter = new AppOperationLimiter(),
     now = () => new Date(),
     officialRepository = 'https://github.com/rpuls/my-own-suite',
+    oidcValues = () => new Map(),
     secretDir = null,
     store,
     suiteAddress = null,
@@ -109,6 +110,7 @@ class AppPackageService {
     this.limiter = limiter;
     this.now = now;
     this.officialRepository = officialRepository;
+    this.oidcValues = oidcValues;
     this.secretDir = secretDir || path.join(store.stateDir, 'app-secrets');
     this.store = store;
     this.suiteAddress = suiteAddress;
@@ -288,6 +290,16 @@ class AppPackageService {
     return aiValuesForApp(this.store, packageId, (ref) => readSecretValue(this.secretDir, ref));
   }
 
+  // The ${oidc.*} values for one app: MOS's sign-in for it, or none.
+  oidcRuntimeValues(packageId) {
+    return this.oidcValues(packageId);
+  }
+
+  // Every secret an app's runtime receives, so failure diagnostics can blank them.
+  redactionSecrets(packageId, configRows, envRows) {
+    return [...redactionSecretsFor(configRows, envRows), this.smtpRuntimeValues()?.get('password'), this.aiRuntimeValues(packageId).get('apiKey'), this.oidcRuntimeValues(packageId).get('clientSecret')].filter(Boolean);
+  }
+
   installProgressOf(packageId) {
     const instance = this.store.getAppInstanceByPackageId(packageId);
     const projections = instance ? this.store.getAppProjections(instance.id) : [];
@@ -335,7 +347,7 @@ class AppPackageService {
         appHost,
         ...(instance.awaitingAccountSince ? { awaitingAccount: true } : {}),
         caddy: materializeRuntimeCaddy(caddyProjection.content, configRows),
-        compose: materializeRuntimeCompose(composeProjection.content, configRows, envRows, { ai: this.aiRuntimeValues(packageId), smtp: this.smtpRuntimeValues() }),
+        compose: materializeRuntimeCompose(composeProjection.content, configRows, envRows, { ai: this.aiRuntimeValues(packageId), oidc: this.oidcRuntimeValues(packageId), smtp: this.smtpRuntimeValues() }),
         health: runtimeHealthFor(manifest, healthProjection),
         instanceId: instance.id,
         packageDigest: instance.packageDigest,
@@ -361,7 +373,7 @@ class AppPackageService {
           kind: 'apply',
           operationId: crypto.randomUUID(),
           request: { packageId: manifest.id, target: 'runtime' },
-          ...buildOperationDiagnostics(error, { fallbackCode: 'APP_RUNTIME_APPLY_FAILED', secrets: [...redactionSecretsFor(configRows, envRows), this.smtpRuntimeValues()?.get('password'), this.aiRuntimeValues(packageId).get('apiKey')].filter(Boolean) }),
+          ...buildOperationDiagnostics(error, { fallbackCode: 'APP_RUNTIME_APPLY_FAILED', secrets: this.redactionSecrets(packageId, configRows, envRows) }),
         });
       } catch { /* the original failure is the one that matters */ }
       throw error;

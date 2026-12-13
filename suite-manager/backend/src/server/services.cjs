@@ -37,6 +37,9 @@ const { DiagnosticsAgentClient } = require('../diagnostics/diagnostics-agent-cli
 const { HomepageAgentClient } = require('../homepage/homepage-agent-client.cjs');
 const { HomepageService, appIdsWithTiles } = require('../homepage/homepage-service.cjs');
 const { LabResetAgentClient } = require('../lab/lab-reset-agent-client.cjs');
+const { OidcClients } = require('../oidc/oidc-clients.cjs');
+const { OidcProviderService } = require('../oidc/oidc-provider-service.cjs');
+const { loadOidcState } = require('../oidc/oidc-state.cjs');
 const { ConsoleLoginService } = require('../settings/console-login-service.cjs');
 const { HttpsAgentClient } = require('../settings/https-agent-client.cjs');
 const { SmtpSettingsService } = require('../settings/smtp-settings-service.cjs');
@@ -175,6 +178,8 @@ function createServices({
   });
   // The package and source services need each other, so this one is assigned after.
   let externalSourceService = null;
+  // Needs the package service, which reads it only when an app's runtime is applied.
+  let oidcClients = null;
   const appPackages = new AppPackageService({
     agent: appAgent,
     appsDir,
@@ -183,6 +188,7 @@ function createServices({
     externalClient: externalSourceClient,
     homeLinks: () => homepageConfig.homeServiceHosts(),
     limiter: appOperationLimiter,
+    oidcValues: (packageId) => oidcClients?.templateValues(packageId) || new Map(),
     store: setup.store,
     suiteAddress,
   });
@@ -248,6 +254,18 @@ function createServices({
     suiteAddress,
   });
   addressService.start();
+  const oidcState = loadOidcState(stateDir);
+  let oidc = null;
+  oidcClients = new OidcClients({
+    appPackages,
+    forgetClient: (clientId) => oidc.forgetClient(clientId),
+    easyDoorBase: () => addressService.easyDoorHost()?.replace(/^home\./u, '') || null,
+    secretDir: appPackages.secretDir,
+    store: setup.store,
+    subject: oidcState.subject,
+    suiteAddress,
+  });
+  oidc = new OidcProviderService({ clients: oidcClients, logger, owner: () => setup.store.getOwner(), setup, state: oidcState });
   const storage = new StorageService({ appAgent, backupAgent, names: () => appPackages.appNames(), onChanged: () => appPackages.forgetDriveFacts() });
   const files = new FilesService({ appAgent, stateDir: setup.store.stateDir, storage });
   const { driveJobs, installJobs, updateJobs } = createAppJobs({ appAgent, appPackages, appUrls, homepageConfig, logger, storage });
@@ -295,6 +313,8 @@ function createServices({
     installJobs,
     labResetAgent,
     logger,
+    oidc,
+    oidcClients,
     ownerClaimToken,
     setup,
     signIn,

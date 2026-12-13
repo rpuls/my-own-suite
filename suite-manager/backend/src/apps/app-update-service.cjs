@@ -14,7 +14,6 @@ const {
   materializeRuntimeCaddy,
   materializeRuntimeCompose,
   readSecretValue,
-  redactionSecretsFor,
   renderInstanceProjections,
   runtimeHealthFor,
   setupFields,
@@ -42,7 +41,7 @@ function updateRecoveryStateForStage(stage) {
   return ROLLBACK_REQUIRED_STAGES.includes(stage) ? 'rollback-required' : 'retry-safe';
 }
 
-function updateRuntimeRequest({ ai = null, config, env = [], expectedInstalledDigest, healthHost, instance, manifest, packageDigest, projections, requestContext, smtp = null, sourceRevision }) {
+function updateRuntimeRequest({ ai = null, config, env = [], expectedInstalledDigest, healthHost, instance, manifest, oidc = null, packageDigest, projections, requestContext, smtp = null, sourceRevision }) {
   const compose = projections.find((item) => item.kind === 'compose');
   const caddy = projections.find((item) => item.kind === 'caddy');
   const health = projections.find((item) => item.kind === 'health');
@@ -50,7 +49,7 @@ function updateRuntimeRequest({ ai = null, config, env = [], expectedInstalledDi
   return {
     appHost: requestContext.appHost,
     caddy: materializeRuntimeCaddy(caddy.content, config),
-    compose: materializeRuntimeCompose(compose.content, config, env, { ai, smtp }),
+    compose: materializeRuntimeCompose(compose.content, config, env, { ai, oidc, smtp }),
     ...(expectedInstalledDigest ? { expectedInstalledDigest } : {}),
     ...(instance.awaitingAccountSince ? { awaitingAccount: true } : {}),
     health: { ...health.content, host: healthHost },
@@ -362,6 +361,7 @@ class AppUpdateService {
       projections: installedProjections,
       requestContext,
       ai: this.apps.aiRuntimeValues(instance.packageId),
+      oidc: this.apps.oidcRuntimeValues(instance.packageId),
       smtp: this.apps.smtpRuntimeValues(),
       sourceRevision: instance.sourceRevision,
     });
@@ -376,6 +376,7 @@ class AppUpdateService {
       projections: recovery.candidateProjections.map((projection) => ({ ...projection, content: JSON.parse(projection.contentJson) })),
       requestContext,
       ai: this.apps.aiRuntimeValues(instance.packageId),
+      oidc: this.apps.oidcRuntimeValues(instance.packageId),
       smtp: this.apps.smtpRuntimeValues(),
       sourceRevision: recovery.candidateSource?.revision,
     });
@@ -530,7 +531,7 @@ class AppUpdateService {
         secretDir: this.secretDir,
       });
       const candidateConfig = [...installedConfigRows, ...addedConfig];
-      secrets = redactionSecretsFor(candidateConfig, envRows);
+      secrets = this.apps.redactionSecrets(instance.packageId, candidateConfig, envRows);
       // The row records whether a valid MOS review is bound to this package.
       // Whether one is pending or permanently out of scope belongs to the source
       // and is derived where the status is presented (see packagePrivacyFor).
@@ -666,6 +667,7 @@ class AppUpdateService {
         projections: installedProjections,
         requestContext,
         ai: this.apps.aiRuntimeValues(instance.packageId),
+        oidc: this.apps.oidcRuntimeValues(instance.packageId),
         smtp: this.apps.smtpRuntimeValues(),
         sourceRevision: instance.sourceRevision,
       });
@@ -680,6 +682,7 @@ class AppUpdateService {
         projections: candidateProjections,
         requestContext,
         ai: this.apps.aiRuntimeValues(instance.packageId),
+        oidc: this.apps.oidcRuntimeValues(instance.packageId),
         smtp: this.apps.smtpRuntimeValues(),
         sourceRevision: candidate.source.revision,
       });

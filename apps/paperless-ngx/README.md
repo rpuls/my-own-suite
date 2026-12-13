@@ -41,6 +41,12 @@ The upstream image ships Tesseract data for `eng`, `deu`, `fra`, `ita` and `spa`
 
 Setting `PAPERLESS_OCR_LANGUAGE` to a code with no installed data leaves documents failing in the consumer rather than failing the install.
 
+## Sign In With My Own Suite
+
+The manifest declares `oidc` (redirect path `/accounts/oidc/mos/login/callback/`, `client_secret_basic`). `PAPERLESS_APPS` always loads allauth's OpenID Connect provider; while the owner allows it, `PAPERLESS_SOCIALACCOUNT_PROVIDERS` names provider `mos` ("My Own Suite") with PKCE, and `MOS_OIDC_SUBJECT` carries the owner's subject. `PAPERLESS_SOCIALACCOUNT_ALLOW_SIGNUPS=false`, so a sign-in never creates a user.
+
+allauth matches a sign-in only by subject, so the owner's superuser is linked ahead of time: [mos-account](./mos-account) links the account it sets, and [mos-oidc-link](./mos-oidc-link) runs from `/custom-cont-init.d` at every start and links the oldest active superuser when no link exists, which covers installs made before the feature. It records the link in `/usr/src/paperless/data/.mos-oidc-linked`, so an unlink inside Paperless is respected.
+
 ## Health Check
 
 - `http://paperless:8000/accounts/login/`

@@ -35,6 +35,8 @@ The **baseline** is generation 1 as locked in MOS 0.17.0: every package must set
 | [`update.retired`](#what-a-version-stops-holding-updateretired) | 0.24.0 | The setup fields and volumes a version stops declaring, each with a sentence for the owner. Replaces `update.breakingChanges`, which is ignored. |
 | [`storage.folders[].access`](#folders-on-the-owners-drive-storage) | 0.25.0 | `write` lets the app create, change and delete files in its folder on the drive. |
 | [`storage.folders[].additionalMounts`](#folders-on-the-owners-drive-storage) | 0.25.0 | The same folder mounted into more services of the package, each at its own path and access. |
+| [`oidc`](#sign-in-with-my-own-suite-oidc) | 0.25.0 | The app can sign the owner in with their My Own Suite account over OpenID Connect. |
+| [`${oidc.*}`](#the-sign-in-namespace) | 0.25.0 | The app's sign-in client, projected into it while the owner allows it. |
 
 ## A complete minimal manifest
 
@@ -177,6 +179,27 @@ Present when MOS creates the app's first administrator. The installer then asks 
 | `reset` | Optional, default `true`. `false` when running the command again cannot change a password, so MOS offers no "Set a new password" for the app. |
 
 The command reads one JSON line, `{"username": "...", "email": "...", "password": "..."}`, then end of input. On success it exits 0 with a last line of `{"result": "created"}` or `{"result": "updated"}`; on failure it exits non-zero with `{"error": "password-rejected" | "username-rejected" | "not-ready" | "failed", "detail": "..."}`, and the detail never contains the password. Afterwards an administrator with that sign-in name exists and has that password, and running it again with the same input changes nothing else. The password must never reach a command line, a child's environment or a file. It runs for at most two minutes, and may also do whatever needs that first administrator session, such as minting the package's own key into its volume.
+
+## Sign in with My Own Suite (`oidc`)
+
+Present when the app can sign the owner in with their My Own Suite account over OpenID Connect. MOS is the identity provider: it registers the app as a client, and while the owner allows it, fills `${oidc.*}` in the app's environment so the app offers "Sign in with My Own Suite" beside its own sign-in. The app keeps its own accounts, sessions and passwords: phone and TV apps that need a password keep working, and household members keep the accounts the app gave them.
+
+```json
+"oidc": {
+  "redirectPaths": ["/auth/login", "/user-settings"],
+  "tokenEndpointAuthMethod": "client_secret_post"
+}
+```
+
+| Field | Meaning |
+| --- | --- |
+| `redirectPaths` | Required. Paths on the app's own address that the sign-in may return to. MOS registers each under every name the app answers on. A custom scheme such as `app.example://` is not accepted, and no path may be a relay that forwards the code to a phone app: the owner's sign-in passes without a question, and any app on the phone can claim that scheme. Phone apps keep the password. |
+| `tokenEndpointAuthMethod` | Optional. `client_secret_basic` (the default) or `client_secret_post`: how the app sends its client secret. |
+| `pkce` | Optional. MOS requires PKCE (`S256`) unless this is `false`, for an app that cannot send it. |
+
+The owner is the only person MOS signs in. The ID token and userinfo carry `sub` (a stable identifier for the owner on this suite, never their email), `email` with `email_verified: false` (MOS never confirmed the address), `name`, `preferred_username` and `groups` (`["mos-owner"]`). Configure the app so that the owner's sign-in lands on the administrator account the [`account`](#the-first-administrator-account) command made, by linking `${oidc.subject}` to that account: in that command, and once at start for an install made before the app declared `oidc`. Do not rely on matching by email, which another account in the app may claim. Never let the app create a new account from a sign-in it does not recognise.
+
+An official app may sign the owner in as soon as it is installed, and the owner can turn it off for that app. An app from an added source never can until the owner turns it on, because declaring `oidc` must not by itself hand a package the owner's identity. Flipping the switch restarts the app.
 
 ## Catalog metadata (`catalog`)
 
@@ -359,6 +382,20 @@ Say what the app does with the service in `catalog.aiFeatures`: one plain senten
 
 **Every reference is validated.** A typo like `${config.adminUserName}` fails validation instead of shipping verbatim into a container env var and failing silently on someone else's machine. An unknown namespace is an error too — a still-future namespace is reserved and arrives gated by `minimumMosVersion`.
 
+### The sign-in namespace
+
+`${oidc.*}` is the app's client of MOS's sign-in, in a package that declares [`oidc`](#sign-in-with-my-own-suite-oidc). The keys are `issuer` (such as `https://home.example.org/oidc`), `discoveryUrl` (the issuer's `/.well-known/openid-configuration`), `clientId`, `clientSecret`, `subject` (the owner's `sub`), and for apps that speak plain OAuth 2 and cannot read discovery, `authorizationEndpoint`, `tokenEndpoint` and `userinfoEndpoint`.
+
+```json
+"env": {
+  "APP_OIDC_ISSUER": "${oidc.issuer}",
+  "APP_OIDC_CLIENT_ID": "${oidc.clientId}",
+  "APP_OIDC_CLIENT_SECRET": "${oidc.clientSecret}"
+}
+```
+
+While the owner does not allow the app to sign them in, every variable that reads the namespace is left out of the container, so the app runs with its own sign-in only. The issuer follows the suite's address: moving to a domain re-applies the app with the new one. `${oidc.clientSecret}` is secret-grade, like `${smtp.password}`. The namespace was added in MOS 0.25.0; a package that references it must set `minimumMosVersion` to `0.25.0`.
+
 ## Provisional areas — outside the lock
 
 These work today for official packages but their shape is **not** frozen; avoid them in external packages unless you accept migration later:
@@ -441,7 +478,7 @@ How Suite Manager offers, limits and records these tools: [How MOS works with AI
 
 ## What stays out — permanently
 
-These are refused by design, not omissions to work around: host paths and bind mounts a package chooses itself (the only host folders an app gets are its own `storage` folders, which MOS places), cross-package shared volumes and folders, host networking, device passthrough, privileged containers, the Docker socket, raw Caddy/proxy directives, arbitrary scripts in guides, and OIDC/LDAP/SSO wiring (MOS is deliberately single-owner). If your app cannot be expressed without one of these, that is a platform conversation — open an issue rather than bending the package.
+These are refused by design, not omissions to work around: host paths and bind mounts a package chooses itself (the only host folders an app gets are its own `storage` folders, which MOS places), cross-package shared volumes and folders, host networking, device passthrough, privileged containers, the Docker socket, raw Caddy/proxy directives, arbitrary scripts in guides, and LDAP or any user directory (MOS signs in one owner; everyone else keeps the account an app gave them). If your app cannot be expressed without one of these, that is a platform conversation — open an issue rather than bending the package.
 
 ## Validating a package
 

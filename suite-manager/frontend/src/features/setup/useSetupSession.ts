@@ -67,12 +67,19 @@ function errorMessage(body: ApiErrorBody, fallback: string): string {
   return typeof body.error === 'string' && body.error.trim() ? body.error : fallback;
 }
 
+// An app waiting on "Sign in with My Own Suite" sends the owner here with the
+// provider's own address to return to; only that exact shape is followed.
+function pendingAppSignIn(): string | null {
+  const target = new URLSearchParams(window.location.search).get('continue');
+  return target && /^\/oidc\/interaction\/[A-Za-z0-9_-]+$/u.test(target) ? target : null;
+}
+
 function enterHomeDashboard(): boolean {
   if (window.location.pathname !== '/suite-manager/' && window.location.pathname !== '/suite-manager') {
     return false;
   }
 
-  window.location.assign('/');
+  window.location.assign(pendingAppSignIn() || '/');
   return true;
 }
 
@@ -97,7 +104,13 @@ export function useSetupSession() {
   const [state, setState] = useState<SetupSessionState>({ kind: 'loading' });
 
   async function refresh(): Promise<void> {
-    setState(stateFromStatus(await readStatus()));
+    const status = await readStatus();
+    const appSignIn = pendingAppSignIn();
+    if (appSignIn && status.status === 'signed-in' && !termsPending(status) && !handoverPending(status)) {
+      window.location.assign(appSignIn);
+      return;
+    }
+    setState(stateFromStatus(status));
   }
 
   // Shared tail of owner creation and sign-in: show the terms gate or the

@@ -47,6 +47,25 @@ if (host) {
     },
   };
 }
+// "Sign in with My Own Suite", while the owner allows it. link_owner ties the owner's
+// MOS identity to the administrator, and auto-register stays off so only that account can use it.
+const issuer = (e.MOS_OIDC_ISSUER || '').trim();
+if (issuer) {
+  config.oauth = {
+    ...(base.oauth || {}),
+    autoLaunch: false,
+    autoRegister: false,
+    buttonText: 'Sign in with My Own Suite',
+    clientId: e.MOS_OIDC_CLIENT_ID || '',
+    clientSecret: e.MOS_OIDC_CLIENT_SECRET || '',
+    enabled: true,
+    issuerUrl: issuer,
+    // Phone apps keep the password: Immich's relay would hand the code to any app claiming app.immich://.
+    mobileOverrideEnabled: false,
+    scope: 'openid email profile',
+    tokenEndpointAuthMethod: 'client_secret_post',
+  };
+}
 fs.writeFileSync(process.env.MOS_RUNTIME_CONFIG, `${JSON.stringify(config, null, 2)}\n`);
 JS
 then
@@ -111,8 +130,54 @@ async function serverAnswers() {
 JS
 }
 
+# Ties the owner's MOS identity to the oldest administrator once, so Immich never
+# falls back to matching by email. A later unlink inside Immich is respected.
+link_owner() {
+  MOS_SERVER_PID=$1 node <<'JS'
+const fs = require('fs');
+const postgres = require('/usr/src/app/server/node_modules/postgres');
+const server = Number(process.env.MOS_SERVER_PID);
+const subject = process.env.MOS_OIDC_SUBJECT.trim();
+const marker = '/usr/src/app/upload/.mos-oidc-linked';
+const log = (message) => console.log(`MOS: ${message}`);
+const sleep = (ms) => new Promise((resolve) => { setTimeout(resolve, ms); });
+const running = () => { try { process.kill(server, 0); return true; } catch { return false; } };
+
+async function serverAnswers() {
+  for (let attempt = 0; attempt < 600 && running(); attempt += 1) {
+    try {
+      if ((await fetch('http://127.0.0.1:2283/api/server/ping', { signal: AbortSignal.timeout(5000) })).ok) return true;
+    } catch {}
+    await sleep(2000);
+  }
+  return false;
+}
+
+(async () => {
+  if (fs.existsSync(marker) && fs.readFileSync(marker, 'utf8').trim() === subject) return;
+  if (!await serverAnswers()) return;
+  const env = process.env;
+  const sql = postgres({ database: env.DB_DATABASE_NAME, host: env.DB_HOSTNAME, max: 1, password: env.DB_PASSWORD, port: Number(env.DB_PORT || 5432), username: env.DB_USERNAME });
+  try {
+    const linked = await sql`
+      UPDATE "user" SET "oauthId" = ${subject}
+      WHERE id = (SELECT id FROM "user" WHERE "isAdmin" AND "deletedAt" IS NULL ORDER BY "createdAt", id LIMIT 1)
+        AND NOT EXISTS (SELECT 1 FROM "user" WHERE "oauthId" = ${subject})
+      RETURNING id`;
+    if ((await sql`SELECT 1 FROM "user" WHERE "oauthId" = ${subject} AND "isAdmin"`).length) fs.writeFileSync(marker, `${subject}\n`, { mode: 0o600 });
+    if (linked.length) log('linked My Own Suite sign-in to the administrator');
+  } catch (error) {
+    log(`could not link My Own Suite sign-in (${error.message}); retried at the next start`);
+  } finally {
+    await sql.end();
+  }
+})();
+JS
+}
+
 # The base image starts via `tini -- /bin/bash -c start.sh`; start.sh sets up
 # mimalloc, ffmpeg lib paths, secrets and the threadpool before exec'ing node.
 # Hand off to it unchanged; exec keeps this PID, which the scan watches.
 [ -s "$KEY_FILE" ] && scan_photos $$ &
+[ -n "${MOS_OIDC_SUBJECT:-}" ] && link_owner $$ &
 exec "$START" "$@"

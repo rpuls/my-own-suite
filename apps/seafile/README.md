@@ -39,6 +39,12 @@ Disable stops and removes containers while keeping routes, volumes, and stored s
 
 The entrypoint enables Seafile's WebDAV extension (seafdav) in `/shared/seafile/conf/seafdav.conf`. WebDAV clients connect at `https://seafile.<base-domain>/seafdav` with Seafile account credentials; the image's bundled nginx proxies `/seafdav/` to the internal daemon, so no extra route or port is needed. On a brand-new install the config file is generated during first-time setup, so if the daemon read the flag before the entrypoint patched it, WebDAV becomes available after the next container restart.
 
+## Sign In With My Own Suite
+
+The manifest declares `oidc` (redirect path `/oauth/callback/`, `client_secret_basic`, `pkce: false` because Seahub's OAuth client sends no PKCE). While the owner allows it, `seafile` gets `MOS_OIDC_CLIENT_ID`, `MOS_OIDC_CLIENT_SECRET`, `MOS_OIDC_SUBJECT` and the authorization, token and userinfo endpoints, and [entrypoint.sh](./entrypoint.sh) keeps a managed `MOS OAUTH` block in `seahub_settings.py`: `ENABLE_OAUTH`, `CREATE_UNKNOWN_USER = False`, provider `mos`, and the attribute map `sub` to `uid` and `name` to `name`. Email is left out of the map, so Seahub never matches a sign-in by email.
+
+Instead, once Seahub answers, `link_owner` in the entrypoint links the subject to the staff account named by `INIT_SEAFILE_ADMIN_EMAIL` (a `SocialAuthUser` row with provider `mos`), then records it in `/shared/seafile/.mos-oidc-linked` so an unlink inside Seafile is respected. With the switch off the block is removed.
+
 ## Health Check
 
 - `http://seafile:80/api2/ping/`

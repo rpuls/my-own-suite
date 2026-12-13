@@ -27,6 +27,7 @@ import { DriveChoice, driveChoiceLabel, folderList, useDriveChoice } from './Dri
 import { rowLine } from '../storage/model';
 import { ProgressSteps, setStep, type ProgressStep } from '../../components/ProgressSteps';
 import { accountProblem, type AccountRules } from './model';
+import { AppSignIn } from './AppSignIn';
 import { SetAppPasswordDialog } from './SetAppPasswordDialog';
 import type { AppStorage } from './types';
 import type { Owner } from '../setup/types';
@@ -532,6 +533,8 @@ export function AppConfigDialog({
         </Row>
       </Rows>
     </div> : null}
+
+    {running ? <AppSignIn appName={appName} busy={busy} packageId={packageId} /> : null}
 
     {choosesDrive && storage ? <div className="suite-app-config-group">
       <DriveChoice appName={appName} backupsKnown={backupsKnown} busy={busy} drive={drive} entries={storageEntries} names={names} onChange={setDrive} onReload={reloadStorage} storage={storage} />

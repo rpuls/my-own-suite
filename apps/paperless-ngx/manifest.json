@@ -2,9 +2,9 @@
   "manifestVersion": 1,
   "id": "paperless-ngx",
   "name": "Paperless-ngx",
-  "version": "0.4.5",
+  "version": "0.5.0",
   "appVersion": "3.5.1",
-  "minimumMosVersion": "0.24.0",
+  "minimumMosVersion": "0.25.0",
   "summary": "A searchable archive of every letter, invoice and contract you own.",
   "category": "office",
   "icon": "icon.png",
@@ -15,7 +15,8 @@
     "screenshots/recognised-text.png",
     "mcp-server.py",
     "mos-account",
-    "mos-ai-token"
+    "mos-ai-token",
+    "mos-oidc-link"
   ],
   "catalog": {
     "description": "Scan a letter or drop in a PDF, and Paperless-ngx reads the text on the page, works out who sent it, and files it under the right type and tags. Months later you find it again by typing a word you happen to remember - a name from the letterhead, an amount, a policy number. Nothing is sent anywhere to make that work: the text recognition runs on your own server, and the original scan is kept exactly as it arrived.",
@@ -162,6 +163,12 @@
       "pattern": "[A-Za-z0-9@.+_-]{1,150}"
     }
   },
+  "oidc": {
+    "redirectPaths": [
+      "/accounts/oidc/mos/login/callback/"
+    ],
+    "tokenEndpointAuthMethod": "client_secret_basic"
+  },
   "resources": {
     "services": {
       "broker": {
@@ -196,7 +203,11 @@
           "PAPERLESS_AI_LLM_API_KEY": "${ai.apiKey}",
           "PAPERLESS_AI_LLM_MODEL": "${ai.model}",
           "PAPERLESS_AI_LLM_EMBEDDING_BACKEND": "${ai.embeddingProtocol}-like",
-          "PAPERLESS_AI_LLM_EMBEDDING_MODEL": "${ai.embeddingModel}"
+          "PAPERLESS_AI_LLM_EMBEDDING_MODEL": "${ai.embeddingModel}",
+          "PAPERLESS_APPS": "allauth.socialaccount.providers.openid_connect",
+          "PAPERLESS_SOCIALACCOUNT_PROVIDERS": "{\"openid_connect\":{\"OAUTH_PKCE_ENABLED\":true,\"SCOPE\":[\"openid\",\"profile\",\"email\"],\"APPS\":[{\"provider_id\":\"mos\",\"name\":\"My Own Suite\",\"client_id\":\"${oidc.clientId}\",\"secret\":\"${oidc.clientSecret}\",\"settings\":{\"server_url\":\"${oidc.issuer}\",\"token_auth_method\":\"client_secret_basic\"}}]}}",
+          "PAPERLESS_SOCIALACCOUNT_ALLOW_SIGNUPS": "false",
+          "MOS_OIDC_SUBJECT": "${oidc.subject}"
         },
         "volumes": [
           "data:/usr/src/paperless/data",
@@ -268,12 +279,6 @@
       "Paperless-ngx 3.5 changes how it stores tag hierarchies the first time it starts, keeping every tag and its parent. Earlier versions cannot open the database afterwards, so going back means restoring the backup taken before the update."
     ],
     "rollback": "unsupported",
-    "minimumAppAgentVersion": 14,
-    "retired": [
-      {
-        "setup": "adminPassword",
-        "note": "Your sign-in in Paperless stays as it is."
-      }
-    ]
+    "minimumAppAgentVersion": 14
   }
 }

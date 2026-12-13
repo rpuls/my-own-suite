@@ -2,9 +2,9 @@
   "manifestVersion": 1,
   "id": "seafile",
   "name": "Seafile",
-  "version": "0.4.1",
+  "version": "0.5.0",
   "appVersion": "13.0.28",
-  "minimumMosVersion": "0.24.0",
+  "minimumMosVersion": "0.25.0",
   "packageFiles": [
     "entrypoint.sh",
     "mcp-server.py",
@@ -170,6 +170,13 @@
       "field": "adminEmail"
     }
   },
+  "oidc": {
+    "redirectPaths": [
+      "/oauth/callback/"
+    ],
+    "pkce": false,
+    "tokenEndpointAuthMethod": "client_secret_basic"
+  },
   "resources": {
     "services": {
       "seafile-mysql": {
@@ -214,7 +221,13 @@
           "MOS_SMTP_PASSWORD": "${smtp.password}",
           "MOS_SMTP_FROM": "${smtp.fromAddress}",
           "MOS_SMTP_START_TLS": "${smtp.startTls}",
-          "MOS_SMTP_IMPLICIT_TLS": "${smtp.implicitTls}"
+          "MOS_SMTP_IMPLICIT_TLS": "${smtp.implicitTls}",
+          "MOS_OIDC_CLIENT_ID": "${oidc.clientId}",
+          "MOS_OIDC_CLIENT_SECRET": "${oidc.clientSecret}",
+          "MOS_OIDC_AUTHORIZATION_ENDPOINT": "${oidc.authorizationEndpoint}",
+          "MOS_OIDC_TOKEN_ENDPOINT": "${oidc.tokenEndpoint}",
+          "MOS_OIDC_USERINFO_ENDPOINT": "${oidc.userinfoEndpoint}",
+          "MOS_OIDC_SUBJECT": "${oidc.subject}"
         },
         "volumes": [
           "data:/shared"
@@ -311,13 +324,5 @@
         }
       }
     }
-  },
-  "update": {
-    "retired": [
-      {
-        "setup": "adminPassword",
-        "note": "Your sign-in in Seafile stays as it is."
-      }
-    ]
   }
 }

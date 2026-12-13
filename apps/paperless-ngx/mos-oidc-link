@@ -1,0 +1,21 @@
+#!/bin/bash
+# Runs at every start: an install made before MOS could sign the owner in has no link
+# yet, and the account command that makes one only runs at install. Links once, so a
+# later unlink inside Paperless is respected.
+[ -n "${MOS_OIDC_SUBJECT:-}" ] || exit 0
+marker=/usr/src/paperless/data/.mos-oidc-linked
+[ "$(cat "$marker" 2>/dev/null)" = "$MOS_OIDC_SUBJECT" ] && exit 0
+code='
+import os
+from allauth.socialaccount.models import SocialAccount
+from django.contrib.auth.models import User
+subject = os.environ["MOS_OIDC_SUBJECT"].strip()
+owner = User.objects.filter(is_superuser=True, is_active=True).order_by("date_joined", "id").first()
+if not SocialAccount.objects.filter(provider="mos", uid=subject).exists():
+    if not owner:
+        raise SystemExit(1)
+    SocialAccount.objects.create(provider="mos", uid=subject, user=owner)
+    print(f"linked My Own Suite sign-in to {owner.username}")
+'
+cd /usr/src/paperless/src && s6-setuidgid paperless python3 manage.py shell -c "$code" && echo "$MOS_OIDC_SUBJECT" > "$marker"
+exit 0
