@@ -3,7 +3,9 @@
 // a managed update that applied half of itself (`AGENTS.md` rule 7), not a tier
 // to negotiate: every operation that changes a runtime refuses it and names both
 // numbers, and the update preview reports it on the app card.
-const APP_AGENT_CONTRACT_VERSION = 17;
+const APP_AGENT_CONTRACT_VERSION = 18;
+// A name a service resolves to the host: dotted, last label with a letter, so never an IP or localhost.
+const HOST_ALIAS_PATTERN = /^(?=.{1,253}$)(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+(?=[a-z0-9-]*[a-z])[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/u;
 
 // Null for an agent that could not be asked at all: not installed, socket down,
 // or an answer MOS has no vocabulary for. That is a permanent state with its own
@@ -35,4 +37,4 @@ function appAgentContractFailure(agentStatus) {
   };
 }
 
-module.exports = { APP_AGENT_CONTRACT_VERSION, appAgentContractFailure, appAgentContractVersionOf, appAgentPlatformRevisionOf };
+module.exports = { APP_AGENT_CONTRACT_VERSION, HOST_ALIAS_PATTERN, appAgentContractFailure, appAgentContractVersionOf, appAgentPlatformRevisionOf };

@@ -675,7 +675,44 @@ const MIGRATIONS = [
     `,
     version: 30,
   },
+  {
+    // An installed app can be an assistant: its row goes with the instance. SQLite
+    // cannot widen a CHECK, and dropping a table its levels and exceptions point at
+    // would cascade through them, so this rebuild runs with foreign keys off.
+    name: 'ai-app-clients',
+    foreignKeysOff: true,
+    sql: `
+      CREATE TABLE ai_clients_rebuilt (
+        id TEXT PRIMARY KEY,
+        name TEXT NOT NULL,
+        preset TEXT NOT NULL,
+        route TEXT NOT NULL CHECK (route IN ('direct', 'tunnel', 'app')),
+        token_hash TEXT NOT NULL UNIQUE,
+        default_level TEXT NOT NULL DEFAULT 'off' CHECK (default_level IN ('off', 'see', 'act')),
+        enabled INTEGER NOT NULL DEFAULT 1 CHECK (enabled IN (0, 1)),
+        created_at TEXT NOT NULL,
+        last_used_at TEXT,
+        issued_url TEXT,
+        instance_id TEXT UNIQUE REFERENCES app_instances(id) ON DELETE CASCADE,
+        CHECK ((route = 'app') = (instance_id IS NOT NULL))
+      ) STRICT;
+
+      INSERT INTO ai_clients_rebuilt (id, name, preset, route, token_hash, default_level, enabled, created_at, last_used_at, issued_url)
+      SELECT id, name, preset, route, token_hash, default_level, enabled, created_at, last_used_at, issued_url FROM ai_clients;
+
+      DROP TABLE ai_clients;
+      ALTER TABLE ai_clients_rebuilt RENAME TO ai_clients;
+    `,
+    version: 31,
+  },
 ];
+
+function assertNoForeignKeyViolations(database, migration) {
+  const violations = database.prepare('PRAGMA foreign_key_check').all();
+  if (violations.length > 0) {
+    throw new Error(`Migration ${migration.version} (${migration.name}) left ${violations.length} broken references, first in ${violations[0].table}.`);
+  }
+}
 
 class OwnerAlreadyExistsError extends CodedError {
   constructor(cause) {
@@ -727,19 +764,26 @@ class SuiteManagerStore {
     `);
 
     for (const migration of MIGRATIONS) {
-      this.transaction(() => {
-        const applied = this.database.prepare(
-          'SELECT 1 FROM schema_migrations WHERE version = ?',
-        ).get(migration.version);
-        if (applied) {
-          return;
-        }
-        this.database.exec(migration.sql);
-        this.database.prepare(`
-          INSERT INTO schema_migrations (version, name, applied_at)
-          VALUES (?, ?, ?)
-        `).run(migration.version, migration.name, new Date().toISOString());
-      });
+      // The pragma is a no-op inside a transaction, so it is switched around it.
+      if (migration.foreignKeysOff) this.database.exec('PRAGMA foreign_keys = OFF;');
+      try {
+        this.transaction(() => {
+          const applied = this.database.prepare(
+            'SELECT 1 FROM schema_migrations WHERE version = ?',
+          ).get(migration.version);
+          if (applied) {
+            return;
+          }
+          this.database.exec(migration.sql);
+          if (migration.foreignKeysOff) assertNoForeignKeyViolations(this.database, migration);
+          this.database.prepare(`
+            INSERT INTO schema_migrations (version, name, applied_at)
+            VALUES (?, ?, ?)
+          `).run(migration.version, migration.name, new Date().toISOString());
+        });
+      } finally {
+        if (migration.foreignKeysOff) this.database.exec('PRAGMA foreign_keys = ON;');
+      }
     }
   }
 

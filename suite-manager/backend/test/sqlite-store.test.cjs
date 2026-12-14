@@ -307,6 +307,7 @@ test('an existing version-one database receives the named HTTPS migration', asyn
     'app-source-ref',
     'app-sign-in',
     'app-applied-runtime',
+    'ai-app-clients',
   ]);
   upgraded.close();
 });
@@ -831,4 +832,30 @@ test('an app with no failure on record reports none', async () => {
   const store = await storeWithInstalledApp();
   assert.equal(store.latestFailedAppOperation('instance-one'), null);
   store.close();
+});
+
+test('assistants, their levels, exceptions and activity keep every row through the app-client rebuild', async () => {
+  const stateDir = await tempStateDir();
+  const database = new DatabaseSync(path.join(stateDir, DATABASE_FILENAME));
+  database.exec('CREATE TABLE schema_migrations (version INTEGER PRIMARY KEY, name TEXT NOT NULL, applied_at TEXT NOT NULL) STRICT;');
+  database.exec('PRAGMA foreign_keys = ON;');
+  for (const migration of MIGRATIONS.filter(({ version }) => version < 31)) {
+    database.exec(migration.sql);
+    database.prepare('INSERT INTO schema_migrations (version, name, applied_at) VALUES (?, ?, ?)').run(migration.version, migration.name, '2026-12-01T00:00:00.000Z');
+  }
+  const at = '2026-12-01T10:00:00.000Z';
+  database.prepare("INSERT INTO ai_clients (id, name, preset, route, token_hash, default_level, created_at, issued_url) VALUES ('c1', 'Claude', 'claude', 'direct', 'h1', 'see', ?, 'https://home.example.net/ai/mcp')").run(at);
+  database.prepare("INSERT INTO ai_clients (id, name, preset, route, token_hash, created_at) VALUES ('c2', 'ChatGPT', 'chatgpt', 'tunnel', 'h2', ?)").run(at);
+  database.prepare("INSERT INTO ai_app_levels (client_id, source, level, updated_at) VALUES ('c1', 'memos', 'act', ?)").run(at);
+  database.prepare("INSERT INTO ai_tool_exceptions (client_id, tool, allowed, updated_at) VALUES ('c1', 'memos_memo_delete', 0, ?)").run(at);
+  database.prepare("INSERT INTO ai_activity (at, last_at, client_id, client_name, method, outcome, duration_ms) VALUES (?, ?, 'c1', 'Claude', 'tools/call', 'ok', 3)").run(at, at);
+  database.close();
+
+  const upgraded = new SuiteManagerStore(stateDir);
+  const count = (table) => upgraded.database.prepare(`SELECT COUNT(*) AS n FROM ${table}`).get().n;
+  assert.deepEqual([count('ai_clients'), count('ai_app_levels'), count('ai_tool_exceptions'), count('ai_activity')], [2, 1, 1, 1]);
+  assert.deepEqual({ ...upgraded.database.prepare("SELECT default_level, issued_url, instance_id FROM ai_clients WHERE id = 'c1'").get() }, { default_level: 'see', instance_id: null, issued_url: 'https://home.example.net/ai/mcp' });
+  assert.equal(upgraded.database.prepare('PRAGMA foreign_keys').get().foreign_keys, 1);
+  assert.throws(() => upgraded.database.prepare("INSERT INTO ai_clients (id, name, preset, route, token_hash, created_at) VALUES ('c3', 'App', 'app', 'app', 'h3', ?)").run(at), /CHECK/u);
+  upgraded.close();
 });

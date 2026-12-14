@@ -60,7 +60,7 @@ function aiRoutes({ aiConnections, chatGptTunnel, setup }) {
       signIn: SIGN_IN,
       bodyLimit: 4 * 1024,
       handler: async ({ body, params: [clientId], response }) => {
-        aiConnections.updateClient(clientId, await body());
+        await aiConnections.updateClient(clientId, await body());
         await answerStatus(response);
       },
     },
@@ -81,7 +81,7 @@ function aiRoutes({ aiConnections, chatGptTunnel, setup }) {
       bodyLimit: 4 * 1024,
       handler: async ({ body, params: [clientId], response }) => {
         if (!await ownerConfirmed(setup, await body(), response)) return;
-        const { token } = aiConnections.rotateClientToken(clientId);
+        const { token } = await aiConnections.rotateClientToken(clientId);
         jsonResponse(response, 200, { status: await fullStatus(), token });
       },
     },

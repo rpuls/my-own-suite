@@ -582,7 +582,7 @@ test('manifest validation enforces the template grammar', () => {
     'resources.services.example-app.env.SECRET_AS_CONFIG references ${config.adminToken}, which is not a declared non-secret setup field.',
   ]);
   assert.deepEqual(validateAppPackageManifest(withField({ UNKNOWN: '${mailer.host}' })), [
-    'resources.services.example-app.env.UNKNOWN references unknown template namespace "mailer" in ${mailer.host}. Known namespaces: ai, app, config, export, import, oidc, owner, secret, smtp.',
+    'resources.services.example-app.env.UNKNOWN references unknown template namespace "mailer" in ${mailer.host}. Known namespaces: ai, app, config, export, import, mcp, oidc, owner, secret, smtp.',
   ]);
   // The shared SMTP relay resolves at runtime, so it is valid in service env.
   assert.deepEqual(validateAppPackageManifest(withField({
@@ -817,4 +817,31 @@ test('readAppPackageManifest reports all validation details', async () => {
   );
 
   fs.rmSync(packageDir, { recursive: true, force: true });
+});
+
+test('an app is an assistant only by declaring assistant and reading ${mcp.*} in a service environment, from MOS 0.25.0', () => {
+  const assistantManifest = ({ assistant = {}, env = { MCP_URL: '${mcp.url}', MCP_TOKEN: '${mcp.token}' }, minimumMosVersion = '0.25.0', ...rest } = {}) => validManifest({
+    ...(assistant === null ? {} : { assistant }),
+    minimumMosVersion,
+    resources: { services: { 'example-app': { dockerfile: 'Dockerfile', env, internalPort: 8080 } } },
+    ...rest,
+  });
+
+  assert.deepEqual(validateAppPackageManifest(assistantManifest()), []);
+  assert.deepEqual(validateAppPackageManifest(assistantManifest({ assistant: null })), [
+    'resources.services.example-app.env.MCP_URL references ${mcp.url} but the manifest does not declare assistant.',
+    'resources.services.example-app.env.MCP_TOKEN references ${mcp.token} but the manifest does not declare assistant.',
+  ]);
+  assert.deepEqual(validateAppPackageManifest(assistantManifest({ env: { MCP_HOST: '${mcp.host}', MCP_URL: '${mcp.url}' } })), [
+    'resources.services.example-app.env.MCP_HOST references ${mcp.host}; supported mcp keys are enabled, token, url.',
+  ]);
+  assert.deepEqual(validateAppPackageManifest(assistantManifest({ env: { PLAIN: 'yes' } })), [
+    'assistant is declared but no service reads ${mcp.*}, so the app could never reach the suite\'s tools.',
+  ]);
+  assert.deepEqual(validateAppPackageManifest(assistantManifest({ minimumMosVersion: '0.24.0' })), [
+    'assistant requires minimumMosVersion 0.25.0 or later.',
+  ]);
+  assert.ok(validateAppPackageManifest(assistantManifest({ assistant: [] })).includes('assistant must be an object.'));
+  const inWidget = validateAppPackageManifest(assistantManifest({ homepage: { ...validManifest().homepage, widget: { type: 'custom', url: '${mcp.url}' } } }));
+  assert.ok(inWidget.some((error) => error.startsWith('homepage.widget.url must not reference ${mcp.*}')), inWidget.join('\n'));
 });

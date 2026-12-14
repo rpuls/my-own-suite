@@ -283,6 +283,14 @@ the list that keeps "we'll harden it at alpha" from being a sentence nobody wrot
   route deletes the assistant first, which cuts access at once, then stops the tunnel; when that stop
   fails, no assistant is left on the screen to press Remove on again, and the tunnel service has to be
   stopped some other way. A known shortcoming, accepted in 0.24.0. *(Small)*
+- **AL16 — Uninstalling a connected app unplugs it from the apps that use it.** `#387`. A connection writes
+  the provider's values into the consumer's setting rows, a secret among them as a path into the
+  provider's secret folder. Uninstalling the provider deletes that folder and the relationship, but
+  leaves those rows, so every later apply of the consumer fails with `APP_SECRET_UNAVAILABLE`: it
+  cannot be restarted or connected again, reinstalling the provider cannot repair it, and the next
+  platform update's re-apply fails on it. Reproduced on the lab 2026-12-14 with Seafile and
+  ONLYOFFICE; the only way out is uninstalling the consumer. The fix: uninstall deletes each
+  consumer's rows for that connection and re-applies the consumer. *(Small)*
 
 ### Carried in — already tracked above, and alpha gates rather than 1.0 wishes
 

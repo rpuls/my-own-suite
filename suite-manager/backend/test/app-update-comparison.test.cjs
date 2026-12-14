@@ -25,7 +25,7 @@ function appPackage(version, mutate = (manifest) => manifest, source = OFFICIAL_
     name: 'Example',
     resources: { services: { example: { dockerfile: 'Dockerfile', internalPort: 8080, volumes: ['data:/data'] } }, },
     routes: [{ host: 'example', port: 8080, service: 'example' }],
-    setup: { fields: [{ id: 'account', label: 'Account', required: true, secret: false, type: 'text' }] },
+    setup: { fields: [{ id: 'account', label: 'Account', redactedLabel: 'Stored on the server', required: true, secret: false, type: 'text' }] },
     summary: 'Example package.',
     version,
   });

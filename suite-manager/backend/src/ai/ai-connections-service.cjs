@@ -7,6 +7,8 @@ const { CodedError } = require('../../../../shared/coded-error.cjs');
 const { writeSecretFile } = require('../apps/app-package-internals.cjs');
 const { APP_TOKEN_KEY, BUILTIN_SOURCE_ID, OFFERABLE_KINDS } = require('./ai-tool-catalog.cjs');
 const { LEVELS } = require('./ai-store.cjs');
+
+const APP_ROUTE = 'app';
 const { SIGN_IN_META, callMcp } = require('./mcp-upstream.cjs');
 
 const MAX_RESULT_CHARS = 256 * 1024;
@@ -28,6 +30,13 @@ function hashToken(token) {
 
 function newClientToken() {
   return `mos_ai_${crypto.randomBytes(32).toString('base64url')}`;
+}
+
+// Bearer tokens travel in a header, so the address is offered only over HTTPS.
+function mcpUrlOf(suiteAddress) {
+  const address = suiteAddress?.readOrNull?.();
+  if (!address || address.scheme !== 'https') return null;
+  return `https://${address.host}/ai/mcp`;
 }
 
 function textResult(text, isError = false) {
@@ -72,14 +81,17 @@ function reviewStateOf(tool, pins) {
 }
 
 class AiConnectionsService {
-  constructor({ aiStore, appTokens = null, appUrlOf = () => null, catalog, fetchImpl = fetch, now = () => new Date(), secretDir, suiteAddress }) {
+  constructor({ aiStore, appAssistants = null, appTokens = null, appUrlOf = () => null, catalog, fetchImpl = fetch, now = () => new Date(), restartApp = async () => {}, secretDir, store = null, suiteAddress }) {
     this.aiStore = aiStore;
+    this.appAssistants = appAssistants;
     this.appTokens = appTokens;
     this.appUrlOf = appUrlOf;
     this.catalog = catalog;
     this.fetchImpl = fetchImpl;
     this.now = now;
+    this.restartApp = restartApp;
     this.secretDir = secretDir;
+    this.store = store;
     this.suiteAddress = suiteAddress;
     // A change is logged only once the app answers, so changes still running count towards the limit too.
     this.changesRunning = new Map();
@@ -103,11 +115,8 @@ class AiConnectionsService {
     return `${String(base).replace(/\/+$/u, '')}${tokenPage}`;
   }
 
-  // Bearer tokens travel in a header, so the address is offered only over HTTPS.
   mcpUrl() {
-    const address = this.suiteAddress?.readOrNull?.();
-    if (!address || address.scheme !== 'https') return null;
-    return `https://${address.host}/ai/mcp`;
+    return mcpUrlOf(this.suiteAddress);
   }
 
   // A tool seen for the first time is pinned as it is: it came through a
@@ -129,6 +138,13 @@ class AiConnectionsService {
   housekeeping() {
     this.aiStore.pruneActivity(this.now());
     this.aiStore.forgetSourcesOtherThan(this.catalog.keptSources());
+    this.appAssistants?.reconcile();
+  }
+
+  // An app that is an assistant is shown as that app, so each row names the package it belongs to.
+  clients() {
+    const packageIds = new Map((this.store?.getAppInstances() || []).map((instance) => [instance.id, instance.packageId]));
+    return this.aiStore.listClients().map((client) => (client.route === APP_ROUTE ? { ...client, appPackageId: packageIds.get(client.instanceId) ?? null } : client));
   }
 
   async status() {
@@ -156,7 +172,7 @@ class AiConnectionsService {
         })),
       });
     }
-    return { clients: this.aiStore.listClients(), mcpUrl: this.mcpUrl(), sources };
+    return { clients: this.clients(), mcpUrl: this.mcpUrl(), sources };
   }
 
   summary() {
@@ -191,10 +207,15 @@ class AiConnectionsService {
     const token = newClientToken();
     const id = crypto.randomUUID();
     this.aiStore.createClient({ at: this.at(), id, issuedUrl: route === 'direct' ? this.mcpUrl() : null, name, preset, route, tokenHash: hashToken(token) });
-    return { client: this.aiStore.listClients().find((client) => client.id === id), token };
+    return { client: this.clients().find((client) => client.id === id), token };
   }
 
-  updateClient(clientId, { defaultLevel, enabled, name } = {}) {
+  // An app's assistant is named after the app, so a new name is ignored rather than refused.
+  // An app reads its switch through ${mcp.*} at start, so flipping it restarts a running app.
+  async updateClient(clientId, { defaultLevel, enabled, name: requestedName } = {}) {
+    const current = this.aiStore.clientById(clientId);
+    const isApp = current?.route === APP_ROUTE;
+    const name = isApp ? undefined : requestedName;
     if (defaultLevel !== undefined && !LEVELS.includes(defaultLevel)) throw this.invalidLevel();
     const trimmed = name === undefined ? undefined : String(name).trim();
     if (trimmed !== undefined && (!trimmed || trimmed.length > CLIENT_NAME_MAX)) {
@@ -202,16 +223,34 @@ class AiConnectionsService {
     }
     if (enabled !== undefined && typeof enabled !== 'boolean') throw new AiConnectionsError('AI_CLIENT_INVALID', 'Turn the assistant on or off.');
     if (!this.aiStore.updateClient(clientId, { defaultLevel, enabled, name: trimmed })) throw this.unknownClient();
+    if (isApp && enabled !== undefined && enabled !== current.enabled) await this.restartInstalledApp(current.instanceId);
   }
 
-  rotateClientToken(clientId) {
-    if (this.requireClient(clientId).route === 'tunnel') throw new AiConnectionsError('AI_TUNNEL_TOKEN', 'ChatGPT reaches MOS through its tunnel, which holds its own key.', 409);
+  // An app is handed its new token by a restart, so no token is shown for one.
+  async rotateClientToken(clientId) {
+    const client = this.requireClient(clientId);
+    if (client.route === 'tunnel') throw new AiConnectionsError('AI_TUNNEL_TOKEN', 'ChatGPT reaches MOS through its tunnel, which holds its own key.', 409);
+    if (client.route === APP_ROUTE) {
+      this.appAssistants.rotate(this.instanceOf(client.instanceId).packageId);
+      await this.restartInstalledApp(client.instanceId);
+      return { token: null };
+    }
     const token = newClientToken();
     if (!this.aiStore.replaceClientToken({ id: clientId, issuedUrl: this.mcpUrl(), tokenHash: hashToken(token) })) throw this.unknownClient();
     return { token };
   }
 
+  instanceOf(instanceId) {
+    return this.store.getAppInstances().find((candidate) => candidate.id === instanceId);
+  }
+
+  async restartInstalledApp(instanceId) {
+    const instance = this.instanceOf(instanceId);
+    if (instance?.status === 'installed') await this.restartApp(instance.packageId);
+  }
+
   deleteClient(clientId) {
+    if (this.aiStore.clientById(clientId)?.route === APP_ROUTE) throw new AiConnectionsError('AI_APP_CLIENT', 'Uninstall the app to remove it as an assistant.', 409);
     if (!this.aiStore.deleteClient(clientId)) throw this.unknownClient();
   }
 
@@ -448,4 +487,4 @@ class AiConnectionsService {
   }
 }
 
-module.exports = { AiConnectionsError, AiConnectionsService, WRITES_PER_HOUR, hashToken, untrustedResult, withFixedArguments };
+module.exports = { APP_ROUTE, AiConnectionsError, AiConnectionsService, WRITES_PER_HOUR, hashToken, mcpUrlOf, newClientToken, untrustedResult, withFixedArguments };

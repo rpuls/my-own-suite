@@ -34,7 +34,7 @@ function droppedItems(installed, candidate) {
   const keptFields = new Set(setupFieldsOf(candidate).map((field) => field.id));
   const keptVolumes = volumeNamesOf(candidate);
   const dropped = [
-    ...setupFieldsOf(installed).filter((field) => !keptFields.has(field.id)).map((field) => ({ id: field.id, kind: 'setup', label: field.redactedLabel || field.label || field.id })),
+    ...setupFieldsOf(installed).filter((field) => !keptFields.has(field.id)).map((field) => ({ id: field.id, kind: 'setup', label: field.label || field.id })),
     ...[...volumeNamesOf(installed)].filter((name) => !keptVolumes.has(name)).map((name) => ({ id: name, kind: 'volume', label: name })),
   ];
   return dropped.map((item) => {
