@@ -135,7 +135,7 @@ test('the password reaches only the claim: no config row, no projection, no secr
   assert.equal(h.calls.filter(([kind]) => kind === 'apply').at(-1)[1].awaitingAccount, undefined);
   for (const [kind, input] of h.calls) if (kind !== 'claim') assert.ok(!JSON.stringify(input).includes(PASSWORD), `${kind} must not carry the password`);
   assert.ok(!JSON.stringify(h.store.getAppConfig(instance.id)).includes(PASSWORD));
-  assert.ok(!JSON.stringify(h.store.getAppProjections(instance.id)).includes(PASSWORD));
+  assert.ok(!JSON.stringify(h.service.renderedProjections(instance)).includes(PASSWORD));
   for (const file of [...await filesUnder(h.secretDir), ...await filesUnder(path.join(h.root, 'state'))]) {
     assert.ok(!(await fsp.readFile(file)).includes(PASSWORD), `${file} must not hold the password`);
   }

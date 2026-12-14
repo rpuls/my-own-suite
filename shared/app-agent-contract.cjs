@@ -3,13 +3,19 @@
 // a managed update that applied half of itself (`AGENTS.md` rule 7), not a tier
 // to negotiate: every operation that changes a runtime refuses it and names both
 // numbers, and the update preview reports it on the app card.
-const APP_AGENT_CONTRACT_VERSION = 16;
+const APP_AGENT_CONTRACT_VERSION = 17;
 
 // Null for an agent that could not be asked at all: not installed, socket down,
 // or an answer MOS has no vocabulary for. That is a permanent state with its own
 // message, so it is never folded into the version comparison.
 function appAgentContractVersionOf(agentStatus) {
   return Number.isInteger(agentStatus?.contractVersion) ? agentStatus.contractVersion : null;
+}
+
+// The commit the agent runs from, or null when it did not say; unknown is never
+// treated as equal to anything.
+function appAgentPlatformRevisionOf(agentStatus) {
+  return typeof agentStatus?.platformRevision === 'string' && agentStatus.platformRevision ? agentStatus.platformRevision : null;
 }
 
 // Null when the agent is exactly this contract, otherwise the reason it cannot
@@ -29,4 +35,4 @@ function appAgentContractFailure(agentStatus) {
   };
 }
 
-module.exports = { APP_AGENT_CONTRACT_VERSION, appAgentContractFailure, appAgentContractVersionOf };
+module.exports = { APP_AGENT_CONTRACT_VERSION, appAgentContractFailure, appAgentContractVersionOf, appAgentPlatformRevisionOf };

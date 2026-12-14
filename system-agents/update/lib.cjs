@@ -130,6 +130,9 @@ function runNode(paths, scriptPath, args, log) {
   return runStep(paths.repoRoot, what, process.execPath, [scriptPath, ...args]);
 }
 
+// The job record is written by the outgoing agent's worker and read by the next agent, so it states its shape.
+const JOB_RECORD_VERSION = 1;
+
 // The shape of a job that leaves the agent: what the status endpoint reports
 // as the current job and what the worker mirrors into it.
 function summarizeJob(job) {
@@ -141,11 +144,25 @@ function summarizeJob(job) {
     id: job.id,
     logs: Array.isArray(job.logs) ? job.logs.slice(-30) : [],
     output: typeof job.output === 'string' && job.output ? job.output : null,
+    recordVersion: JOB_RECORD_VERSION,
     stage: job.stage || null,
     status: job.status || null,
     target: job.target || null,
     updatedAt: job.updatedAt || null,
   };
+}
+
+// A finished job stored in another shape is rewritten through this one. A job still
+// running belongs to its own worker, which outlives the agent restarts it causes.
+function upgradeJobRecord(paths) {
+  let job;
+  try { job = readJson(paths.currentJobPath); } catch { return false; }
+  // Only a record from before versions is brought up to date; one from a newer MOS is never rewritten as this one.
+  if (!job?.id || job.recordVersion !== undefined || job.status === 'queued' || job.status === 'running') return false;
+  const jobFile = path.join(paths.jobsDir, `${job.id}.json`);
+  if (fs.existsSync(jobFile)) writeJson(jobFile, { ...readJson(jobFile), recordVersion: JOB_RECORD_VERSION });
+  writeJson(paths.currentJobPath, summarizeJob(job));
+  return true;
 }
 
 function currentGitState(repoRoot) {
@@ -489,6 +506,7 @@ async function runApply(paths, { log = () => {}, releaseLookup } = {}) {
 }
 
 module.exports = {
+  JOB_RECORD_VERSION,
   StepFailure,
   buildPaths,
   collectStatus,
@@ -500,6 +518,7 @@ module.exports = {
   shortCommit,
   stageForLog,
   summarizeJob,
+  upgradeJobRecord,
   writeJson,
   writeUpdateTrack,
 };

@@ -4,6 +4,7 @@ import { apiJson } from '../support/api.mjs';
 import { ensureOwnerSession } from '../support/auth.mjs';
 
 const STATUS = '/suite-manager/api/updates/status';
+const PROGRESS = '/suite-manager/api/updates/progress';
 const ACTIVE = new Set(['queued', 'running', 'pending', 'waiting', 'starting']);
 
 async function readStatus(page) {
@@ -31,7 +32,8 @@ async function waitForUpdate(page, minutes) {
 
 export async function platformUpdate(ctx, mode) {
   const { page, env } = ctx;
-  await page.goto(ctx.url('/suite-manager/'), { waitUntil: 'domcontentloaded' });
+  // A run continued from another starts with no session, and an unsigned status read looks like "no update yet".
+  await ensureOwnerSession(page, env, ctx.url('/suite-manager/'));
   let status = mode === 'wait' ? await waitForUpdate(page, 40) : await readStatus(page);
   if (!status) throw new Error('The Updates status could not be read.');
   if (!status.updateAvailable) {
@@ -61,4 +63,17 @@ export async function platformUpdate(ctx, mode) {
     after = await readStatus(page);
     return after?.track?.currentCommit;
   }, { intervals: [5000], message: `The lab should run the commit it updated to (${brief(after)})`, timeout: 180000 }).toBe(target);
+  ctx.recordFact('platform', { updatedFrom: ctx.platformUpdatedFrom, updatedTo: target });
+  await waitForAppsBack(page);
+}
+
+// A platform update is finished when every installed app has been brought onto it.
+async function waitForAppsBack(page) {
+  let apps = null;
+  await expect.poll(async () => {
+    apps = (await apiJson(page, PROGRESS).catch(() => null))?.apps ?? null;
+    return apps?.state;
+  }, { intervals: [5000], message: 'Every app should come back after the platform update', timeout: 30 * 60 * 1000 }).toMatch(/^(done|partial)$/u);
+  const failed = apps.queue.filter((app) => app.state === 'failed').map((app) => app.name);
+  expect(failed, `These apps did not come back after the platform update: ${failed.join(', ')}`).toEqual([]);
 }

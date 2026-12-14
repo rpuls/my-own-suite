@@ -377,7 +377,7 @@ export function UpdatesScreen() {
           ]}
           reveal={finishedJob?.status === 'failed' ? 'on-failure' : 'technical-mode'}
         >
-          <p className="suite-meta">A platform update refreshes MOS services and host agents. Installed apps keep running from their package snapshots; app updates are applied separately from the Apps screen and are not backed up first.</p>
+          <p className="suite-meta">A platform update refreshes MOS services and host agents, then restarts every installed app once so it runs with the new platform's wiring. App versions themselves change only through the Apps screen and are not backed up first.</p>
           {log ? <p className="suite-meta">
             What the last update did on this server, step by step, with the time each step started. Where a step ran a command, the command follows on its own line.
             {finishedJob?.status === 'failed' ? ' The error the update stopped on is at the bottom.' : ''}

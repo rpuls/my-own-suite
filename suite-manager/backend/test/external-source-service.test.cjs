@@ -441,7 +441,7 @@ test('removing a source orphans its installs but never uninstalls them or breaks
       // (external-source-client), which is what ties it back to its source.
       source: { kind: 'external-git', path: 'apps', repository, revision, trust: 'unverified' },
     },
-    operationId: 'op-external', projections: [{ contentJson: '{"services":[]}', digest: 'sha256:compose', kind: 'compose' }], request: { dryRunOnly: true },
+    operationId: 'op-external', request: { dryRunOnly: true },
   });
   store.installAppInstance({
     at: '2026-07-15T10:06:00.000Z',
@@ -451,7 +451,7 @@ test('removing a source orphans its installs but never uninstalls them or breaks
       snapshotPath: '/var/lib/mos/app-packages/immich/installed',
       source: { kind: 'official-git', path: 'apps/immich', repository: 'https://github.com/rpuls/my-own-suite', revision: 'a'.repeat(40), trust: 'mos-reviewed' },
     },
-    operationId: 'op-official', projections: [{ contentJson: '{"services":[]}', digest: 'sha256:compose', kind: 'compose' }], request: { dryRunOnly: true },
+    operationId: 'op-official', request: { dryRunOnly: true },
   });
 
   const result = svc.removeSource(added.id);
@@ -460,11 +460,11 @@ test('removing a source orphans its installs but never uninstalls them or breaks
   assert.equal(result.source.status, 'removed');
 
   // The orphaned install is untouched: still installed, snapshot intact, and its
-  // projections/config remain fully readable and manageable.
+  // config remains fully readable and manageable.
   const orphaned = store.getAppInstanceByPackageId('community-notes');
   assert.equal(orphaned.status, 'installed');
   assert.equal(orphaned.snapshotPath, '/var/lib/mos/app-packages/x-abcdef01-community-notes/installed');
-  assert.equal(store.getAppProjections(orphaned.id).length, 1);
+  assert.deepEqual(store.getAppConfig(orphaned.id), []);
   // The unrelated official install is completely unaffected.
   assert.equal(store.getAppInstanceByPackageId('immich').status, 'installed');
   store.close();

@@ -209,8 +209,10 @@ function unavailableStatus(error, hostPatches) {
 const CHECK_MAX_AGE_MS = 6 * 3_600_000;
 
 class UpdateService {
-  constructor({ agent, backupAgent = null, diagnosticsAgent = null, now = () => Date.now() }) {
+  constructor({ agent, appPackages = null, backupAgent = null, diagnosticsAgent = null, now = () => Date.now() }) {
     this.agent = agent;
+    // The apps a platform update brings onto the new version after it restarts.
+    this.appPackages = appPackages;
     this.now = now;
     this.backupAgent = backupAgent;
     // The read-only agent, for the host's own patch state. The Updates screen
@@ -275,13 +277,15 @@ class UpdateService {
     try {
       summary = await this.agent.summary();
     } catch {
-      return { available: false, destinationLabel: null, job: null, track: { ref: null, type: null } };
+      // The apps coming back are Suite Manager's own work, so they are reported whether or not the update agent answers.
+      return { apps: this.appPackages?.platformReapplyProgress() ?? null, available: false, destinationLabel: null, job: null, track: { ref: null, type: null } };
     }
     const job = normalizeJob(summary?.currentJob);
     const active = job?.status === 'queued' || job?.status === 'running';
     const primary = active ? (await this.backupSummary())?.primaryDestination : null;
     const track = summary?.track || {};
     return {
+      apps: this.appPackages?.platformReapplyProgress() ?? null,
       available: true,
       destinationLabel: typeof primary?.label === 'string' ? primary.label : null,
       job,

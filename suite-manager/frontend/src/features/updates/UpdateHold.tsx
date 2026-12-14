@@ -1,12 +1,14 @@
 import { useEffect, useState, type ReactNode } from 'react';
 
+import { ProgressSteps, type ProgressStep } from '../../components/ProgressSteps';
 import { Icon, ScreenHold, Spinner, Stepper } from '../../components/ui';
 import { buildChanged, servedBuildId } from '../../frontend-build';
 import { postJson } from '../../lib/api';
 import { navigateTo } from '../../lib/navigation';
-import { isRunning, PROGRESS_STEPS, progressStep, UPDATE_STARTED_EVENT, type UpdateJob } from './progress';
+import { isRunning, PROGRESS_STEPS, progressStep, UPDATE_STARTED_EVENT, type UpdateApps, type UpdateJob } from './progress';
 
 type UpdateProgress = {
+  apps: UpdateApps | null;
   available: boolean;
   destinationLabel: string | null;
   job: UpdateJob | null;
@@ -15,12 +17,13 @@ type UpdateProgress = {
 
 type Hold =
   | { phase: 'idle' }
-  | { phase: 'running' | 'reconnecting' | 'done' | 'failed'; progress: UpdateProgress };
+  | { phase: 'running' | 'reconnecting' | 'apps' | 'done' | 'failed'; progress: UpdateProgress };
 
 const IDLE_POLL_MS = 10_000;
 const WATCH_POLL_MS = 3_000;
 const RELOAD_DELAY_MS = 2_500;
 const RESTART_STEP = 3;
+const APPS_STEP = 4;
 
 const STEP_TITLES = ['Backing up your suite', 'Downloading the new version', 'Building the new version of MOS', 'Restarting MOS on the new version'];
 
@@ -35,11 +38,26 @@ async function readProgress(): Promise<UpdateProgress | null> {
   }
 }
 
+const APP_STEPS: Record<UpdateApps['queue'][number]['state'], Pick<ProgressStep, 'detail' | 'status'>> = {
+  done: { detail: 'Back, on the new version of MOS.', status: 'complete' },
+  failed: { detail: 'Did not come back. Its page under Apps says what happened.', status: 'failed' },
+  rebuilding: { detail: 'Restarting, unavailable for a moment.', status: 'running' },
+  skipped: { detail: 'Left as it was.', status: 'skipped' },
+  waiting: { detail: 'Waiting its turn, working as before.', status: 'pending' },
+};
+
+function appSteps({ queue }: UpdateApps): ProgressStep[] {
+  return queue.map((entry) => ({ id: entry.name, label: entry.name, ...APP_STEPS[entry.state], ...(entry.reason ? { detail: entry.reason } : {}) }));
+}
+
 // An unanswered poll while holding is MOS restarting under the update, not the update ending.
+// The apps phase is read from every poll, so a page reloaded onto the new version rejoins it.
 function nextHold(current: Hold, progress: UpdateProgress | null): Hold {
   const holding = current.phase === 'running' || current.phase === 'reconnecting';
   if (!progress) return holding ? { ...current, phase: 'reconnecting' } : current;
   if (isRunning(progress.job)) return { phase: 'running', progress };
+  if (progress.apps?.state === 'running') return { phase: 'apps', progress };
+  if (current.phase === 'apps') return { phase: progress.job?.status === 'failed' ? 'failed' : 'done', progress };
   if (!holding || progress.job?.id !== current.progress.job?.id) return holding ? { phase: 'idle' } : current;
   if (progress.job?.status === 'succeeded') return { phase: 'done', progress };
   if (progress.job?.status === 'failed') return { phase: 'failed', progress };
@@ -155,6 +173,15 @@ export function UpdateHold() {
       <div className="suite-hold-actions">
         <button className="mos-btn mos-btn-primary" onClick={() => { setHold({ phase: 'idle' }); navigateTo('/suite-manager/updates'); }} type="button">Back to Suite Manager</button>
       </div>
+    </ScreenHold>;
+  }
+
+  if (hold.phase === 'apps' && progress.apps) {
+    return <ScreenHold label="MOS is bringing your apps onto the new version">
+      <HoldHead icon={<Spinner reason="apps" />} subtitle={targetOf(progress)} title="Bringing your apps onto the new version" />
+      <Stepper currentStepIndex={APPS_STEP} reason="apps" steps={PROGRESS_STEPS} working />
+      <p className="suite-hold-copy">Each app restarts once so it runs with the new platform's wiring, one after another. An app is unavailable only while its turn lasts.</p>
+      <ProgressSteps error="" errorTitle="" steps={appSteps(progress.apps)} />
     </ScreenHold>;
   }
 

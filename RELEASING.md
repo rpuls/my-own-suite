@@ -109,7 +109,25 @@ everything that can be automated happens when the tag is pushed.
 
 1. Ensure `staging` is green (CI passing), contains the batch you want to release, and
    has nothing uncommitted.
-2. From `staging`, prepare the release:
+2. Rehearse the upgrade on the lab. Install the lab from the previous release's published
+   image (it is then at first-run; `reset` needs nothing), wait for the host patching
+   that a fresh install runs within its first hour (it restarts every service, which fails
+   a run in progress), switch its update track to `staging` under Updates (the release
+   goes out from `staging`, and the Updates screen offers `stable`, `main` and `staging`),
+   then run:
+
+   ```bash
+   npm run e2e -- @upgrade
+   ```
+
+   Name a subset of apps comma-separated (`@upgrade immich,paperless-ngx,seafile`).
+   It installs and uses every app on the old release, updates the platform to your commit,
+   and checks that each app still finds its data and its sign-in. Push the release branch
+   while it runs, and come back when it has passed. `release:prepare` refuses without a
+   passed run from the previous release to this code, and a change to the code that
+   upgraded servers must open (the list is in `AGENTS.md`, rule 10) after that run makes it
+   stale.
+3. From `staging`, prepare the release:
 
    ```bash
    npm run release:prepare -- X.Y.Z
@@ -120,13 +138,14 @@ everything that can be automated happens when the tag is pushed.
    `## [X.Y.Z]` section, and then runs the release gate against what it just wrote. It
    refuses to leave a prepared-but-invalid tree behind, and it refuses to start from a
    dirty working tree so that unrelated work cannot ride along in the release commit.
-   It does not commit, so review the diff.
-3. Commit the prepared files, open the PR into `main`, and merge it with a **merge commit**.
-4. Optional, and worth it when the image build or the pipeline itself changed: go to
+   It writes the accepted run into `releases/stable.json` as `upgradeProof`. It does not
+   commit, so review the diff.
+4. Commit the prepared files, open the PR into `main`, and merge it with a **merge commit**.
+5. Optional, and worth it when the image build or the pipeline itself changed: go to
    **Actions → Release → Run workflow** on `main`. That runs the same gate and the same
    image build, uploads to `dry-run/` in the bucket, and stops before publishing. It
    rehearses the part of a release a moved tag cannot undo.
-5. Tag and push:
+6. Tag and push:
 
    ```bash
    git tag vX.Y.Z
@@ -158,7 +177,9 @@ Any failing step means no release is published. Fix forward and move the tag.
 - **`--release vX.Y.Z`** — the gate a published release must pass. Every warning becomes a
   failure, and it additionally checks that the tag matches `VERSION`, that
   `releases/stable.json` points at the right notes URL and carries a valid timestamp, and
-  that nothing is stranded under `## [Unreleased]`.
+  that nothing is stranded under `## [Unreleased]`, and that `upgradeProof` names a passed
+  `@upgrade` run from the previous release to this code with no change to the upgrade
+  surface since (or a skip with its reason).
 
 Both `release:prepare` and the pipeline run the second form. That is deliberate: there is
 one definition of "ready to release" and no way for local and CI to disagree about it.
@@ -206,7 +227,10 @@ Use for urgent production-impacting issues.
    - `hotfix/vX.Y.(Z+1)`
 2. Apply minimal fix.
 3. Update changelog with hotfix entry.
-4. Tag and release `vX.Y.(Z+1)`.
+4. Tag and release `vX.Y.(Z+1)`. A hotfix that cannot wait for the `@upgrade` rehearsal
+   prepares with `npm run release:prepare -- X.Y.Z --without-upgrade-proof "<reason>"`. The
+   reason is mandatory, goes into `releases/stable.json` and the release notes, and is
+   printed by the gate. It is the only way past the rehearsal, never a way to save time.
 5. Merge hotfix back into `main`.
 
 ## The published image

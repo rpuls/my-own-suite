@@ -7,7 +7,7 @@ const path = require('node:path');
 const { spawn, spawnSync } = require('node:child_process');
 
 const { readBody, respond, serveOnSocket } = require('../lib/agent-server.cjs');
-const { buildPaths, collectStatus, readJson, readLastStatus, repoRootFrom, resolveTrack, summarizeJob, writeJson, writeUpdateTrack } = require('./lib.cjs');
+const { JOB_RECORD_VERSION, buildPaths, collectStatus, readJson, readLastStatus, repoRootFrom, resolveTrack, summarizeJob, upgradeJobRecord, writeJson, writeUpdateTrack } = require('./lib.cjs');
 const { BackupAgentClient } = require('../../suite-manager/backend/src/backups/backup-agent-client.cjs');
 const { readSigningPublicKey, verifyCatalogSignature } = require('../../suite-manager/backend/src/apps/catalog-signature.cjs');
 const { hostHeldPackages, validateAdvisoryIndex } = require('../../suite-manager/backend/src/apps/package-contracts.cjs');
@@ -98,6 +98,7 @@ function createJob(payload) {
     initiator: typeof payload?.initiator === 'string' ? payload.initiator.slice(0, 120) : 'owner',
     kind: 'apply',
     logs: [],
+    recordVersion: JOB_RECORD_VERSION,
     stage: 'queued',
     status: 'queued',
     target: 'latest',
@@ -221,6 +222,7 @@ function statusPayload(currentJob, updaterStatus) {
 }
 
 fs.mkdirSync(paths.jobsDir, { recursive: true });
+upgradeJobRecord(paths);
 
 const server = http.createServer(async (request, response) => {
   const url = new URL(request.url || '/', 'http://localhost');

@@ -25,8 +25,10 @@ export function createContext({ browser, page, plan, runId }) {
     backups: carried.backups || [],
     browser,
     env,
+    facts: {},
     homeUrl: carried.homeUrl || env.baseURL,
     homepageCheckpoint: carried.homepageCheckpoint || null,
+    labDrive: carried.labDrive || null,
     page,
     plan,
     recoveryKey: carried.recoveryKey || null,
@@ -46,10 +48,17 @@ export function createContext({ browser, page, plan, runId }) {
       return new URL(pathname, `${ctx.homeUrl}/`).toString();
     },
 
+    // A fact a later reader needs from the run itself, such as which commits a platform
+    // update moved between; the reporter copies them into summary.json.
+    recordFact(name, value) {
+      ctx.facts[name] = value;
+    },
+
     save() {
-      const { appState, backups, homeUrl, homepageCheckpoint, recoveryKey, shots } = ctx;
+      const { appState, backups, facts, homeUrl, homepageCheckpoint, labDrive, recoveryKey, shots } = ctx;
       fs.mkdirSync(resultsDir, { recursive: true });
-      fs.writeFileSync(path.join(resultsDir, 'state.json'), `${JSON.stringify({ appState, backups, homeUrl, homepageCheckpoint, recoveryKey, shots }, null, 2)}\n`);
+      fs.writeFileSync(path.join(resultsDir, 'facts.json'), `${JSON.stringify(facts, null, 2)}\n`);
+      fs.writeFileSync(path.join(resultsDir, 'state.json'), `${JSON.stringify({ appState, backups, homeUrl, homepageCheckpoint, labDrive, recoveryKey, shots }, null, 2)}\n`);
     },
   };
   return ctx;

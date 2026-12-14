@@ -37,6 +37,7 @@ const { AppPackageService } = require('../../suite-manager/backend/src/apps/app-
 const { HomepageAgentClient } = require('../../suite-manager/backend/src/homepage/homepage-agent-client.cjs');
 const { HomepageService } = require('../../suite-manager/backend/src/homepage/homepage-service.cjs');
 const { BACKUPS_DIR, STORAGE_MOUNT_ROOT, STORAGE_REGISTRY_FILENAME } = require('../../shared/storage-contract.cjs');
+const { StorageRecordError } = require('../lib/storage-registry.cjs');
 const { collectPackageFiles, verifySnapshotIdentity } = require('../../suite-manager/backend/src/apps/package-contracts.cjs');
 const { readAppPackageManifest } = require('../../suite-manager/backend/src/apps/package-manifest.cjs');
 const { SuiteManagerStore } = require('../../suite-manager/backend/src/state/suite-manager-store.cjs');
@@ -914,7 +915,13 @@ if (require.main === module && process.argv[2] === '--worker') {
   // A worker that died with the machine never cleared the file the busy page reads.
   if (!isActive(reconcileCurrentJob())) progressPublisher.clear();
   sweepInterruptedErases();
-  carryOver.atStart();
+  try {
+    carryOver.atStart();
+  } catch (error) {
+    // The agent has to stay up to say why: every request that needs the record refuses by name.
+    if (!(error instanceof StorageRecordError)) throw error;
+    logLine(error.message);
+  }
 
   const server = http.createServer(async (request, response) => {
     try {

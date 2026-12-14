@@ -10,7 +10,7 @@ import { runOnLab } from '../support/lab-shell.mjs';
 import { installedPackages } from '../support/packages.mjs';
 import { exportDiagnosticsBundle } from './diagnostics.mjs';
 
-const { BACKUPS_DIR } = createRequire(import.meta.url)('../../../shared/storage-contract.cjs');
+const { BACKUPS_DIR, STORAGE_MOUNT_ROOT } = createRequire(import.meta.url)('../../../shared/storage-contract.cjs');
 
 const quoted = (value) => `'${String(value).replaceAll("'", "'\\''")}'`;
 
@@ -18,15 +18,21 @@ const quoted = (value) => `'${String(value).replaceAll("'", "'\\''")}'`;
 // per line, so none of them is ever a command line. It prints each surface and its hits as
 // "surface<TAB>hits<TAB>where", never what matched.
 // The file search splits on NUL (-z): a large binary read as one -a line held 2 GB on a full lab.
-function searchScript({ skipDirNames = [], skipPaths = [] } = {}) {
-  const excludeDirs = ['proc', 'sys', 'dev', ...skipDirNames].map((name) => `--exclude-dir=${quoted(name)}`).join(' ');
+// Drives under the storage root are the owner's and are never read, except the one this run made.
+// A search cut short (a signal, exit 128 and up) is a finding of its own, never a pass.
+function searchScript({ labDrive = null, skipDirNames = [], skipPaths = [] } = {}) {
+  const excludeDirs = ['proc', 'sys', 'dev', path.posix.basename(STORAGE_MOUNT_ROOT), ...skipDirNames].map((name) => `--exclude-dir=${quoted(name)}`).join(' ');
+  const roots = ['/', ...(labDrive ? [`${STORAGE_MOUNT_ROOT}/${labDrive}`] : [])].map(quoted).join(' ');
   const dropPaths = skipPaths.length ? ` | grep -vF ${skipPaths.map((prefix) => `-e ${quoted(`${prefix}/`)}`).join(' ')}` : '';
   return [
     'set -u',
     'mapfile -t canaries',
     "patterns() { printf '%s\\n' \"${canaries[@]}\"; }",
     'hits() { grep -caF -f <(patterns) || true; }',
-    `files=$(grep -rlazF -f <(patterns) ${excludeDirs} / 2>/dev/null${dropPaths} | head -n 20 | paste -sd ',')`,
+    'found=$(mktemp)',
+    `grep -rlazF -f <(patterns) ${excludeDirs} ${roots} > "$found" 2>/dev/null; searched=$?`,
+    "if [ \"$searched\" -ge 128 ]; then printf 'file search\\t1\\tcut short (exit %s)\\n' \"$searched\"; fi",
+    `files=$(cat "$found"${dropPaths} | head -n 20 | paste -sd ','); rm -f "$found"`,
     "printf 'files\\t%s\\t%s\\n' \"$(printf '%s' \"$files\" | tr ',' '\\n' | grep -c . || true)\" \"$files\"",
     "printf 'docker inspect\\t%s\\t\\n' \"$(docker inspect $(docker ps -aq) 2>/dev/null | hits)\"",
     "printf 'process environments\\t%s\\t\\n' \"$(for f in /proc/[0-9]*/environ; do cat \"$f\" 2>/dev/null; echo; done | tr '\\0' '\\n' | hits)\"",
@@ -40,7 +46,7 @@ const runOutput = (shell) => (shell?.target === 'local' ? [path.join(e2eRoot, 'r
 
 // Searches the server and the diagnostics export for `passwords` ({ app, value } each); any hit fails.
 async function expectNowhere(ctx, passwords, { skipDirNames = [] } = {}) {
-  const script = searchScript({ skipDirNames, skipPaths: runOutput(ctx.env.labShell) });
+  const script = searchScript({ labDrive: ctx.labDrive, skipDirNames, skipPaths: runOutput(ctx.env.labShell) });
   const report = await test.step('search the server for the passwords', () => runOnLab(ctx.env.labShell, script, { input: `${passwords.map((item) => item.value).join('\n')}\n` }));
   const found = report.trim().split('\n').map((line) => line.split('\t')).filter(([, count]) => Number(count) > 0);
   const bundle = await test.step('export the diagnostics file', () => exportDiagnosticsBundle(ctx.page, ctx.url('/')));

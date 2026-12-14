@@ -16,11 +16,6 @@ function issuerOf(address) {
   return `${address.scheme === 'https' ? 'https' : 'http'}://${address.host}${OIDC_PATH}`;
 }
 
-function routeHostsOf(store, instanceId) {
-  const caddy = store.getAppProjections(instanceId).find((projection) => projection.kind === 'caddy')?.content;
-  return (Array.isArray(caddy?.routes) ? caddy.routes : []).map((route) => route.host).filter(Boolean);
-}
-
 // Every name the app answers on: its route hosts under the recorded base and,
 // while there is one, the Easy Door base the agent serves them on as well.
 function appOrigins({ address, easyDoorBase, routeHosts }) {
@@ -68,9 +63,9 @@ class OidcClients {
     return this.manifests.get(cacheKey);
   }
 
-  declaredOidc(instance) {
+  declaredOidc(instance, manifest = null) {
     try {
-      const oidc = this.manifestOf(instance).oidc;
+      const { oidc } = manifest || this.manifestOf(instance);
       return oidc && typeof oidc === 'object' ? oidc : null;
     } catch {
       return null;
@@ -78,8 +73,9 @@ class OidcClients {
   }
 
   // External packages never gain the owner's identity by declaring it: the owner turns it on.
-  enabled(instance) {
-    if (!instance || instance.status === 'disabled' || !this.declaredOidc(instance)) return false;
+  // A stopped app keeps the choice, so starting it renders its sign-in again; find() refuses it meanwhile.
+  enabled(instance, manifest = null) {
+    if (!instance || !this.declaredOidc(instance, manifest)) return false;
     const chosen = this.store.getAppSignIn(instance.id);
     return chosen === null ? !parseNamespacedPackageId(instance.packageId).namespaced : chosen;
   }
@@ -90,12 +86,12 @@ class OidcClients {
     return readSecretValue(this.secretDir, target);
   }
 
-  // An app whose sign-in is off keeps no way back in: no live grant or token, and a new secret next time.
+  // An app whose sign-in is off, or that is stopped or gone, keeps no way back in:
+  // no live grant or token, and a new secret next time. A reinstall reuses the client id.
   revoke(packageId) {
-    const instance = this.store.getAppInstanceByPackageId(packageId);
-    if (!instance) return;
-    fs.rmSync(secretFilePath(this.secretDir, instance.id, CLIENT_SECRET_KEY), { force: true });
     this.forgetClient(packageId);
+    const instance = this.store.getAppInstanceByPackageId(packageId);
+    if (instance) fs.rmSync(secretFilePath(this.secretDir, instance.id, CLIENT_SECRET_KEY), { force: true });
   }
 
   requiresPkce(clientId) {
@@ -104,20 +100,21 @@ class OidcClients {
 
   find(clientId) {
     const instance = this.store.getAppInstanceByPackageId(clientId);
-    if (!this.enabled(instance)) return null;
+    if (instance?.status === 'disabled' || !this.enabled(instance)) return null;
     return clientMetadata({
       clientId: instance.packageId,
       clientName: this.manifestOf(instance).name || instance.packageId,
       clientSecret: this.clientSecretOf(instance),
       oidc: this.declaredOidc(instance),
-      origins: appOrigins({ address: this.suiteAddress.read(), easyDoorBase: this.easyDoorBase(), routeHosts: routeHostsOf(this.store, instance.id) }),
+      origins: appOrigins({ address: this.suiteAddress.read(), easyDoorBase: this.easyDoorBase(), routeHosts: this.appPackages.projectedRouteHostsOf(instance) }),
     });
   }
 
-  // The ${oidc.*} values for one app's runtime: all of them, or none.
-  templateValues(packageId) {
+  // The ${oidc.*} values for one app's runtime: all of them, or none. An update names
+  // the manifest it moves to, since the instance still points at the installed one.
+  templateValues(packageId, { manifest = null } = {}) {
     const instance = this.store.getAppInstanceByPackageId(packageId);
-    if (!this.enabled(instance)) return new Map();
+    if (!this.enabled(instance, manifest)) return new Map();
     const issuer = this.issuer();
     return new Map([
       ...Object.entries(ENDPOINT_PATHS).map(([key, endpoint]) => [key, `${issuer}${endpoint}`]),

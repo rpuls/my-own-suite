@@ -131,7 +131,7 @@ export const NAMED_PATHS = {
     apps: true,
     describe: "Upgrade insurance on a lab installed from the last release: every catalog app (or the listed ones) is installed and used there, the platform is updated, each app is updated if it is offered one, and each app's own check must find its data and its sign-in; then each new password, each app's AI tools and the diagnostics file are checked, and the install passwords must be gone from the server.",
     build: (apps, catalog = []) => [
-      'reset', 'owner', ...each('install', apps), 'connect', ...each('app', apps), 'platform-update:wait',
+      'reset', 'owner', 'drive', ...each('install', apps), 'connect', ...each('app', apps), 'platform-update:wait',
       ...each('update-offered', apps), ...each('verify', apps),
       ...each('password', withAccount(apps, catalog)), ...each('ai', offeringAi(apps, catalog)), 'diagnostics', 'install-leaks',
       'routes', 'network',

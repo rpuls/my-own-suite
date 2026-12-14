@@ -83,6 +83,11 @@ async function withServer(fn, options = {}) {
   }
 }
 
+function renderedContent(appPackages, packageId, kind) {
+  const instance = appPackages.store.getAppInstanceByPackageId(packageId);
+  return appPackages.renderedProjections(instance).find((projection) => projection.kind === kind).content;
+}
+
 function hostRequest(baseUrl, requestPath, { body = '', headers = {}, method = 'GET' } = {}) {
   return new Promise((resolve, reject) => {
     const url = new URL(baseUrl);
@@ -309,7 +314,7 @@ test('App package catalog API requires authentication and exposes safe manifest 
 
 test('App package install API creates a logical instance with dry-run projections', async () => {
   const stirlingPort = loopbackPortFor('stirling-pdf');
-  await withServer(async (baseUrl) => {
+  await withServer(async (baseUrl, { appPackages }) => {
     const denied = await hostRequest(baseUrl, '/suite-manager/api/apps/packages/stirling-pdf/install', {
       body: STIRLING_BODY,
       headers: { Host: 'home.test' },
@@ -338,8 +343,8 @@ test('App package install API creates a logical instance with dry-run projection
     const stirling = packages.json().packages.find((entry) => entry.id === 'stirling-pdf');
     assert.equal(stirling.installStatus, 'installed');
     assert.equal(stirling.instance.packageId, 'stirling-pdf');
-    assert.equal(stirling.instance.projections.find((projection) => projection.kind === 'caddy').content.routes[0].reverseProxy, `127.0.0.1:${stirlingPort}`);
-    assert.equal(stirling.instance.projections.find((projection) => projection.kind === 'health').content.target, `http://127.0.0.1:${stirlingPort}/api/v1/info/status`);
+    assert.equal(renderedContent(appPackages, 'stirling-pdf', 'caddy').routes[0].reverseProxy, `127.0.0.1:${stirlingPort}`);
+    assert.equal(renderedContent(appPackages, 'stirling-pdf', 'health').target, `http://127.0.0.1:${stirlingPort}/api/v1/info/status`);
   }, { homeHost: 'home.test' });
 });
 
@@ -397,7 +402,7 @@ test('Vaultwarden install generates a redacted secret and materializes it only f
     },
   };
 
-  await withServer(async (baseUrl) => {
+  await withServer(async (baseUrl, { appPackages }) => {
     const cookie = await createOwner(baseUrl, 'home.test', { secure: true });
     const installed = await hostRequest(baseUrl, '/suite-manager/api/apps/packages/vaultwarden/install', {
       headers: { Cookie: cookie, Host: 'home.test' },
@@ -405,7 +410,7 @@ test('Vaultwarden install generates a redacted secret and materializes it only f
     });
     const instance = installed.json().instance;
     const secretConfig = instance.config.find((item) => item.key === 'adminToken');
-    const compose = instance.projections.find((projection) => projection.kind === 'compose').content;
+    const compose = renderedContent(appPackages, 'vaultwarden', 'compose');
 
     assert.equal(installed.status, 200);
     assert.equal(instance.packageId, 'vaultwarden');
@@ -647,7 +652,7 @@ test('Radicale install stores user-supplied credentials with secret redaction an
     },
   };
 
-  await withServer(async (baseUrl) => {
+  await withServer(async (baseUrl, { appPackages }) => {
     const cookie = await createOwner(baseUrl, 'home.test', { secure: true });
     const missing = await hostRequest(baseUrl, '/suite-manager/api/apps/packages/radicale/install', {
       body: JSON.stringify({ config: { adminUsername: 'admin' } }),
@@ -666,9 +671,9 @@ test('Radicale install stores user-supplied credentials with secret redaction an
     const instance = installed.json().instance;
     const username = instance.config.find((item) => item.key === 'adminUsername');
     const tokenConfig = instance.config.find((item) => item.key === 'icalToken');
-    const compose = instance.projections.find((projection) => projection.kind === 'compose').content;
-    const caddy = instance.projections.find((projection) => projection.kind === 'caddy').content;
-    const homepage = instance.projections.find((projection) => projection.kind === 'homepage').content;
+    const compose = renderedContent(appPackages, 'radicale', 'compose');
+    const caddy = renderedContent(appPackages, 'radicale', 'caddy');
+    const homepage = renderedContent(appPackages, 'radicale', 'homepage');
 
     assert.equal(installed.status, 200);
     assert.equal(instance.packageId, 'radicale');
@@ -721,7 +726,7 @@ test('Seafile install renders multi-service projections with internal services u
     },
   };
 
-  await withServer(async (baseUrl) => {
+  await withServer(async (baseUrl, { appPackages }) => {
     const cookie = await createOwner(baseUrl);
     const installed = await hostRequest(baseUrl, '/suite-manager/api/apps/packages/seafile/install', {
       body: JSON.stringify({ config: { adminEmail: 'owner@example.com', adminPassword: 'seafile-admin-pass' } }),
@@ -729,9 +734,9 @@ test('Seafile install renders multi-service projections with internal services u
       method: 'POST',
     });
     const instance = installed.json().instance;
-    const compose = instance.projections.find((projection) => projection.kind === 'compose').content;
-    const caddy = instance.projections.find((projection) => projection.kind === 'caddy').content;
-    const health = instance.projections.find((projection) => projection.kind === 'health').content;
+    const compose = renderedContent(appPackages, 'seafile', 'compose');
+    const caddy = renderedContent(appPackages, 'seafile', 'caddy');
+    const health = renderedContent(appPackages, 'seafile', 'health');
 
     assert.equal(installed.status, 200);
     assert.equal(instance.packageId, 'seafile');
@@ -1063,7 +1068,7 @@ test('app lifecycle stop, start, restart, and uninstall remove app state, data, 
     assert.equal(disabled.json().instance.projections.find((item) => item.kind === 'caddy').status, 'applied');
     assert.equal(disabled.json().instance.projections.find((item) => item.kind === 'homepage').status, 'applied');
     assert.deepEqual(appCalls.map((call) => call[0]), ['apply', 'stop']);
-    assert.deepEqual(appCalls[1], ['stop', { packageId: 'vaultwarden', services: ['vaultwarden'] }]);
+    assert.deepEqual(appCalls[1], ['stop', { packageId: 'vaultwarden' }]);
     assert.equal(homepageCalls.some((call) => call[0] === 'removeLink' && call[1].id === instanceId), false);
 
     const enabled = await hostRequest(baseUrl, '/suite-manager/api/apps/packages/vaultwarden/enable', {
@@ -1096,9 +1101,9 @@ test('app lifecycle stop, start, restart, and uninstall remove app state, data, 
     const remove = appCalls.at(-1)[1];
     // The instance and the outgoing revision name everything the uninstall has
     // to reclaim, so both travel with every removal.
-    assert.deepEqual(Object.keys(remove).sort(), ['installedSourceRevision', 'instanceId', 'packageId', 'services', 'volumes']);
+    assert.deepEqual(Object.keys(remove).sort(), ['installedSourceRevision', 'instanceId', 'packageId']);
     assert.equal(remove.instanceId, instanceId);
-    assert.deepEqual([remove.packageId, remove.services, remove.volumes], ['vaultwarden', ['vaultwarden'], ['data']]);
+    assert.equal(remove.packageId, 'vaultwarden');
     assert.equal(homepageCalls.some((call) => call[0] === 'removeLink' && call[1].id === instanceId), true);
     assert.doesNotMatch(JSON.stringify(appCalls), /rmi/u);
 

@@ -182,7 +182,7 @@ test('an external package installs through the shared snapshot pipeline under it
   assert.deepEqual(calls.map((call) => [call.candidatePath, call.packageId]), [[candidate.packageDir, 'x-abcdef01-community-notes']]);
 
   // Runtime identity is namespaced, so it cannot collide with an official package.
-  const compose = store.getAppProjections(installed.id).find((projection) => projection.kind === 'compose');
+  const compose = service.renderedProjections(installed).find((projection) => projection.kind === 'compose');
   assert.deepEqual(compose.content.services.map((item) => item.build.context), ['apps/x-abcdef01-community-notes']);
 
   const listed = service.listPackages().find((item) => item.id === 'x-abcdef01-community-notes');
@@ -442,7 +442,7 @@ test('an external package asking for an official app web address is served under
     store,
   });
   await service.installPackage('stirling-pdf', STIRLING_SETUP);
-  const installedHost = store.getAppProjections(store.getAppInstanceByPackageId('stirling-pdf').id)
+  const installedHost = service.renderedProjections(store.getAppInstanceByPackageId('stirling-pdf'))
     .find((projection) => projection.kind === 'caddy').content.routes[0].host;
   const candidate = await externalCandidate(root, { routes: [{ host: installedHost, port: 8080, service: 'notes' }] });
 
@@ -451,7 +451,7 @@ test('an external package asking for an official app web address is served under
   // are placed under `ext-`, which no official app may use.
   await service.installExternalPackage({ candidate });
 
-  const hostFor = (packageId) => store.getAppProjections(store.getAppInstanceByPackageId(packageId).id)
+  const hostFor = (packageId) => service.renderedProjections(store.getAppInstanceByPackageId(packageId))
     .find((projection) => projection.kind === 'caddy').content.routes[0].host;
   assert.equal(hostFor('x-abcdef01-community-notes'), `ext-${installedHost}`);
   assert.equal(hostFor('stirling-pdf'), installedHost);
@@ -1017,7 +1017,7 @@ test('lifecycle operations are refused while an update transaction holds the app
   const comparison = await service.preparePackageUpdate('x-abcdef01-community-notes');
 
   const update = service.stagePackageUpdate('x-abcdef01-community-notes', { confirmationToken: comparison.confirmationToken }, requestContext().publicUrlFor('notes'));
-  // A restart mid-update would re-apply the old stored projections over the
+  // A restart mid-update would re-apply the old runtime over the
   // candidate runtime; an uninstall would delete the instance row out from
   // under the transaction. They hold the same per-app key as the update, so
   // they are refused instead of interleaved.
@@ -1183,9 +1183,9 @@ test('updating an integration consumer keeps its integration env and reconciles 
   });
   const seafile = store.getAppInstanceByPackageId('seafile');
   const envReference = '${config.integrationDocumentEditorOnlyofficeApijsUrl}';
-  const composeEnv = (projections) => projections.find((projection) => projection.kind === 'compose')
+  const composeEnv = () => service.renderedProjections(store.getAppInstanceByPackageId('seafile')).find((projection) => projection.kind === 'compose')
     .content.services.find((item) => item.id === 'seafile').environment;
-  assert.equal(composeEnv(store.getAppProjections(seafile.id)).ONLYOFFICE_APIJS_URL, envReference);
+  assert.equal(composeEnv().ONLYOFFICE_APIJS_URL, envReference);
 
   const comparison = await service.preparePackageUpdate('seafile');
   const result = await service.stagePackageUpdate('seafile', { confirmationToken: comparison.confirmationToken }, {
@@ -1200,9 +1200,9 @@ test('updating an integration consumer keeps its integration env and reconciles 
   const activatedEnv = activate.candidate.compose.services.find((item) => item.id === 'seafile').environment;
   assert.match(String(activatedEnv.ONLYOFFICE_APIJS_URL), /onlyoffice\.example\.test/u);
   assert.equal(activatedEnv.ONLYOFFICE_FORCE_SAVE, 'true');
-  // The committed projections still render the env as config references, so
-  // any later restart re-applies it.
-  assert.equal(composeEnv(store.getAppProjections(seafile.id)).ONLYOFFICE_APIJS_URL, envReference);
+  // The render still holds the env as config references, so any later restart
+  // applies it.
+  assert.equal(composeEnv().ONLYOFFICE_APIJS_URL, envReference);
   // The relationship was reconciled after the commit against the new runtime,
   // not before it against the old one.
   assert.equal(store.getAppIntegrations()[0].status, 'active');
@@ -1353,7 +1353,8 @@ test('a crash between snapshot promotion and the durable commit is committed by 
   });
   await service.installPackage('stirling-pdf', STIRLING_SETUP);
   const installed = store.getAppInstanceByPackageId('stirling-pdf');
-  store.applyAppProjection({ at: new Date().toISOString(), instanceId: installed.id, kind: 'homepage', operationId: 'homepage-applied' });
+  const homepageDigest = service.renderedProjections(installed).find((projection) => projection.kind === 'homepage').digest;
+  store.applyAppProjections({ applied: [{ digest: homepageDigest, kind: 'homepage' }], at: new Date().toISOString(), instanceId: installed.id, operationId: 'homepage-applied' });
   const comparison = await service.preparePackageUpdate('stirling-pdf');
 
   // Suite Manager "dies" at the durable commit: the promote has happened on
@@ -1396,8 +1397,8 @@ test('a crash between snapshot promotion and the durable commit is committed by 
 });
 
 // The M1 pin: rollback-required is an action, not a badge. The recovery action
-// rebuilds the candidate runtime from what the failed operation stashed, asks
-// the agent to restore the recorded runtime, and reopens the road to a retry.
+// renders the candidate runtime from the candidate the agent staged, asks the
+// agent to restore the recorded runtime, and reopens the road to a retry.
 test('the recovery action restores the recorded runtime after a failed rollback', async () => {
   const root = await tempStateDir();
   const candidateDir = path.join(root, 'candidate');
@@ -1410,6 +1411,8 @@ test('the recovery action restores the recorded runtime after a failed rollback'
   const candidateDigest = digestAppPackage(candidateDir);
   const source = { kind: 'official-git', path: 'apps/stirling-pdf', repository: 'https://github.com/rpuls/my-own-suite', revision: 'c'.repeat(40), trust: 'mos-reviewed' };
   const calls = [];
+  const instanceRoot = path.join(root, 'instance');
+  const stagedDir = path.join(instanceRoot, 'candidate');
   let promoteAttempts = 0;
   let rollbackAttempts = 0;
   const agent = {
@@ -1433,8 +1436,16 @@ test('the recovery action restores the recorded runtime after a failed rollback'
       }
       return { status: 'installed-restored' };
     },
-    async snapshotPackage(input) { return snapshotResult(input); },
-    async stagePackageUpdate() { return { snapshotPath: '/state/candidate', status: 'staged' }; },
+    async snapshotPackage(input) {
+      const installedDir = path.join(instanceRoot, 'installed');
+      await fsp.cp(path.join(v2AppsDir, input.packageId), installedDir, { recursive: true });
+      return { snapshotPath: installedDir };
+    },
+    async stagePackageUpdate() {
+      await fsp.rm(stagedDir, { force: true, recursive: true });
+      await fsp.cp(candidateDir, stagedDir, { recursive: true });
+      return { snapshotPath: stagedDir, status: 'staged' };
+    },
     async status() { return agentStatus(); },
   };
   const store = new SuiteManagerStore(path.join(root, 'state'));
@@ -1477,14 +1488,20 @@ test('the recovery action restores the recorded runtime after a failed rollback'
   assert.deepEqual(await service.recoverInterruptedUpdates(), []);
   assert.equal(store.getAppInstanceByPackageId('stirling-pdf').updateRecoveryState, 'rollback-required');
 
-  const recovered = await service.recoverPackageUpdate('stirling-pdf', {
-    ...requestContext().publicUrlFor('stirling-pdf'),
-    publicUrlFor: requestContext().publicUrlFor,
-  });
+  const recoverUrls = { ...requestContext().publicUrlFor('stirling-pdf'), publicUrlFor: requestContext().publicUrlFor };
+  await fsp.rename(stagedDir, `${stagedDir}-gone`);
+  await assert.rejects(() => service.recoverPackageUpdate('stirling-pdf', recoverUrls), (error) => error.code === 'APP_UPDATE_CANDIDATE_UNREADABLE');
+  await fsp.writeFile(path.join(`${stagedDir}-gone`, 'notes.txt'), 'changed');
+  await fsp.rename(`${stagedDir}-gone`, stagedDir);
+  await assert.rejects(() => service.recoverPackageUpdate('stirling-pdf', recoverUrls), (error) => error.code === 'APP_UPDATE_CANDIDATE_UNREADABLE');
+  await fsp.rm(path.join(stagedDir, 'notes.txt'));
+  assert.equal(store.getAppInstanceByPackageId('stirling-pdf').updateRecoveryState, 'rollback-required');
+
+  const recovered = await service.recoverPackageUpdate('stirling-pdf', recoverUrls);
 
   assert.equal(recovered.action, 'rolled-back');
   // The runtimes the agent was asked to swap carry the exact recorded
-  // identities, with the candidate rebuilt from the operation's stash.
+  // identities, with the candidate rendered from the staged copy.
   const [, rollback] = calls.filter(([kind]) => kind === 'rollback')[1];
   assert.equal(rollback.installed.packageDigest, installed.packageDigest);
   assert.equal(rollback.installed.packageVersion, manifest.version);
@@ -1562,7 +1579,7 @@ test('an app that needs a drive is refused without one and records its folders o
     { driveId: '1A2B-3C4D', locationKind: 'drive', name: 'Movies' },
     { driveId: '1A2B-3C4D', locationKind: 'drive', name: 'Series' },
   ]);
-  const compose = store.getAppProjections(view.id).find((projection) => projection.kind === 'compose').content;
+  const compose = service.renderedProjections(store.getAppInstanceByPackageId('jellyfin')).find((projection) => projection.kind === 'compose').content;
   assert.deepEqual(compose.services[0].folders.map((folder) => folder.path), ['/media/movies', '/media/series']);
   assert.equal(compose.volumes.some((volume) => /movies|series/u.test(volume)), false);
   store.close();
@@ -2052,6 +2069,7 @@ async function radicaleUpdateOnHomepage(homepage) {
   return {
     candidateWidget,
     id,
+    service,
     store,
     tiles: () => homepage.tiles().filter((tile) => tile.mos.id === id),
     update: () => service.stagePackageUpdate('radicale', { confirmationToken: comparison.confirmationToken }, urls),
@@ -2069,7 +2087,7 @@ test('an app update refreshes its Homepage widget', async (t) => {
   assert.equal(duplicates.length, 0);
   assert.equal(tile.widget.maxEvents, radicale.candidateWidget.maxEvents);
   assert.match(tile.widget.integrations[0].url, /^https:\/\/radicale\.example\.test\/__mos\/ical\/[A-Za-z0-9_-]{40,}$/u);
-  assert.equal(homepageProjectionApplied(radicale.store.getAppProjections(radicale.id)), true);
+  assert.equal(homepageProjectionApplied(radicale.service.renderedProjections(radicale.store.getAppInstanceByPackageId('radicale'))), true);
 });
 
 test('a Homepage outage does not roll back a healthy update', async (t) => {

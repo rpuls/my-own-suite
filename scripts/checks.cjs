@@ -66,6 +66,26 @@ const CHECKS = [
   },
   {
     lane: 'workspace',
+    id: 'published-packages',
+    title: 'Check every published app package still reads',
+    // Reads the catalog at every release tag and at origin/main, so the tags
+    // must be here. A shallow CI checkout has none; offline the fetch fails and
+    // whatever tags are already present are used.
+    prep: "git fetch --depth=1 origin main 'refs/tags/v*:refs/tags/v*'",
+    command: 'node scripts/published-packages-check.cjs',
+  },
+  {
+    lane: 'workspace',
+    id: 'release-state',
+    title: 'Open the previous release\'s recorded state with the current code',
+    // The first run on a machine builds the previous release's state with that
+    // release's own code and installs its dependencies; later runs reuse
+    // .cache/release-state. Needs the release tags, as published-packages does.
+    prep: "git fetch --depth=1 origin 'refs/tags/v*:refs/tags/v*'",
+    command: 'node scripts/release-state-check.cjs',
+  },
+  {
+    lane: 'workspace',
     id: 'privacy',
     title: 'Validate app privacy reviews',
     command: 'npm run apps:privacy:check',

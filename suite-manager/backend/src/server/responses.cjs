@@ -50,10 +50,17 @@ function fileResponse(response, filePath, headers = {}) {
   fs.createReadStream(filePath).pipe(response);
 }
 
+// Node's own error when the browser goes mid-request, as a cut upload that resumes later does:
+// nothing failed here, and there is no one left to answer.
+function isClientHangUp(error) {
+  return error?.code === 'ECONNRESET' && error.message === 'aborted';
+}
+
 // An internal error reaches the owner as one generic sentence, so its reason is
 // logged under a reference the response also carries (docs/decisions.md, 2026-09-01).
 // `requestPath` is the path without its query string, which carries claim tokens.
 function respondError(response, error, { logger, method, requestPath }) {
+  if (isClientHangUp(error)) return;
   const statusCode = Number.isInteger(error.statusCode) ? error.statusCode : 500;
   const internal = statusCode >= 500 && (error.internal === true || !Number.isInteger(error.statusCode));
   const reference = internal ? requestId() : null;

@@ -234,7 +234,9 @@ function packageRoutes({ aiConnections, appPackages, appUrls, homepageConfig, in
       pattern: packageRoute('stop'),
       signIn: 'Sign in to stop app packages.',
       handler: async ({ params: [packageId], response }) => {
-        jsonResponse(response, 200, await appPackages.disablePackage(packageId));
+        const stopped = await appPackages.disablePackage(packageId);
+        oidcClients.revoke(packageId);
+        jsonResponse(response, 200, stopped);
       },
     },
     {
@@ -269,6 +271,7 @@ function packageRoutes({ aiConnections, appPackages, appUrls, homepageConfig, in
       signIn: 'Sign in to uninstall app packages.',
       handler: async ({ params: [packageId], response }) => {
         const uninstalled = await appPackages.uninstallPackage(packageId, homepageConfig);
+        oidcClients.revoke(packageId);
         installJobs.forget(packageId);
         updateJobs.forget(packageId);
         // So a reinstall starts at each assistant's default level, not at what the removed app had.

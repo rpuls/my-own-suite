@@ -86,9 +86,9 @@ async function installedPaperless(root, store, { agent = recordingAgent(), now }
   return { agent, service };
 }
 
-function composeEnv(store, packageId, serviceId) {
-  const instance = store.getAppInstanceByPackageId(packageId);
-  return store.getAppProjections(instance.id)
+function composeEnv(service, packageId, serviceId) {
+  const instance = service.store.getAppInstanceByPackageId(packageId);
+  return service.renderedProjections(instance)
     .find((projection) => projection.kind === 'compose')
     .content.services.find((item) => item.id === serviceId).environment;
 }
@@ -108,12 +108,12 @@ test('owner env reaches the container as a reference in the projection and a val
 
   assert.equal(saved.status, 'applied');
 
-  // The stored projection carries references, never values — the same property
-  // integration env has, and the reason a stored projection is safe to read.
-  const projected = composeEnv(store, 'paperless-ngx', 'paperless');
+  // The rendered projection carries references, never values — the same property
+  // integration env has.
+  const projected = composeEnv(service, 'paperless-ngx', 'paperless');
   assert.equal(projected.PAPERLESS_OUTLOOK_OAUTH_CLIENT_ID, '${ownerEnv.PAPERLESS_OUTLOOK_OAUTH_CLIENT_ID}');
   assert.equal(projected.PAPERLESS_OUTLOOK_OAUTH_CLIENT_SECRET, '${ownerEnv.PAPERLESS_OUTLOOK_OAUTH_CLIENT_SECRET}');
-  assert.equal(JSON.stringify(store.getAppProjections(store.getAppInstanceByPackageId('paperless-ngx').id)).includes('client-secret-value'), false);
+  assert.equal(JSON.stringify(service.renderedProjections(store.getAppInstanceByPackageId('paperless-ngx'))).includes('client-secret-value'), false);
 
   // The runtime the agent was handed has the resolved values.
   const applied = agent.state.compose.services.find((item) => item.id === 'paperless').environment;
@@ -124,7 +124,7 @@ test('owner env reaches the container as a reference in the projection and a val
   assert.equal(applied.PAPERLESS_REDIS, 'redis://broker:6379');
 });
 
-test('owner env survives a restart and a stop-then-start, because every runtime is built from the same projections', async (t) => {
+test('owner env survives a restart and a stop-then-start, because every runtime is rendered from the same records', async (t) => {
   const root = await tempStateDir();
   const store = new SuiteManagerStore(path.join(root, 'state'));
   t.after(() => store.close());
@@ -167,7 +167,7 @@ test('a name the app package already sets is refused, and the refusal names it',
 
   // Nothing was written, and the package's own value still stands.
   assert.deepEqual(store.getAppEnv(store.getAppInstanceByPackageId('paperless-ngx').id), []);
-  assert.equal(composeEnv(store, 'paperless-ngx', 'paperless').PAPERLESS_REDIS, 'redis://broker:6379');
+  assert.equal(composeEnv(service, 'paperless-ngx', 'paperless').PAPERLESS_REDIS, 'redis://broker:6379');
 });
 
 test('a name a connected integration contributes is refused too', async (t) => {
@@ -199,7 +199,7 @@ test('a name a connected integration contributes is refused too', async (t) => {
   );
 
   assert.equal(
-    composeEnv(store, 'seafile', 'seafile').ONLYOFFICE_APIJS_URL,
+    composeEnv(service, 'seafile', 'seafile').ONLYOFFICE_APIJS_URL,
     '${config.integrationDocumentEditorOnlyofficeApijsUrl}',
   );
 });
@@ -266,7 +266,7 @@ test('an invalid or repeated name is refused per row, with every problem reporte
   );
 });
 
-test('a change that stops the app coming back healthy restores the previous environment and projections', async (t) => {
+test('a change that stops the app coming back healthy restores the previous environment', async (t) => {
   const root = await tempStateDir();
   const store = new SuiteManagerStore(path.join(root, 'state'));
   t.after(() => store.close());
@@ -278,7 +278,7 @@ test('a change that stops the app coming back healthy restores the previous envi
   await service.savePackageEnvironment('paperless-ngx', {
     entries: [{ name: 'GOOD_ONE', secret: false, value: 'kept' }],
   }, requestContext().publicUrlFor('paperless-ngx'));
-  const healthyProjection = composeEnv(store, 'paperless-ngx', 'paperless');
+  const healthyProjection = composeEnv(service, 'paperless-ngx', 'paperless');
 
   const result = await service.savePackageEnvironment('paperless-ngx', {
     entries: [
@@ -289,10 +289,10 @@ test('a change that stops the app coming back healthy restores the previous envi
 
   assert.equal(result.status, 'rolled-back');
   assert.match(result.reason, /put the previous settings back/u);
-  // The previous environment is what is stored, and the previous projection is
-  // what a later restart would re-apply.
+  // The previous environment is what is stored, and so what a later restart would
+  // render and apply.
   assert.deepEqual(store.getAppEnv(instanceId).map((row) => row.name), ['GOOD_ONE']);
-  assert.deepEqual(composeEnv(store, 'paperless-ngx', 'paperless'), healthyProjection);
+  assert.deepEqual(composeEnv(service, 'paperless-ngx', 'paperless'), healthyProjection);
   // And the runtime the agent is left running is the one without the bad value.
   const lastApply = agent.state.applies.at(-1);
   const restored = lastApply.compose.services.find((item) => item.id === 'paperless').environment;
@@ -388,9 +388,8 @@ test('an app update re-renders the owner environment instead of dropping it', as
   assert.equal(activated.PAPERLESS_OUTLOOK_OAUTH_CLIENT_ID, 'client-id-value');
   assert.equal(activated.PAPERLESS_OUTLOOK_OAUTH_CLIENT_SECRET, 'client-secret-value');
 
-  // And the committed projections still hold references, so any later restart
-  // re-applies them.
-  const projected = composeEnv(store, 'paperless-ngx', 'paperless');
+  // And the render still holds references, so any later restart applies them.
+  const projected = composeEnv(service, 'paperless-ngx', 'paperless');
   assert.equal(projected.PAPERLESS_OUTLOOK_OAUTH_CLIENT_ID, '${ownerEnv.PAPERLESS_OUTLOOK_OAUTH_CLIENT_ID}');
   assert.equal(projected.PAPERLESS_OUTLOOK_OAUTH_CLIENT_SECRET, '${ownerEnv.PAPERLESS_OUTLOOK_OAUTH_CLIENT_SECRET}');
 });
@@ -457,9 +456,9 @@ async function installedImmich(store, agent, { now } = {}) {
   return service;
 }
 
-function photosFolders(store) {
-  const instance = store.getAppInstanceByPackageId('immich');
-  const compose = store.getAppProjections(instance.id).find((projection) => projection.kind === 'compose').content;
+function photosFolders(service) {
+  const instance = service.store.getAppInstanceByPackageId('immich');
+  const compose = service.renderedProjections(instance).find((projection) => projection.kind === 'compose').content;
   return compose.services.find((item) => item.id === 'immich-server').folders || [];
 }
 
@@ -473,7 +472,7 @@ test('an optional drive is added from the app settings, once, and its folder rea
 
   assert.equal(saved.status, 'applied');
   assert.deepEqual(saved.instance.folders, [{ driveId: '1A2B-3C4D', locationKind: 'drive', name: 'Photos' }]);
-  assert.deepEqual(photosFolders(store).map((folder) => folder.path), ['/media/photos']);
+  assert.deepEqual(photosFolders(service).map((folder) => folder.path), ['/media/photos']);
   await assert.rejects(
     () => service.savePackageEnvironment('immich', { drive: '5E6F-7A8B', entries: [] }, requestContext().publicUrlFor('immich')),
     (error) => error.code === 'APP_STORAGE_ALREADY_PLACED',
@@ -490,7 +489,7 @@ test('saving the drive an app already keeps its folders on again changes nothing
 
   assert.equal(again.status, 'applied');
   assert.deepEqual(again.instance.folders, [{ driveId: '1A2B-3C4D', locationKind: 'drive', name: 'Photos' }]);
-  assert.deepEqual(photosFolders(store).map((folder) => folder.path), ['/media/photos']);
+  assert.deepEqual(photosFolders(service).map((folder) => folder.path), ['/media/photos']);
 });
 
 test('the app list carries the folders an app keeps on a drive, so its settings do not offer the drive again', async (t) => {
@@ -520,5 +519,5 @@ test('a drive added in settings that stops the app is put back with the rest of 
 
   assert.equal(saved.status, 'rolled-back');
   assert.deepEqual(store.getAppInstanceFolders(store.getAppInstanceByPackageId('immich').id), []);
-  assert.deepEqual(photosFolders(store), []);
+  assert.deepEqual(photosFolders(service), []);
 });

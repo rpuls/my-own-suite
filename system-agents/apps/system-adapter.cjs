@@ -14,6 +14,7 @@ const { STORAGE_ATTACH_IDENTIFIER } = require('../../infrastructure/control-plan
 const { FILES_ID, STORAGE_REGISTRY_FILENAME } = require('../../shared/storage-contract.cjs');
 const { COMMAND_TIMEOUT_MS, accountOf, aiTokenCommandsOf, parseAccountAnswer, parseAiTokenAnswer } = require('../../shared/app-account-contract.cjs');
 const { CodedError } = require('../../shared/coded-error.cjs');
+const { readPlatformRevision } = require('../../shared/platform-revision.cjs');
 const { PausedPages, pausedByDrives } = require('./paused-pages.cjs');
 const { AppStorage, STORAGE_DRIVE_LABEL, StorageError } = require('./storage.cjs');
 
@@ -407,6 +408,7 @@ class SystemAppAdapter {
     execute = exec,
     executeCapture = undefined,
     now = () => Date.now(),
+    platformRevision = readPlatformRevision(),
     pause = (ms) => new Promise((resolve) => { setTimeout(resolve, ms); }),
     pausedPages,
     probeAddress: probe = probeAddress,
@@ -423,6 +425,7 @@ class SystemAppAdapter {
     this.dockerBinary = dockerBinary;
     this.execute = execute;
     this.now = now;
+    this.platformRevision = platformRevision;
     // Derived from the plain runner rather than defaulted to the real system,
     // so a harness that stubs only `execute` sees the explicit labeled
     // `volume create` instead of this adapter reaching around the stub to the
@@ -436,6 +439,7 @@ class SystemAppAdapter {
     this.probeAddress = probe;
     this.routesPath = routesPath;
     this.pausedPages = pausedPages || new PausedPages({ appNameOf: (packageId) => this.installedAppName(packageId), routesPath });
+    this.reopening = Promise.resolve();
     this.storage = storage || new AppStorage({
       registryPath: path.join(path.dirname(appPackageRoot), STORAGE_REGISTRY_FILENAME),
       execute: this.execute,
@@ -458,25 +462,39 @@ class SystemAppAdapter {
 
   // A managed update restarts this agent, and every drive or share an older MOS
   // opened with other owners or another driver is opened again, its apps with it.
-  async reopenOutdatedMounts() {
-    for (const drive of await this.storage.drives()) {
-      if (!drive.mountPath || !await this.storage.outdatedMount(drive.id)) continue;
-      await this.reattachDrive(drive.id).then(
-        ({ restarted }) => this.logDriveEvent(`${drive.id} opened again with this release's options; restarted ${restarted} container(s)`),
-        (error) => this.logDriveEvent(`${drive.id}: not opened again: ${error.message}`),
-      );
-    }
+  // Applies wait for this, so none starts an app on a mount about to close.
+  reopenOutdatedMounts() {
+    this.reopening = (async () => {
+      for (const drive of await this.storage.drives()) {
+        if (!drive.mountPath || !await this.storage.outdatedMount(drive.id)) continue;
+        await this.reattachDrive(drive.id).then(
+          ({ restarted }) => this.logDriveEvent(`${drive.id} opened again with this release's options; restarted ${restarted} container(s)`),
+          (error) => this.logDriveEvent(`${drive.id}: not opened again: ${error.message}`),
+        );
+      }
+    })();
+    return this.reopening;
   }
 
   // A drive that opened read-only keeps its writers stopped; they start on the
   // next attach that opens it read-write, from a replug or Use it again.
   async reattachDrive(driveId) {
-    const { readOnly } = await this.storage.attach(driveId);
+    const stopped = await this.storage.replacesMount?.(driveId) ? await this.driveContainers(driveId) : [];
+    if (stopped.length) await this.execute(this.dockerBinary, ['stop', ...stopped], { timeoutMs: 180_000 });
+    let readOnly;
+    try {
+      ({ readOnly } = await this.storage.attach(driveId));
+    } catch (error) {
+      // Started again only on the mount they had; never on the bare folder under it, which is the system disk.
+      if (stopped.length && await this.storage.isOpen(driveId)) await this.execute(this.dockerBinary, ['start', ...stopped], { timeoutMs: 180_000 }).catch(() => {});
+      await this.syncPausedPages();
+      throw error;
+    }
     if (!this.storage.isRemembered(driveId)) return { attached: true, restarted: 0 };
     const held = readOnly ? await this.driveContainers(driveId, { writers: true }) : [];
     const containers = (await this.driveContainers(driveId)).filter((id) => !held.includes(id));
     if (held.length) await this.execute(this.dockerBinary, ['stop', ...held], { timeoutMs: 180_000 });
-    if (containers.length) await this.execute(this.dockerBinary, ['restart', ...containers], { timeoutMs: 180_000 });
+    if (containers.length) await this.execute(this.dockerBinary, [stopped.length ? 'start' : 'restart', ...containers], { timeoutMs: 180_000 });
     await this.syncPausedPages();
     return { attached: true, held: held.length, restarted: containers.length };
   }
@@ -606,8 +624,19 @@ class SystemAppAdapter {
       }
       byService.set(service.id, args);
     }
-    this.storage.release(packageId, [...mountedDrives], [...writtenDrives]);
+    this.releaseClaims(packageId, [...mountedDrives], [...writtenDrives]);
     return byService;
+  }
+
+  // A drive record this MOS cannot read keeps the claims it holds. It must not stop an
+  // app without folders from starting, nor an uninstall: an app with folders failed already.
+  releaseClaims(packageId, keptDrives = [], writtenDrives = []) {
+    try {
+      this.storage.release(packageId, keptDrives, writtenDrives);
+    } catch (error) {
+      if (error.code !== 'STORAGE_RECORD_UNREADABLE') throw error;
+      process.stderr.write(`[mos-app-agent] ${packageId}: drive claims left as they were: ${error.message}\n`);
+    }
   }
 
   // A service that writes to a drive runs as the files identity, so the volumes it
@@ -900,6 +929,10 @@ class SystemAppAdapter {
     }
   }
 
+  platformRevisionLabelArgs() {
+    return this.platformRevision ? ['--label', `mos.platform-revision=${this.platformRevision}`] : [];
+  }
+
   // Every package gets its own network, whether it runs one service or ten. A
   // package left on Docker's default bridge is reachable by every other package
   // there, which is access no owner granted: connecting two apps is what joins
@@ -921,6 +954,7 @@ class SystemAppAdapter {
         '--label', `mos.package-version=${packageVersion}`,
         '--label', `mos.package-digest=${packageDigest}`,
         '--label', `mos.source-revision=${sourceRevision}`,
+        ...this.platformRevisionLabelArgs(),
         ...Object.entries(service.environment || {}).sort(([left], [right]) => left.localeCompare(right)).flatMap(([key, value]) => ['--env', `${key}=${value}`]),
         ...mounts.get(service.id),
         service.imageTag,
@@ -1212,6 +1246,7 @@ class SystemAppAdapter {
   }
 
   async applyAppServices({ caddyRoutes, healthHost, healthTarget, instanceId, openRoutes = null, packageDigest, packageId, packageVersion, services, sourceRevision }) {
+    await this.reopening.catch(() => {});
     const packageDir = path.join(this.appPackageRoot, instanceId, 'installed');
     const routeSnapshot = `${this.routesPath}.before-${process.pid}`;
     let routesChanged = false;
@@ -1256,6 +1291,7 @@ class SystemAppAdapter {
           '--label', `mos.package-version=${packageVersion}`,
           '--label', `mos.package-digest=${packageDigest}`,
           '--label', `mos.source-revision=${sourceRevision}`,
+          ...this.platformRevisionLabelArgs(),
           ...Object.entries(service.environment || {}).sort(([left], [right]) => left.localeCompare(right)).flatMap(([key, value]) => ['--env', `${key}=${value}`]),
           ...mounts.get(service.id),
           service.imageTag,
@@ -1475,13 +1511,22 @@ class SystemAppAdapter {
     }
   }
 
-  async stopAppService({ packageId, serviceIds = [] }) {
+  // The agent made the runtime, so it finds it by the labels it put on it, not by a list from a caller.
+  async dockerIdsLabeled(kind, packageId) {
+    const listing = kind === 'container' ? ['ps', '-aq'] : ['volume', 'ls', '-q'];
+    const output = await this.executeCapture(this.dockerBinary, [...listing, '--filter', `label=${OWNERSHIP_LABELS.package}=${packageId}`], { timeoutMs: 30000 });
+    return String(output).split(/\s+/u).filter(Boolean);
+  }
+
+  async removePackageRuntime(packageId) {
+    const containers = await this.dockerIdsLabeled('container', packageId);
+    if (containers.length) await this.execute(this.dockerBinary, ['rm', '-f', ...containers], { timeoutMs: 30000 }).catch(() => {});
+    await this.removePackageNetwork(packageId);
+  }
+
+  async stopAppService({ packageId }) {
     try {
-      await this.execute(this.dockerBinary, ['rm', '-f', `mos-app-${packageId}`], { timeoutMs: 30000 }).catch(() => {});
-      for (const serviceId of serviceIds) {
-        await this.execute(this.dockerBinary, ['rm', '-f', `mos-app-${packageId}-${serviceId}`], { timeoutMs: 30000 }).catch(() => {});
-      }
-      await this.removePackageNetwork(packageId);
+      await this.removePackageRuntime(packageId);
       return { steps: ['stopped'] };
     } catch {
       throw new AppApplyError('stop');
@@ -1513,24 +1558,32 @@ class SystemAppAdapter {
     return { imagesReclaimed, snapshotRemoved };
   }
 
-  async removeAppService({ installedSourceRevision, instanceId, packageId, serviceIds = [], volumes = [] }) {
+  // Volumes made before v0.18.0 carry no labels, but the installed snapshot still
+  // names them. An unreadable snapshot leaves only the labelled ones, every volume since.
+  declaredVolumes(instanceId, packageId) {
+    if (!instanceId) return [];
+    try {
+      const manifest = JSON.parse(fs.readFileSync(path.join(this.appPackageRoot, instanceId, 'installed', 'manifest.json'), 'utf8'));
+      return Object.values(manifest.resources?.services || {}).flatMap((service) => serviceVolumeNames(packageId, service));
+    } catch {
+      return [];
+    }
+  }
+
+  async removeAppService({ installedSourceRevision, instanceId, packageId }) {
     const routeSnapshot = `${this.routesPath}.before-${process.pid}`;
     let routesChanged = false;
     let activity = STAGE_ACTIVITY.remove;
     try {
-      await this.execute(this.dockerBinary, ['rm', '-f', `mos-app-${packageId}`], { timeoutMs: 30000 }).catch(() => {});
-      for (const serviceId of serviceIds) {
-        await this.execute(this.dockerBinary, ['rm', '-f', `mos-app-${packageId}-${serviceId}`], { timeoutMs: 30000 }).catch(() => {});
+      await this.removePackageRuntime(packageId);
+      this.releaseClaims(packageId);
+      const volumes = new Set(await this.dockerIdsLabeled('volume', packageId));
+      for (const name of this.declaredVolumes(instanceId, packageId)) {
+        if ((await this.appVolumeState(name)).exists) volumes.add(name);
       }
-      await this.removePackageNetwork(packageId);
-      this.storage.release(packageId);
-      for (const volume of volumes) {
-        const volumeName = appVolumeName(packageId, volume);
-        const exists = await this.execute(this.dockerBinary, ['volume', 'inspect', volumeName], { timeoutMs: 30000 }).then(() => true, () => false);
-        if (exists) {
-          activity = `docker volume rm for ${volumeName}`;
-          await this.execute(this.dockerBinary, ['volume', 'rm', volumeName], { timeoutMs: 120000 });
-        }
+      for (const volumeName of volumes) {
+        activity = `docker volume rm for ${volumeName}`;
+        await this.execute(this.dockerBinary, ['volume', 'rm', volumeName], { timeoutMs: 120000 });
       }
 
       const currentRoutes = fs.existsSync(this.routesPath) ? await fsp.readFile(this.routesPath, 'utf8') : null;
@@ -1563,7 +1616,7 @@ class SystemAppAdapter {
         imagesReclaimed,
         steps: [
           'stopped',
-          ...(volumes.length ? ['volumes-removed'] : []),
+          ...(volumes.size ? ['volumes-removed'] : []),
           ...(routesChanged ? ['route-removed', 'caddy-reloaded'] : []),
           ...(imagesReclaimed ? ['images-reclaimed'] : []),
           ...(snapshotRemoved ? ['snapshot-removed'] : []),

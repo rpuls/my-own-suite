@@ -1,6 +1,8 @@
 const fs = require('node:fs');
 const path = require('node:path');
 
+const { CodedError } = require('../../shared/coded-error.cjs');
+
 // The storage module's record: every drive, shared folder and bucket MOS knows,
 // keyed by its identity, with the owner's name for it and what claims it. Bucket
 // and share entries carry their keys, so the file is root-only, machine-local and
@@ -12,6 +14,14 @@ const RECORD_VERSION = 2;
 const STALE_LOCK_MS = 5_000;
 const LOCK_WAIT = new Int32Array(new SharedArrayBuffer(4));
 const MAX_NAME_LENGTH = 60;
+
+// The one answer to a record this MOS cannot read: never an empty record, which
+// would forget every drive, share and bucket key on the next write.
+class StorageRecordError extends CodedError {
+  constructor(message) {
+    super('STORAGE_RECORD_UNREADABLE', message, { statusCode: 409 });
+  }
+}
 
 function emptyRecord() {
   return { buckets: {}, drives: {}, shares: {}, version: RECORD_VERSION };
@@ -26,14 +36,26 @@ class StorageRegistry {
     this.registryPath = registryPath;
   }
 
+  // A missing file is nothing registered yet; a file this MOS cannot read is refused by name.
   read() {
+    let text;
     try {
-      const parsed = JSON.parse(fs.readFileSync(this.registryPath, 'utf8'));
-      if (parsed?.version !== RECORD_VERSION) return emptyRecord();
-      return { buckets: parsed.buckets || {}, drives: parsed.drives || {}, shares: parsed.shares || {}, version: RECORD_VERSION };
-    } catch {
-      return emptyRecord();
+      text = fs.readFileSync(this.registryPath, 'utf8');
+    } catch (error) {
+      if (error.code === 'ENOENT') return emptyRecord();
+      throw error;
     }
+    const where = `${path.basename(this.registryPath)} at ${this.registryPath}`;
+    let parsed;
+    try {
+      parsed = JSON.parse(text);
+    } catch {
+      throw new StorageRecordError(`${where} is not valid JSON; this MOS reads record version ${RECORD_VERSION}.`);
+    }
+    if (parsed?.version !== RECORD_VERSION) {
+      throw new StorageRecordError(`${where} has record version ${parsed?.version ?? 'none'}; this MOS reads version ${RECORD_VERSION} and ships no migration for it.`);
+    }
+    return { buckets: parsed.buckets || {}, drives: parsed.drives || {}, shares: parsed.shares || {}, version: RECORD_VERSION };
   }
 
   // Drives and shares are written by the app agent and its plug-in unit, buckets
@@ -140,4 +162,4 @@ function isRememberedDrive(entry) {
   return Boolean(entry && (entry.apps?.length || entry.keepOpen === true));
 }
 
-module.exports = { StorageRegistry, isRememberedDrive, publicBucket };
+module.exports = { StorageRecordError, StorageRegistry, isRememberedDrive, publicBucket };

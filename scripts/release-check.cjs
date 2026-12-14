@@ -3,6 +3,7 @@
 const fs = require('node:fs');
 const path = require('node:path');
 const { unreleasedFormatProblems } = require('../shared/changelog.cjs');
+const { upgradeProofProblems } = require('./upgrade-proof.cjs');
 
 const rootDir = process.cwd();
 const versionFilePath = path.join(rootDir, 'VERSION');
@@ -97,6 +98,11 @@ if (errors.length === 0) {
     // never.
     if (isSemver(target) && target !== version) {
       errors.push(`Release tag v${target} does not match VERSION (${version}). Run: npm run release:prepare -- ${target}`);
+    }
+
+    if (isSemver(target)) {
+      errors.push(...upgradeProofProblems(rootDir, target, stableManifest.upgradeProof));
+      if (stableManifest.upgradeProof?.skipped) console.log(`The upgrade rehearsal was skipped for this release: ${stableManifest.upgradeProof.reason}`);
     }
 
     const expectedNotesUrl = `https://github.com/rpuls/my-own-suite/releases/tag/v${target}`;

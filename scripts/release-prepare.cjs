@@ -13,6 +13,9 @@ const fs = require('node:fs');
 const path = require('node:path');
 const { spawnSync } = require('node:child_process');
 
+const { NO_RELEASE_TAGS, releaseTags } = require('./git-tree.cjs');
+const { findUpgradeRun, missingProofMessage, previousRelease } = require('./upgrade-proof.cjs');
+
 const rootDir = process.cwd();
 const versionFilePath = path.join(rootDir, 'VERSION');
 const stableManifestPath = path.join(rootDir, 'releases', 'stable.json');
@@ -24,8 +27,22 @@ function fail(message) {
   process.exit(1);
 }
 
+const SKIP_FLAG = '--without-upgrade-proof';
+
+// The reason follows the flag; an absent or blank one is no reason, and so no bypass.
+function readSkipReason(argv = process.argv.slice(2)) {
+  const index = argv.indexOf(SKIP_FLAG);
+  if (index < 0) return null;
+  const reason = String(argv[index + 1] || '').replace(/\s+/gu, ' ').trim();
+  if (!reason || reason.startsWith('--')) fail(`${SKIP_FLAG} needs the reason in quotes, which goes into the release notes.`);
+  return reason;
+}
+
 function readTarget() {
-  const raw = (process.argv.slice(2).find((arg) => !arg.startsWith('--')) || '').trim();
+  const argv = process.argv.slice(2);
+  const flagIndex = argv.indexOf(SKIP_FLAG);
+  const reasonIndex = flagIndex < 0 ? -1 : flagIndex + 1;
+  const raw = (argv.find((arg, index) => !arg.startsWith('--') && index !== reasonIndex) || '').trim();
   if (!raw) {
     fail('name the version to prepare, e.g. npm run release:prepare -- 0.16.0');
   }
@@ -77,6 +94,44 @@ function ensureReleaseBranch(version) {
   return target;
 }
 
+// The release notes say so, because the owners updating to it are the ones the missing rehearsal affects.
+// The version is in the lead: a server that has already seen an entry with the same lead is not shown it again.
+function withSkippedRehearsalNote(changelog, version, reason) {
+  const entry = `- **Release ${version} went out without the upgrade rehearsal.** ${reason}`;
+  const unreleasedIndex = changelog.indexOf('## [Unreleased]');
+  if (unreleasedIndex < 0) return changelog;
+  const bodyStart = unreleasedIndex + '## [Unreleased]'.length;
+  const nextSection = changelog.slice(bodyStart).search(/^## \[/mu);
+  const bodyEnd = nextSection < 0 ? changelog.length : bodyStart + nextSection;
+  const body = changelog.slice(bodyStart, bodyEnd).replace(/\s+$/u, '');
+  const changed = /^### Changed\s*$/mu.exec(body);
+  let nextBody;
+  if (changed) {
+    const afterHeading = changed.index + changed[0].length;
+    const nextGroup = body.slice(afterHeading).search(/^### /mu);
+    const groupEnd = nextGroup < 0 ? body.length : afterHeading + nextGroup;
+    nextBody = `${body.slice(0, groupEnd).replace(/\s+$/u, '')}\n\n${entry}\n${nextGroup < 0 ? '' : `\n${body.slice(groupEnd)}`}`;
+  } else {
+    nextBody = `${body}\n\n### Changed\n\n${entry}\n`;
+  }
+  return `${changelog.slice(0, bodyStart)}${nextBody}\n${changelog.slice(bodyEnd)}`;
+}
+
+// What stable.json records about the rehearsal, or a refusal naming how to get one.
+function upgradeProofFor(version, skipReason) {
+  if (!releaseTags(rootDir).length) fail(NO_RELEASE_TAGS);
+  const previous = previousRelease(rootDir, version);
+  if (!previous) return undefined;
+  if (skipReason) {
+    console.log(`Skipping the upgrade rehearsal from ${previous.tag}: ${skipReason}`);
+    return { reason: skipReason, skipped: true };
+  }
+  const found = findUpgradeRun(rootDir, previous);
+  if (!found.proof) fail(missingProofMessage(previous, found.reasons));
+  console.log(`Upgrade rehearsal from ${previous.tag}: accepted run ${found.proof.runId}.`);
+  return found.proof;
+}
+
 // Every entry under Unreleased becomes the new version's section, and Unreleased
 // is left empty and ready. Doing it here rather than by hand is what makes the
 // gate's "nothing stranded under Unreleased" check something that passes by
@@ -109,7 +164,9 @@ function rollChangelog(changelog, version, today) {
 
 function main() {
   const version = readTarget();
+  const skipReason = readSkipReason();
   const branch = ensureReleaseBranch(version);
+  const upgradeProof = upgradeProofFor(version, skipReason);
 
   const today = new Date().toISOString().slice(0, 10);
   const written = [];
@@ -127,11 +184,14 @@ function main() {
     notesUrl: releaseNotesUrlFor(version),
     publishedAt: new Date().toISOString(),
     version,
+    ...(upgradeProof ? { upgradeProof } : {}),
   };
+  if (!upgradeProof) delete nextManifest.upgradeProof;
   fs.writeFileSync(stableManifestPath, `${JSON.stringify(nextManifest, null, 2)}\n`, 'utf8');
   written.push(`releases/stable.json  -> ${version}`);
 
-  const changelog = rollChangelog(fs.readFileSync(changelogPath, 'utf8'), version, today);
+  const notes = fs.readFileSync(changelogPath, 'utf8');
+  const changelog = rollChangelog(skipReason ? withSkippedRehearsalNote(notes, version, skipReason) : notes, version, today);
   if (changelog.changed) {
     fs.writeFileSync(changelogPath, changelog.next, 'utf8');
     written.push(`CHANGELOG.md  [Unreleased] -> [${version}] - ${today}`);

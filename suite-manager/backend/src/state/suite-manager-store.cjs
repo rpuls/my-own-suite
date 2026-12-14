@@ -649,6 +649,32 @@ const MIGRATIONS = [
     `,
     version: 29,
   },
+  {
+    // Only what was last applied, by identity: the content is rendered by the
+    // running code, never read back. Applied rows keep no revision, so the next
+    // start applies each app once; rows never applied say nothing and are dropped.
+    name: 'app-applied-runtime',
+    sql: `
+      CREATE TABLE app_applied_runtime (
+        instance_id TEXT NOT NULL,
+        kind TEXT NOT NULL CHECK (kind IN ('compose', 'caddy', 'health', 'homepage')),
+        digest TEXT NOT NULL,
+        platform_revision TEXT,
+        status TEXT NOT NULL CHECK (status IN ('applied', 'failed')),
+        updated_at TEXT NOT NULL,
+        PRIMARY KEY (instance_id, kind),
+        FOREIGN KEY (instance_id) REFERENCES app_instances(id) ON DELETE CASCADE
+      ) STRICT;
+
+      INSERT INTO app_applied_runtime (instance_id, kind, digest, platform_revision, status, updated_at)
+        SELECT instance_id, kind, applied_digest, NULL, status, updated_at
+        FROM app_instance_projections
+        WHERE applied_digest IS NOT NULL AND status IN ('applied', 'failed') AND kind IN ('compose', 'caddy', 'health', 'homepage');
+
+      DROP TABLE app_instance_projections;
+    `,
+    version: 30,
+  },
 ];
 
 class OwnerAlreadyExistsError extends CodedError {
@@ -1243,23 +1269,18 @@ class SuiteManagerStore {
     this.database.prepare('UPDATE app_instances SET awaiting_account_since = NULL, updated_at = ? WHERE id = ?').run(at, instanceId);
   }
 
-  getAppProjections(instanceId) {
+  getAppAppliedRuntime(instanceId) {
     return this.database.prepare(`
       SELECT
-        applied_digest AS appliedDigest,
-        content_json AS contentJson,
         digest,
         kind,
+        platform_revision AS platformRevision,
         status,
         updated_at AS updatedAt
-      FROM app_instance_projections
+      FROM app_applied_runtime
       WHERE instance_id = ?
       ORDER BY kind
-    `).all(instanceId).map((row) => ({
-      ...row,
-      content: JSON.parse(row.contentJson),
-      contentJson: undefined,
-    }));
+    `).all(instanceId).map((row) => ({ ...row }));
   }
 
   getAppConfig(instanceId) {
@@ -1509,34 +1530,6 @@ class SuiteManagerStore {
     for (const key of keys) remove.run(instanceId, key);
   }
 
-  replaceAppProjections({ at, instanceId, projections }) {
-    for (const projection of projections) {
-      this.database.prepare(`
-        INSERT INTO app_instance_projections (
-          instance_id, kind, content_json, digest, applied_digest, status, updated_at
-        )
-        VALUES (?, ?, ?, ?, NULL, 'rendered', ?)
-        ON CONFLICT(instance_id, kind) DO UPDATE SET
-          content_json = excluded.content_json,
-          digest = excluded.digest,
-          applied_digest = CASE
-            WHEN app_instance_projections.applied_digest = excluded.digest THEN app_instance_projections.applied_digest
-            ELSE NULL
-          END,
-          status = CASE
-            WHEN app_instance_projections.applied_digest = excluded.digest THEN app_instance_projections.status
-            ELSE 'rendered'
-          END,
-          updated_at = excluded.updated_at
-      `).run(instanceId, projection.kind, projection.contentJson, projection.digest, at);
-    }
-    this.database.prepare(`
-      UPDATE app_instances
-      SET updated_at = ?
-      WHERE id = ?
-    `).run(at, instanceId);
-  }
-
   beginAppIntegration({ at, consumerInstanceId, consumerIntegrationSlot, consumedExportDigest, desiredProjectionDigest, id, providerCapabilityId, providerInstanceId }) {
     this.database.prepare(`
       INSERT INTO app_integrations (
@@ -1655,35 +1648,6 @@ class SuiteManagerStore {
     return this.getAppGuideState(instanceId);
   }
 
-  applyAppProjection({ at, instanceId, kind, operationId, request = {} }) {
-    this.transaction(() => {
-      const projection = this.database.prepare(`
-        SELECT digest
-        FROM app_instance_projections
-        WHERE instance_id = ? AND kind = ?
-      `).get(instanceId, kind);
-      if (!projection) {
-        throw new Error(`App projection ${kind} was not found.`);
-      }
-      this.database.prepare(`
-        UPDATE app_instance_projections
-        SET applied_digest = digest, status = 'applied', updated_at = ?
-        WHERE instance_id = ? AND kind = ?
-      `).run(at, instanceId, kind);
-      this.database.prepare(`
-        INSERT INTO app_operations (
-          id, instance_id, kind, status, request_json, started_at, completed_at
-        )
-        VALUES (?, ?, 'apply', 'succeeded', ?, ?, ?)
-      `).run(operationId, instanceId, JSON.stringify(request), at, at);
-      this.database.prepare(`
-        UPDATE app_instances
-        SET updated_at = ?
-        WHERE id = ?
-      `).run(at, instanceId);
-    });
-  }
-
   beginAppUpdate({ at, candidateDigest, expectedInstalledDigest, instanceId, operationId, request = {} }) {
     this.transaction(() => {
       const active = this.database.prepare(`
@@ -1744,7 +1708,7 @@ class SuiteManagerStore {
   // is missing, and re-running the failed operation is not possible. It still
   // demands the exact candidate digest, so recovery can only ever commit the
   // update that actually promoted.
-  completeAppUpdate({ at, config = [], folders = [], fromRecovery = false, homepageApplied = false, instanceId, operationId, instance, projections, snapshotPath }) {
+  completeAppUpdate({ applied, at, config = [], folders = [], fromRecovery = false, instanceId, operationId, instance, platformRevision = null, snapshotPath }) {
     const expectedStatus = fromRecovery ? 'failed' : 'running';
     this.transaction(() => {
       this.insertAppInstanceFolders(instanceId, folders, at);
@@ -1782,14 +1746,8 @@ class SuiteManagerStore {
           at,
         );
       }
-      this.database.prepare('DELETE FROM app_instance_projections WHERE instance_id = ?').run(instanceId);
-      for (const projection of projections) {
-        const applied = ['compose', 'caddy', 'health'].includes(projection.kind) || (homepageApplied && projection.kind === 'homepage');
-        this.database.prepare(`
-          INSERT INTO app_instance_projections (instance_id, kind, content_json, digest, applied_digest, status, updated_at)
-          VALUES (?, ?, ?, ?, ?, ?, ?)
-        `).run(instanceId, projection.kind, projection.contentJson, projection.digest, applied ? projection.digest : null, applied ? 'applied' : 'rendered', at);
-      }
+      this.database.prepare('DELETE FROM app_applied_runtime WHERE instance_id = ?').run(instanceId);
+      this.upsertAppliedRuntime({ applied, at, instanceId, platformRevision });
       this.database.prepare('DELETE FROM app_instance_guides WHERE instance_id = ?').run(instanceId);
       this.database.prepare(`
         UPDATE app_operations SET status = 'succeeded', stage = 'completed', error_code = NULL, completed_at = ?
@@ -1868,25 +1826,22 @@ class SuiteManagerStore {
     return row && row.status === 'failed' ? row : null;
   }
 
-  applyAppProjections({ at, instanceId, kinds, operationId, request = {} }) {
+  upsertAppliedRuntime({ applied, at, instanceId, platformRevision }) {
+    const upsert = this.database.prepare(`
+      INSERT INTO app_applied_runtime (instance_id, kind, digest, platform_revision, status, updated_at)
+      VALUES (?, ?, ?, ?, 'applied', ?)
+      ON CONFLICT(instance_id, kind) DO UPDATE SET
+        digest = excluded.digest,
+        platform_revision = excluded.platform_revision,
+        status = 'applied',
+        updated_at = excluded.updated_at
+    `);
+    for (const { digest, kind } of applied) upsert.run(instanceId, kind, digest, platformRevision, at);
+  }
+
+  applyAppProjections({ applied, at, instanceId, operationId, platformRevision = null, request = {} }) {
     this.transaction(() => {
-      for (const kind of kinds) {
-        const projection = this.database.prepare(`
-          SELECT digest
-          FROM app_instance_projections
-          WHERE instance_id = ? AND kind = ?
-        `).get(instanceId, kind);
-        if (!projection) {
-          throw new Error(`App projection ${kind} was not found.`);
-        }
-      }
-      for (const kind of kinds) {
-        this.database.prepare(`
-          UPDATE app_instance_projections
-          SET applied_digest = digest, status = 'applied', updated_at = ?
-          WHERE instance_id = ? AND kind = ?
-        `).run(at, instanceId, kind);
-      }
+      this.upsertAppliedRuntime({ applied, at, instanceId, platformRevision });
       this.database.prepare(`
         INSERT INTO app_operations (
           id, instance_id, kind, status, request_json, started_at, completed_at
@@ -1901,23 +1856,19 @@ class SuiteManagerStore {
     });
   }
 
-  recordAppHealthCheck({ at, errorCode = null, healthy, instanceId, operationId, request = {} }) {
+  // A failed check keeps the digest and revision of the last apply that worked,
+  // so a later look still knows what the host was last known to run.
+  recordAppHealthCheck({ at, digest, errorCode = null, healthy, instanceId, operationId, platformRevision = null, request = {} }) {
     this.transaction(() => {
-      const projection = this.database.prepare(`
-        SELECT digest
-        FROM app_instance_projections
-        WHERE instance_id = ? AND kind = 'health'
-      `).get(instanceId);
-      if (!projection) {
-        throw new Error('App projection health was not found.');
-      }
       this.database.prepare(`
-        UPDATE app_instance_projections
-        SET applied_digest = CASE WHEN ? THEN digest ELSE applied_digest END,
-            status = ?,
-            updated_at = ?
-        WHERE instance_id = ? AND kind = 'health'
-      `).run(healthy ? 1 : 0, healthy ? 'applied' : 'failed', at, instanceId);
+        INSERT INTO app_applied_runtime (instance_id, kind, digest, platform_revision, status, updated_at)
+        VALUES (?, 'health', ?, ?, ?, ?)
+        ON CONFLICT(instance_id, kind) DO UPDATE SET
+          digest = CASE WHEN excluded.status = 'applied' THEN excluded.digest ELSE app_applied_runtime.digest END,
+          platform_revision = CASE WHEN excluded.status = 'applied' THEN excluded.platform_revision ELSE app_applied_runtime.platform_revision END,
+          status = excluded.status,
+          updated_at = excluded.updated_at
+      `).run(instanceId, digest, platformRevision, healthy ? 'applied' : 'failed', at);
       this.database.prepare(`
         INSERT INTO app_operations (
           id, instance_id, kind, status, error_code, request_json, started_at, completed_at
@@ -1935,12 +1886,9 @@ class SuiteManagerStore {
   markAppDisabled({ at, instanceId, operationId, request = {} }) {
     this.transaction(() => {
       this.database.prepare(`
-        UPDATE app_instance_projections
-        SET applied_digest = NULL,
-            status = CASE WHEN kind IN ('compose', 'health') THEN 'rendered' ELSE status END,
-            updated_at = ?
+        DELETE FROM app_applied_runtime
         WHERE instance_id = ? AND kind IN ('compose', 'health')
-      `).run(at, instanceId);
+      `).run(instanceId);
       this.database.prepare(`
         UPDATE app_instances
         SET enabled = 0, status = 'disabled', updated_at = ?
@@ -2001,7 +1949,7 @@ class SuiteManagerStore {
     }
   }
 
-  installAppInstance({ at, config = [], folders = [], instance, operationId, projections, request = {} }) {
+  installAppInstance({ at, config = [], folders = [], instance, operationId, request = {} }) {
     this.transaction(() => {
       this.database.prepare(`
         INSERT INTO app_instances (
@@ -2050,15 +1998,6 @@ class SuiteManagerStore {
           item.fingerprint ?? null,
           at,
         );
-      }
-
-      for (const projection of projections) {
-        this.database.prepare(`
-          INSERT INTO app_instance_projections (
-            instance_id, kind, content_json, digest, applied_digest, status, updated_at
-          )
-          VALUES (?, ?, ?, ?, NULL, 'rendered', ?)
-        `).run(instance.id, projection.kind, projection.contentJson, projection.digest, at);
       }
 
       this.insertAppInstanceFolders(instance.id, folders, at);

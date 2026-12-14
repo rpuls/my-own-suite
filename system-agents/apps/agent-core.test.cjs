@@ -40,10 +40,16 @@ const request = {
 // handshake: both ends ship in one managed update, so there is nothing to
 // negotiate and no list of capabilities for either side to probe.
 test('app agent reports the contract version it shares with Suite Manager', async () => {
-  const core = new AppAgentCore({ applyAppServices: async () => ({ steps: [] }), checkAppHealth: async () => ({}) });
+  const core = new AppAgentCore({ applyAppServices: async () => ({ steps: [] }), checkAppHealth: async () => ({}), platformRevision: 'c'.repeat(40) });
   const status = await core.status();
   assert.equal(status.contractVersion, APP_AGENT_CONTRACT_VERSION);
-  assert.deepEqual(Object.keys(status).sort(), ['contractVersion', 'hostArchitecture', 'service']);
+  assert.deepEqual(Object.keys(status).sort(), ['contractVersion', 'hostArchitecture', 'platformRevision', 'service']);
+});
+
+test('app agent reports the platform revision it runs from, and null when its adapter has none', async () => {
+  assert.equal((await new AppAgentCore({ platformRevision: 'c'.repeat(40) }).status()).platformRevision, 'c'.repeat(40));
+  assert.equal((await new AppAgentCore({ platformRevision: null }).status()).platformRevision, null);
+  assert.equal((await new AppAgentCore({}).status()).platformRevision, null);
 });
 
 // The agent runs on the host and is what invokes `docker build`, so it answers
@@ -430,7 +436,7 @@ test('an address check takes only an app address, which it probes through this m
   await assert.rejects(() => core.waitForAddress({ host: '10.0.0.1', publicUrl: 'https://paperless.example.org/' }), AppRuntimeError);
 });
 
-test('app remove accepts only documented removal fields and delegates volumes', async () => {
+test('app remove accepts only documented removal fields', async () => {
   const calls = [];
   const core = new AppAgentCore({
     async removeAppService(input) {
@@ -443,13 +449,10 @@ test('app remove accepts only documented removal fields and delegates volumes', 
   const result = await core.remove(uninstall);
 
   assert.equal(result.status, 'removed');
-  assert.deepEqual(calls, [{ ...uninstall, serviceIds: [], volumes: [] }]);
-  await core.remove({ ...uninstall, services: ['web', 'database'], volumes: ['data', 'cache'] });
-  assert.deepEqual(calls[1], { ...uninstall, serviceIds: ['web', 'database'], volumes: ['data', 'cache'] });
-  await assert.rejects(() => core.remove({ ...uninstall, volumes: true }), AppRuntimeError);
-  await assert.rejects(() => core.remove({ ...uninstall, volumes: ['../bad'] }), AppRuntimeError);
+  assert.deepEqual(calls, [uninstall]);
+  await assert.rejects(() => core.remove({ ...uninstall, volumes: ['data'] }), AppRuntimeError);
+  await assert.rejects(() => core.remove({ ...uninstall, services: ['web'] }), AppRuntimeError);
   await assert.rejects(() => core.remove({ ...uninstall, packageId: '../example-tool' }), AppRuntimeError);
-  await assert.rejects(() => core.remove({ ...uninstall, services: ['../bad'] }), AppRuntimeError);
   // What an uninstall leaves behind is named by the instance and the revision,
   // so a removal that names neither is refused rather than served as a stop.
   await assert.rejects(() => core.remove({ packageId: 'example-tool' }), AppRuntimeError);
@@ -468,8 +471,6 @@ test('app remove takes the instance and revision that name what an uninstall lea
     installedSourceRevision: request.sourceRevision,
     instanceId: request.instanceId,
     packageId: 'example-tool',
-    services: ['web'],
-    volumes: ['data'],
   });
 
   assert.equal(result.status, 'removed');
@@ -478,8 +479,6 @@ test('app remove takes the instance and revision that name what an uninstall lea
     installedSourceRevision: request.sourceRevision,
     instanceId: request.instanceId,
     packageId: 'example-tool',
-    serviceIds: ['web'],
-    volumes: ['data'],
   });
   await assert.rejects(() => core.remove({ instanceId: 'not-a-uuid', packageId: 'example-tool' }), AppRuntimeError);
   await assert.rejects(() => core.remove({ installedSourceRevision: 'HEAD', instanceId: request.instanceId, packageId: 'example-tool' }), AppRuntimeError);
@@ -504,10 +503,11 @@ test('app stop accepts only package service ids and leaves route removal to unin
     },
   });
 
-  const result = await core.stop({ packageId: 'example-tool', services: ['web'] });
+  const result = await core.stop({ packageId: 'example-tool' });
 
   assert.equal(result.status, 'stopped');
-  assert.deepEqual(calls, [{ packageId: 'example-tool', serviceIds: ['web'] }]);
+  assert.deepEqual(calls, [{ packageId: 'example-tool' }]);
+  await assert.rejects(() => core.stop({ packageId: 'example-tool', services: ['web'] }), AppRuntimeError);
   await assert.rejects(() => core.stop({ packageId: 'example-tool', volumes: ['data'] }), AppRuntimeError);
   await assert.rejects(() => core.stop({ packageId: 'example-tool', removeRoutes: true }), AppRuntimeError);
   await assert.rejects(() => core.stop({ packageId: '../example-tool' }), AppRuntimeError);

@@ -86,8 +86,8 @@ async function fillAccountPassword(ctx, app, dialog) {
 }
 
 // An app that can keep files on a drive gets the lab's, so its folders are
-// exercised whether the package requires them or only offers them. A `drive:<fs>`
-// step earlier in the run names the one to take.
+// exercised whether the package requires them or only offers them. The `drive` step earlier
+// in the run makes the one to take; no other drive is ever picked.
 async function pickDrive(ctx, dialog, storage) {
   const choice = dialog.getByRole('radiogroup', { name: storage?.label || 'Drive for its files' });
   // The picker appears once the storage list has loaded; one that is required always does.
@@ -95,9 +95,10 @@ async function pickDrive(ctx, dialog, storage) {
   if (!await choice.isVisible().catch(() => false)) return null;
   await expect(choice.getByRole('radio').first()).toBeVisible({ timeout: 30000 });
   const offered = await choice.locator('input[type=radio]:not([disabled])').evaluateAll((options) => options.map((option) => option.value).filter(Boolean));
-  const drive = offered.includes(ctx.labDrive) ? ctx.labDrive : offered[0];
+  const drive = offered.includes(ctx.labDrive) ? ctx.labDrive : null;
+  if (!drive && storage?.required) throw new Error('This app needs a drive and the lab has not made one for the run. Add the `drive` step before installing it; a drive the run did not make is never used.');
   if (drive) await choice.locator(`input[type=radio][value="${drive}"]`).check();
-  return drive || null;
+  return drive;
 }
 
 // A drive an app can do without is never asked for at install; it is added the
