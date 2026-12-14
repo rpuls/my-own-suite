@@ -73,6 +73,14 @@ for (const kind of kinds) {
   });
 }
 
+test('a browser that hangs up mid-request is neither answered nor logged as a failure', () => {
+  const hangUp = Object.assign(new Error('aborted'), { code: 'ECONNRESET' });
+  const { logged, status } = answer(hangUp);
+  assert.equal(status, undefined);
+  assert.deepEqual(logged, []);
+  assert.equal(answer(Object.assign(new Error('read ECONNRESET'), { code: 'ECONNRESET' })).logged.length, 1, 'an agent connection reset is still a failure');
+});
+
 function capturedLogger() {
   const lines = [];
   return { lines, logger: createLogger({ stream: { write: (chunk) => lines.push(JSON.parse(String(chunk))) } }) };
