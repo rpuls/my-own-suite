@@ -438,7 +438,7 @@ test('a direct assistant keeps the address it was given until it calls at the ne
   assert.equal(issuedUrl(), 'https://suite.example.com/ai/mcp');
 
   host = 'other.example.org';
-  h.connections.rotateClientToken(client.id);
+  await h.connections.rotateClientToken(client.id);
   assert.equal(issuedUrl(), 'https://other.example.org/ai/mcp');
 });
 

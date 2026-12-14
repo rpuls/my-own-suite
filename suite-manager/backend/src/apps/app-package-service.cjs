@@ -68,6 +68,7 @@ const {
   readAppPackageManifest,
 } = require('./package-manifest.cjs');
 const { accountInputProblem, accountOf } = require('../../../../shared/app-account-contract.cjs');
+const { HOST_ALIAS_PATTERN } = require('../../../../shared/app-agent-contract.cjs');
 const { baseHostOf } = require('../../../../shared/suite-address.cjs');
 const { buildOperationDiagnostics } = require('../diagnostics/operation-diagnostics.cjs');
 const { readStoredRelay, smtpTemplateValues } = require('../settings/smtp-relay.cjs');
@@ -92,12 +93,14 @@ class AppPackageService {
     // thunk because the source service installs through this one, so the two are
     // wired to each other rather than one owning the other.
     externalCatalog = () => [],
+    easyDoorBase = () => null,
     externalClient = null,
     // The Homepage links holding an address under the suite, subdomain to link name.
     homeLinks = async () => new Map(),
     limiter = new AppOperationLimiter(),
     now = () => new Date(),
     officialRepository = 'https://github.com/rpuls/my-own-suite',
+    mcpValues = () => new Map(),
     oidcValues = () => new Map(),
     platformReapply = {},
     secretDir = null,
@@ -114,6 +117,8 @@ class AppPackageService {
     this.now = now;
     this.officialRepository = officialRepository;
     this.oidcValues = oidcValues;
+    this.mcpValues = mcpValues;
+    this.easyDoorBase = easyDoorBase;
     this.secretDir = secretDir || path.join(store.stateDir, 'app-secrets');
     this.store = store;
     this.suiteAddress = suiteAddress;
@@ -339,9 +344,43 @@ class AppPackageService {
     return this.oidcValues(packageId, manifest);
   }
 
+  // The ${mcp.*} values for one app: the suite's tools, if its package declares `assistant`.
+  mcpRuntimeValues(packageId, manifest = null) {
+    return this.mcpValues(packageId, manifest);
+  }
+
+  // The suite's names an app's containers resolve to the host: the suite itself,
+  // its Easy Door name, and the addresses of every app this one is connected to.
+  hostAliasesFor(packageId) {
+    const address = this.suiteAddress?.readOrNull?.();
+    if (!address) return [];
+    const easyDoorBase = this.easyDoorBase();
+    const bases = [...new Set([baseHostOf(address), easyDoorBase].filter(Boolean))];
+    const instances = this.store.getAppInstances();
+    const consumer = instances.find((instance) => instance.packageId === packageId);
+    const providerIds = new Set(this.store.getAppIntegrations()
+      .filter((relationship) => relationship.consumerInstanceId === consumer?.id && relationship.status === 'active')
+      .map((relationship) => relationship.providerInstanceId));
+    const providerHosts = instances.filter((instance) => providerIds.has(instance.id)).flatMap((instance) => this.projectedRouteHostsOf(instance));
+    const names = [address.host, easyDoorBase && `home.${easyDoorBase}`, ...providerHosts.flatMap((host) => bases.map((base) => `${host}.${base}`))];
+    return [...new Set(names.filter((name) => name && HOST_ALIAS_PATTERN.test(name)))].sort();
+  }
+
+  // Everything a materialized runtime reads beside the app's own setup values. An
+  // update passes the manifest it moves to, which may declare what the installed one did not.
+  runtimeValues(packageId, manifest = null) {
+    return {
+      ai: this.aiRuntimeValues(packageId),
+      hostAliases: this.hostAliasesFor(packageId),
+      mcp: this.mcpRuntimeValues(packageId, manifest),
+      oidc: this.oidcRuntimeValues(packageId, manifest),
+      smtp: this.smtpRuntimeValues(),
+    };
+  }
+
   // Every secret an app's runtime receives, so failure diagnostics can blank them.
   redactionSecrets(packageId, configRows, envRows) {
-    return [...redactionSecretsFor(configRows, envRows), this.smtpRuntimeValues()?.get('password'), this.aiRuntimeValues(packageId).get('apiKey'), this.oidcRuntimeValues(packageId).get('clientSecret')].filter(Boolean);
+    return [...redactionSecretsFor(configRows, envRows), this.smtpRuntimeValues()?.get('password'), this.aiRuntimeValues(packageId).get('apiKey'), this.oidcRuntimeValues(packageId).get('clientSecret'), this.mcpRuntimeValues(packageId).get('token')].filter(Boolean);
   }
 
   installProgressOf(packageId) {
@@ -390,7 +429,7 @@ class AppPackageService {
         appHost,
         ...(instance.awaitingAccountSince ? { awaitingAccount: true } : {}),
         caddy: materializeRuntimeCaddy(caddyProjection.content, configRows),
-        compose: materializeRuntimeCompose(composeProjection.content, configRows, envRows, { ai: this.aiRuntimeValues(packageId), oidc: this.oidcRuntimeValues(packageId), smtp: this.smtpRuntimeValues() }),
+        compose: materializeRuntimeCompose(composeProjection.content, configRows, envRows, this.runtimeValues(packageId)),
         health: runtimeHealthFor(manifest, healthProjection),
         instanceId: instance.id,
         packageDigest: instance.packageDigest,

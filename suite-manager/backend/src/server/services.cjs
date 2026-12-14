@@ -2,12 +2,13 @@ const fs = require('node:fs');
 const path = require('node:path');
 
 const { PUBLIC_CLOUD_FRONT_DOORS, hostingTrack } = require('../../../../infrastructure/control-plane-runtime.cjs');
-const { AiConnectionsService } = require('../ai/ai-connections-service.cjs');
+const { AiConnectionsService, mcpUrlOf } = require('../ai/ai-connections-service.cjs');
 const { ChatGptTunnel } = require('../ai/chatgpt-tunnel.cjs');
 const { AiGateway } = require('../ai/ai-gateway.cjs');
 const { AiServiceStore } = require('../ai/ai-service-store.cjs');
 const { AiServices } = require('../ai/ai-services.cjs');
 const { AiStore } = require('../ai/ai-store.cjs');
+const { AppAssistants } = require('../ai/app-assistants.cjs');
 const { AiToolCatalog } = require('../ai/ai-tool-catalog.cjs');
 const { createMosTools } = require('../ai/mos-tools.cjs');
 const { AttentionService } = require('../attention/attention-service.cjs');
@@ -57,6 +58,10 @@ const DEFAULT_FRONTEND_DIST_DIR = path.resolve(__dirname, '..', '..', '..', 'fro
 const DEFAULT_APPS_DIR = path.resolve(__dirname, '..', '..', '..', '..', 'apps');
 
 // Suite Manager's state is one directory inside the machine's state root.
+function easyDoorBaseOf(addressService) {
+  return addressService?.easyDoorHost()?.replace(/^home\./u, '') || null;
+}
+
 function stateRootOf(stateDir) {
   if (process.env.MOS_STATE_ROOT) return process.env.MOS_STATE_ROOT;
   return path.dirname(path.resolve(stateDir));
@@ -179,8 +184,10 @@ function createServices({
   });
   // The package and source services need each other, so this one is assigned after.
   let externalSourceService = null;
-  // Needs the package service, which reads it only when an app's runtime is applied.
+  // These need the package service, which reads them only when an app's runtime is applied.
   let oidcClients = null;
+  let appAssistants = null;
+  let addressService = null;
   const appPackages = new AppPackageService({
     agent: appAgent,
     appsDir,
@@ -189,6 +196,8 @@ function createServices({
     externalClient: externalSourceClient,
     homeLinks: () => homepageConfig.homeServiceHosts(),
     limiter: appOperationLimiter,
+    easyDoorBase: () => easyDoorBaseOf(addressService),
+    mcpValues: (packageId, manifest) => appAssistants?.templateValues(packageId, { manifest }) || new Map(),
     oidcValues: (packageId, manifest) => oidcClients?.templateValues(packageId, { manifest }) || new Map(),
     platformReapply: { platformRevision: readPlatformRevision() },
     store: setup.store,
@@ -200,17 +209,27 @@ function createServices({
     store: setup.store,
   });
   // appUrls is built further down; it is read only once a request arrives.
+  const restartApp = (packageId) => appPackages.restartPackageRuntime(packageId, { ...appUrls.publicUrlOf(packageId), publicUrlFor: appUrls.publicUrls() });
   const aiServices = new AiServices({
     appPackages,
     hostingTrack: hostingTrack(frontDoor),
-    restartApp: (packageId) => appPackages.restartPackageRuntime(packageId, { ...appUrls.publicUrlOf(packageId), publicUrlFor: appUrls.publicUrls() }),
+    restartApp,
     secretDir: appPackages.secretDir,
     serviceStore: new AiServiceStore(setup.store),
     store: setup.store,
   });
+  const aiStore = new AiStore(setup.store);
+  appAssistants = new AppAssistants({
+    aiStore,
+    appPackages,
+    mcpUrl: () => mcpUrlOf(suiteAddress),
+    secretDir: appPackages.secretDir,
+    store: setup.store,
+  });
   const aiConnections = new AiConnectionsService({
+    appAssistants,
     appTokens: { issue: (packageId) => appPackages.issueAiToken(packageId), revoke: (packageId, token) => appPackages.revokeAiToken(packageId, token) },
-    aiStore: new AiStore(setup.store),
+    aiStore,
     appUrlOf: (packageId) => appUrls.publicUrlOf(packageId).publicUrl,
     catalog: new AiToolCatalog({
       appPackages,
@@ -227,7 +246,9 @@ function createServices({
       secretDir: appPackages.secretDir,
       store: setup.store,
     }),
+    restartApp,
     secretDir: appPackages.secretDir,
+    store: setup.store,
     suiteAddress,
   });
   const aiGateway = new AiGateway({ connections: aiConnections });
@@ -241,7 +262,7 @@ function createServices({
   const signIn = new SignInService({ alerts, recordSecurityEvent, securityLogger, setup, throttle, vault });
   const appUrls = createAppPublicUrls({ appPackages, homepageConfig, suiteAddress });
   // Built after the app and Homepage services because moving the address re-bakes both.
-  const addressService = new SuiteAddressService({
+  addressService = new SuiteAddressService({
     agent: httpsAgent,
     bootstrapHost: homeHost,
     bootstrapScheme: PUBLIC_CLOUD_FRONT_DOORS.includes(frontDoor) ? 'https' : 'http',
@@ -261,7 +282,7 @@ function createServices({
   oidcClients = new OidcClients({
     appPackages,
     forgetClient: (clientId) => oidc.forgetClient(clientId),
-    easyDoorBase: () => addressService.easyDoorHost()?.replace(/^home\./u, '') || null,
+    easyDoorBase: () => easyDoorBaseOf(addressService),
     secretDir: appPackages.secretDir,
     store: setup.store,
     subject: oidcState.subject,

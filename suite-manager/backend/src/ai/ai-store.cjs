@@ -11,7 +11,7 @@ const LEVELS = ['off', 'see', 'act'];
 
 const CLIENT_COLUMNS = `
   id, name, preset, route, default_level AS defaultLevel, enabled,
-  created_at AS createdAt, last_used_at AS lastUsedAt, issued_url AS issuedUrl
+  created_at AS createdAt, last_used_at AS lastUsedAt, issued_url AS issuedUrl, instance_id AS instanceId
 `;
 
 function clientRow(row) {
@@ -43,14 +43,22 @@ class AiStore {
     return clientRow(this.db.prepare(`SELECT ${CLIENT_COLUMNS} FROM ai_clients WHERE id = ?`).get(id));
   }
 
+  clientByInstanceId(instanceId) {
+    return clientRow(this.db.prepare(`SELECT ${CLIENT_COLUMNS} FROM ai_clients WHERE instance_id = ?`).get(instanceId));
+  }
+
+  tokenHashOf(id) {
+    return this.db.prepare('SELECT token_hash AS tokenHash FROM ai_clients WHERE id = ?').get(id)?.tokenHash ?? null;
+  }
+
   clientByTokenHash(tokenHash) {
     return clientRow(this.db.prepare(`SELECT ${CLIENT_COLUMNS} FROM ai_clients WHERE token_hash = ?`).get(tokenHash));
   }
 
-  createClient({ at, id, issuedUrl, name, preset, route, tokenHash }) {
+  createClient({ at, id, instanceId = null, issuedUrl, name, preset, route, tokenHash }) {
     this.db.prepare(`
-      INSERT INTO ai_clients (id, name, preset, route, token_hash, created_at, issued_url) VALUES (?, ?, ?, ?, ?, ?, ?)
-    `).run(id, name, preset, route, tokenHash, at, issuedUrl);
+      INSERT INTO ai_clients (id, name, preset, route, token_hash, created_at, issued_url, instance_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+    `).run(id, name, preset, route, tokenHash, at, issuedUrl, instanceId);
   }
 
   updateClient(id, { defaultLevel, enabled, name }) {

@@ -57,7 +57,7 @@ export function clientMeta(client: AiClient, sources: AiSource[], tunnel: AiTunn
   if (!client.enabled) return 'Turned off · settings kept';
   if (tunnelBroken(client, tunnel)) return lastConnected(client);
   if (tunnel && tunnel.state !== 'connected') return TUNNEL_WORDS[tunnel.state];
-  return [tunnel ? 'Through OpenAI\'s tunnel' : null, lastConnected(client), grantsMeta(client, sources)].filter(Boolean).join(' · ');
+  return [client.route === 'app' ? 'Installed app' : null, tunnel ? 'Through OpenAI\'s tunnel' : null, lastConnected(client), grantsMeta(client, sources)].filter(Boolean).join(' · ');
 }
 
 export function headLead(sources: AiSource[]) {
@@ -120,6 +120,12 @@ export function tokenHelp(source: AiSource, level: AiLevel) {
   return level === 'off'
     ? `Needs one step in ${source.name} before an assistant can use it.`
     : `MOS no longer has a ${source.name} token, so no assistant can use ${source.name} right now. Set it up again to continue.`;
+}
+
+export function rotateWarning(client: AiClient) {
+  return client.route === 'app'
+    ? `${client.name} restarts with a new token, and its current one stops working at once.`
+    : `${client.name}'s current token stops working at once, and ${client.name} cannot reach your apps until you paste the new one into it.`;
 }
 
 export function reloadHint(client: AiClient) {
