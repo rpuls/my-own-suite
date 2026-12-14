@@ -401,7 +401,7 @@ export function RotateTokenDialog({ busy, client, error, onClose, onRotate }: { 
   return <Dialog
     footer={<>
       <button className="mos-btn mos-btn-secondary" disabled={busy} onClick={onClose} type="button">Cancel</button>
-      <button className="mos-btn mos-btn-primary" disabled={busy || !ownerPassword} form="suite-ai-rotate" type="submit">{busy ? <><Spinner />Making</> : 'Make a new token'}</button>
+      <button className="mos-btn mos-btn-primary" disabled={busy || !ownerPassword} form="suite-ai-rotate" type="submit">{busy ? <><Spinner reason="network" />Making</> : 'Make a new token'}</button>
     </>}
     onClose={() => { if (!busy) onClose(); }}
     title={`New token for ${client.name}?`}
@@ -418,7 +418,7 @@ export function RemoveClientDialog({ busy, client, error, onClose, onRemove }: {
   return <Dialog
     footer={<>
       <button className="mos-btn mos-btn-secondary" disabled={busy} onClick={onClose} type="button">Cancel</button>
-      <button className="mos-btn mos-btn-danger" disabled={busy} onClick={onRemove} type="button">{busy ? <><Spinner />Removing</> : 'Remove'}</button>
+      <button className="mos-btn mos-btn-danger" disabled={busy} onClick={onRemove} type="button">{busy ? <><Spinner reason="network" />Removing</> : 'Remove'}</button>
     </>}
     onClose={() => { if (!busy) onClose(); }}
     title={`Remove ${client.name}?`}

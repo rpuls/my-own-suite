@@ -1,7 +1,7 @@
 import type { ReactNode } from 'react';
 
 import { ProgressSteps, type ProgressStep } from '../../../components/ProgressSteps';
-import { AdvancedPanel, Notice, PanelBand, PanelBody, Spinner } from '../../../components/ui';
+import { AdvancedPanel, Notice, PanelBand, PanelBody, Spinner, type SpinnerReason } from '../../../components/ui';
 import type { AddressChange, AddressStatus, AppReconciliationResult, Contact, LiveProgress, RebuildQueueEntry, SuiteAddress, SuiteAddressController } from './model';
 
 const CHANGE_STAGE_SENTENCES: Record<string, string> = {
@@ -9,6 +9,8 @@ const CHANGE_STAGE_SENTENCES: Record<string, string> = {
   caddy: 'Configuring the web server and waiting for the certificate. This can take a minute or two.',
   recorded: 'Recording the new address.',
 };
+
+const STAGE_SPINNERS: Record<string, SpinnerReason> = { apps: 'apps', caddy: 'network' };
 
 const listOf = (names: string[]) => new Intl.ListFormat('en', { type: 'conjunction' }).format(names);
 
@@ -28,7 +30,7 @@ const QUEUE_STEPS: Record<RebuildQueueEntry['state'], Pick<ProgressStep, 'detail
 };
 
 function RebuildQueue({ queue }: { queue: RebuildQueueEntry[] }) {
-  const steps = queue.map((entry): ProgressStep => ({ id: entry.name, label: entry.name, seconds: entry.seconds ?? undefined, ...QUEUE_STEPS[entry.state] }));
+  const steps = queue.map((entry): ProgressStep => ({ id: entry.name, label: entry.name, reason: 'apps', seconds: entry.seconds ?? undefined, ...QUEUE_STEPS[entry.state] }));
   return <PanelBody><ProgressSteps error="" errorTitle="" steps={steps} /></PanelBody>;
 }
 
@@ -50,7 +52,7 @@ export function AddressBand({ note, status, suite }: { note: string; status: Add
   const apps = change.stage === 'apps' ? change.live.apps : null;
   const doing = apps ? appsSentence(apps) : CHANGE_STAGE_SENTENCES[change.stage || ''] || 'Starting.';
   return <>
-    <PanelBand busy note={`${doing}${suite.contact === 'unreachable' ? ' The web server is restarting, so this page has no answer for a moment. It keeps asking.' : ''}`} title={`Moving your suite to ${target}`} tone="info" />
+    <PanelBand busy note={`${doing}${suite.contact === 'unreachable' ? ' The web server is restarting, so this page has no answer for a moment. It keeps asking.' : ''}`} reason={STAGE_SPINNERS[change.stage || '']} title={`Moving your suite to ${target}`} tone="info" />
     {queueBody}
   </>;
 }

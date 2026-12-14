@@ -1,7 +1,7 @@
 import { useEffect, useState, type ReactNode } from 'react';
 
 import { ProgressSteps, type ProgressStep } from '../../components/ProgressSteps';
-import { Icon, ScreenHold, Spinner, Stepper } from '../../components/ui';
+import { Icon, ScreenHold, Spinner, Stepper, type SpinnerReason } from '../../components/ui';
 import { buildChanged, servedBuildId } from '../../frontend-build';
 import { postJson } from '../../lib/api';
 import { navigateTo } from '../../lib/navigation';
@@ -25,6 +25,8 @@ const RELOAD_DELAY_MS = 2_500;
 const RESTART_STEP = 3;
 const APPS_STEP = 4;
 
+// The backup pauses the apps; downloading and building are plain work; the restart is the whole suite.
+const STEP_SPINNERS: (SpinnerReason | undefined)[] = ['apps', undefined, undefined, 'restart'];
 const STEP_TITLES = ['Backing up your suite', 'Downloading the new version', 'Building the new version of MOS', 'Restarting MOS on the new version'];
 
 async function readProgress(): Promise<UpdateProgress | null> {
@@ -47,7 +49,7 @@ const APP_STEPS: Record<UpdateApps['queue'][number]['state'], Pick<ProgressStep,
 };
 
 function appSteps({ queue }: UpdateApps): ProgressStep[] {
-  return queue.map((entry) => ({ id: entry.name, label: entry.name, ...APP_STEPS[entry.state], ...(entry.reason ? { detail: entry.reason } : {}) }));
+  return queue.map((entry): ProgressStep => ({ id: entry.name, label: entry.name, reason: 'apps', ...APP_STEPS[entry.state], ...(entry.reason ? { detail: entry.reason } : {}) }));
 }
 
 // An unanswered poll while holding is MOS restarting under the update, not the update ending.
@@ -161,7 +163,7 @@ export function UpdateHold() {
   if (hold.phase === 'done') {
     return <ScreenHold label="MOS is up to date" tone="success">
       <HoldHead icon={<Icon name="check" />} title="MOS is up to date" />
-      <p className="suite-hold-copy suite-hold-working"><Spinner reason="restart" />Opening the new version of Suite Manager…</p>
+      <p className="suite-hold-copy suite-hold-working"><Spinner />Opening the new version of Suite Manager…</p>
     </ScreenHold>;
   }
 
@@ -190,9 +192,10 @@ export function UpdateHold() {
   const restarting = hold.phase === 'reconnecting';
   const step = restarting ? RESTART_STEP : progressStep(progress.job?.stage || null);
   const note = backupNote(progress);
+  const reason = STEP_SPINNERS[step];
   return <ScreenHold label={restarting ? 'MOS is restarting' : 'MOS is updating'}>
-    <HoldHead icon={<Spinner reason="restart" />} subtitle={targetOf(progress)} title={restarting ? 'MOS is restarting' : 'MOS is updating'} />
-    <Stepper currentStepIndex={step} reason="restart" steps={PROGRESS_STEPS} working />
+    <HoldHead icon={<Spinner reason={reason} />} subtitle={targetOf(progress)} title={restarting ? 'MOS is restarting' : 'MOS is updating'} />
+    <Stepper currentStepIndex={step} reason={reason} steps={PROGRESS_STEPS} working />
     <div className="suite-hold-copy">
       <strong>{STEP_TITLES[Math.min(step, RESTART_STEP)]}</strong>
       <p>{restarting

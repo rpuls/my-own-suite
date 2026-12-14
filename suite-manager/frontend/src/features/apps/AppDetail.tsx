@@ -378,7 +378,7 @@ export function AppDetail({
             owner has read. */}
         <div className="suite-app-action-bar">
           {waitingForSignIn ? <button className="mos-btn mos-btn-primary" disabled={installing} onClick={() => setConfigOpen(true)} type="button">{installing ? <><Spinner reason="apps" />Setting up</> : 'Choose your sign-in'}</button> : updateWaiting ? <>
-            <button className="mos-btn mos-btn-primary" disabled={comparisonLoading || updateRunning} onClick={() => void prepareUpdate()} type="button">{updateRunning ? <><Spinner reason="apps" />Updating</> : comparisonLoading ? <><Spinner reason="network" />Checking update</> : 'Review update'}</button>
+            <button className="mos-btn mos-btn-primary" disabled={comparisonLoading || updateRunning} onClick={() => void prepareUpdate()} type="button">{updateRunning ? <><Spinner reason="apps" />Updating</> : comparisonLoading ? <><Spinner />Checking update</> : 'Review update'}</button>
             {primaryDestination ? <a className="mos-btn mos-btn-secondary" href={url}>Open {app.name}</a> : null}
           </> : ready && primaryDestination ? <a className="mos-btn mos-btn-primary" href={url}>Open {app.name}</a> : ready && isCompanionApp(app) && installedCompatiblePeers.length ? <button className="mos-btn mos-btn-primary" onClick={() => onSelect(installedCompatiblePeers[0]!)} type="button">View compatible app</button> : ready && isCompanionApp(app) ? <button className="mos-btn mos-btn-primary" disabled type="button">Install compatible app</button> : disabled ? <button className="mos-btn mos-btn-primary" disabled={installing} onClick={() => onLifecycle(app, 'enable')} type="button">{installing ? <><Spinner reason="apps" />Starting</> : 'Start'}</button> : incomplete ? <InstallButton disabled={installing} installing={installing} label="Finish install" onClick={() => onInstall(app, { showOnHomepage: resumeHomepage })} unmet={app.unmetRequirements} /> : <InstallButton disabled={!app.validation.valid || installing} installing={installing} onClick={() => setConfigOpen(true)} unmet={app.unmetRequirements} />}
           {ready && !waitingForSignIn && hasGuide(app) && !guideCompleted ? <button className="mos-btn mos-btn-secondary" disabled={guideUpdating} onClick={openGuide} type="button">{guideStatusLabel(app)}</button> : null}
@@ -487,7 +487,7 @@ export function AppDetail({
           {app.catalogUpdate.available.sourceChannel === 'added-source' ? <p>
             {`A source you added publishes this${sourceReadAt ? `, as MOS read its list ${sourceCheckedLabel(sourceReadAt)}` : ''}. MOS re-reads each source every few hours, and reviewing the update asks the repository directly. Nothing here has been reviewed by MOS.`}
           </p> : null}
-          {updateWaiting ? null : <button className="mos-btn mos-btn-secondary" disabled={comparisonLoading} onClick={() => void prepareUpdate()} type="button">{comparisonLoading ? <><Spinner reason="network" />Checking update</> : 'Review update'}</button>}
+          {updateWaiting ? null : <button className="mos-btn mos-btn-secondary" disabled={comparisonLoading} onClick={() => void prepareUpdate()} type="button">{comparisonLoading ? <><Spinner />Checking update</> : 'Review update'}</button>}
           {comparisonError ? <p role="alert">{comparisonError}</p> : null}
         </section> : null}
 
@@ -499,7 +499,7 @@ export function AppDetail({
           <p>{sourceReadAt
             ? `MOS read what this source publishes ${sourceCheckedLabel(sourceReadAt)}, and it offers nothing newer than what you have. Checking asks its repository directly, right now.`
             : 'MOS has no current list of what this source publishes, so it cannot say whether a newer version exists — the source may have been removed or paused, or it may no longer publish this app. Checking asks its repository directly, right now.'}</p>
-          <button className="mos-btn mos-btn-secondary" disabled={comparisonLoading} onClick={() => void prepareUpdate()} type="button">{comparisonLoading ? <><Spinner reason="network" />Checking</> : 'Check for updates'}</button>
+          <button className="mos-btn mos-btn-secondary" disabled={comparisonLoading} onClick={() => void prepareUpdate()} type="button">{comparisonLoading ? <><Spinner />Checking</> : 'Check for updates'}</button>
           {comparisonError ? <p role="alert">{comparisonError}</p> : null}
         </section> : null}
 

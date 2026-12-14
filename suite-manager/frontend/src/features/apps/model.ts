@@ -6,7 +6,7 @@ import type { AppJob, AppPackageSummary, CatalogStatus, ExternalCard, InstallSte
 const UPDATE_STEPS: UpdateStep[] = [
   { detail: 'Making sure both versions are still the ones you reviewed.', id: 'check', label: 'Checking the update', status: 'pending' },
   { detail: 'Building the new version on your server. This is the long part.', id: 'build', label: 'Building the new version', status: 'pending' },
-  { detail: 'Starting the new version in place of the current one and checking it works. The app is briefly unavailable.', id: 'switch', label: 'Switching over', status: 'pending' },
+  { detail: 'Starting the new version in place of the current one and checking it works. The app is briefly unavailable.', id: 'switch', label: 'Switching over', reason: 'apps', status: 'pending' },
   { detail: 'Recording the new version.', id: 'finish', label: 'Finishing', status: 'pending' },
 ];
 
@@ -295,13 +295,14 @@ export function requirementsFor(app: AppPackageSummary) {
 function defaultInstallSteps(showOnHomepage = true): InstallStep[] {
   return [
     { detail: 'Saving the app choice and generating any safe defaults.', id: 'prepare', label: 'Preparing app', status: 'pending' },
-    { detail: 'Building and starting the app. Its first start can take a few minutes.', id: 'runtime', label: 'Starting app', status: 'pending' },
-    { detail: 'Creating your sign-in inside the app. Its address stays closed until it exists.', id: 'account', label: 'Your sign-in', status: 'pending' },
-    { detail: 'Waiting until its web address opens, certificate included.', id: 'address', label: 'Web address', status: 'pending' },
+    { detail: 'Building and starting the app. Its first start can take a few minutes.', id: 'runtime', label: 'Starting app', reason: 'apps', status: 'pending' },
+    { detail: 'Creating your sign-in inside the app. Its address stays closed until it exists.', id: 'account', label: 'Your sign-in', reason: 'network', status: 'pending' },
+    { detail: 'Waiting until its web address opens, certificate included.', id: 'address', label: 'Web address', reason: 'network', status: 'pending' },
     ...(showOnHomepage ? [{
       detail: showOnHomepage ? 'Adding a clean shortcut to your private Homepage.' : 'Leaving Homepage unchanged for now.',
       id: 'homepage',
       label: 'Homepage shortcut',
+      reason: 'network',
       status: 'pending',
     } satisfies InstallStep] : []),
     { detail: 'The app is ready to open.', id: 'ready', label: 'Ready', status: 'pending' },

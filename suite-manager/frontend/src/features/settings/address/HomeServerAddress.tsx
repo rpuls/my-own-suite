@@ -27,7 +27,7 @@ function EasyDoorLockBand({ certificate }: { certificate: AddressStatus['easyDoo
     const until = certificate.notAfter ? new Date(certificate.notAfter).toLocaleDateString(undefined, { dateStyle: 'long' }) : null;
     return <PanelBand icon="lock" note={`Every browser trusts this address. The certificate renews itself${until ? `; the current one is valid until ${until}` : ''}.`} title="Trusted HTTPS" />;
   }
-  return <PanelBand busy note="MOS is getting a trusted certificate for this address. Until it arrives your suite works over plain HTTP, and apps that need HTTPS wait. There is nothing to do: everything switches over by itself." title="HTTPS is on its way" tone="info" />;
+  return <PanelBand busy reason="network" note="MOS is getting a trusted certificate for this address. Until it arrives your suite works over plain HTTP, and apps that need HTTPS wait. There is nothing to do: everything switches over by itself." title="HTTPS is on its way" tone="info" />;
 }
 
 function EasyDoorCertificateDetails({ certificate }: { certificate: AddressStatus['easyDoorCertificate'] }) {

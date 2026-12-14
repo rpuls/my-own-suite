@@ -36,7 +36,7 @@ type DriveJob = ReturnType<typeof useDriveJob>;
 // How "use it again" went, said the same way from the eject flow and from the row.
 function UseAgainOutcome({ appNames, share, using }: { appNames: string[]; share: boolean; using: DriveJob }) {
   const thing = share ? 'shared folder' : 'drive';
-  if (using.phase === 'working') return <p className="suite-storage-flow-working"><Spinner reason={share ? 'network' : undefined} />{share ? 'Connecting the shared folder…' : 'Opening the drive again…'}</p>;
+  if (using.phase === 'working') return <p className="suite-storage-flow-working"><Spinner />{share ? 'Connecting the shared folder…' : 'Opening the drive again…'}</p>;
   if (using.phase === 'done') return <Notice title="In use again" variant="success"><p>{appNames.length ? `${joinNames(appNames)} ${appNames.length > 1 ? 'are' : 'is'} starting again.` : `The ${thing} is open again.`}</p></Notice>;
   if (using.phase === 'failed') return <Notice title={`The ${thing} was not opened`} variant="warning"><p>{using.failure}{share ? '' : ' Unplug it and plug it back in.'}</p></Notice>;
   return null;
@@ -66,7 +66,7 @@ export function EjectDialog({ act, appNames, entry, onClose }: { act: Act; appNa
   const footer = phase === 'ask'
     ? <><button className="mos-btn mos-btn-secondary" onClick={onClose} type="button">Cancel</button><button className="mos-btn mos-btn-primary" onClick={() => void start('eject')} type="button">{share ? 'Disconnect' : 'Eject'}</button></>
     : phase === 'done' && using.phase !== 'done'
-      ? <><button className="mos-btn mos-btn-secondary" disabled={working} onClick={() => void using.start('use')} type="button">{using.phase === 'working' ? <><Spinner reason={share ? 'network' : undefined} />Opening it</> : share ? 'Connect again' : 'Use it again'}</button><button className="mos-btn mos-btn-primary" disabled={working} onClick={onClose} type="button">Done</button></>
+      ? <><button className="mos-btn mos-btn-secondary" disabled={working} onClick={() => void using.start('use')} type="button">{using.phase === 'working' ? <><Spinner />Opening it</> : share ? 'Connect again' : 'Use it again'}</button><button className="mos-btn mos-btn-primary" disabled={working} onClick={onClose} type="button">Done</button></>
       : <button className="mos-btn mos-btn-primary" disabled={working} onClick={onClose} type="button">{phase === 'failed' ? 'Close' : 'Done'}</button>;
   return <Dialog footer={footer} onClose={() => { if (!working) onClose(); }} title={share ? `Disconnect ${entry.name}?` : `Eject the ${entry.name}?`}>
     {phase === 'ask' ? <EjectQuestion appNames={appNames} entry={entry} /> : null}

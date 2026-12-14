@@ -89,8 +89,8 @@ const SECRET_LOOKING_NAME = /_(secret|token|key|password)$/iu;
 
 const SAVE_STEPS: SaveStep[] = [
   { detail: 'Checking the names against the settings MOS manages.', id: 'validate', label: 'Checking variables', status: 'pending' },
-  { detail: 'Rebuilding the app with its new environment.', id: 'apply', label: 'Applying', status: 'pending' },
-  { detail: 'Waiting for the app to answer again. This can take a minute.', id: 'health', label: 'Checking the app came back', status: 'pending' },
+  { detail: 'Rebuilding the app with its new environment.', id: 'apply', label: 'Applying', reason: 'apps', status: 'pending' },
+  { detail: 'Waiting for the app to answer again. This can take a minute.', id: 'health', label: 'Checking the app came back', reason: 'network', status: 'pending' },
 ];
 
 // A manifest setup field carries one `label`, so an author with something to

@@ -27,7 +27,7 @@ function RemoveTokenDialog({ allowed, busy, onClose, onRemove, source }: { allow
   return <Dialog
     footer={<>
       <button className="mos-btn mos-btn-secondary" disabled={busy} onClick={onClose} type="button">Cancel</button>
-      <button className="mos-btn mos-btn-danger" disabled={busy} onClick={onRemove} type="button">{busy ? <><Spinner />Removing</> : 'Remove'}</button>
+      <button className="mos-btn mos-btn-danger" disabled={busy} onClick={onRemove} type="button">{busy ? <><Spinner reason="network" />Removing</> : 'Remove'}</button>
     </>}
     onClose={() => { if (!busy) onClose(); }}
     title={`Remove the ${source.name} token?`}

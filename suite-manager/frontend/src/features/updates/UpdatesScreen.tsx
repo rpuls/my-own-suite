@@ -176,7 +176,7 @@ function BackupBand({ job, status, updating }: { job: UpdateJob | null; status: 
     </PanelBand>;
   }
   if (updating && BACKUP_STAGES.has(job?.stage || '')) {
-    return <PanelBand busy note={`To ${destination}, before anything changes`} title="Backing up your suite" tone="accent" />;
+    return <PanelBand busy note={`To ${destination}, before anything changes`} reason="apps" title="Backing up your suite" tone="accent" />;
   }
   return <PanelBand icon="backup" note={`To ${destination} — MOS waits if it isn't connected`} title="Backed up first" tone="info" />;
 }
@@ -335,7 +335,7 @@ export function UpdatesScreen() {
                   {status.track.type === 'stable' && status.latestRelease.version ? `Update to ${status.latestRelease.version}` : 'Update now'}
                 </button> : null}
                 <button className="mos-btn mos-btn-secondary" disabled={Boolean(busy) || running || checking} onClick={() => void checkAgain()} type="button">
-                  {checking || busy === 'track' ? <><Spinner reason="network" />Checking</> : <><Icon name="refresh" />Check again</>}
+                  {checking || busy === 'track' ? <><Spinner />Checking</> : <><Icon name="refresh" />Check again</>}
                 </button>
               </div>
               {status.trackConfigurationAvailable ? <div className="suite-updates-track">

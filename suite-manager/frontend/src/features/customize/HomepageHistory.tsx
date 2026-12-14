@@ -37,7 +37,7 @@ function RestoreDialog({ checkpoint, onClose, onRestored }: { checkpoint: Checkp
   return <Dialog
     footer={<>
       <button className="mos-btn mos-btn-secondary" disabled={busy} onClick={onClose} type="button">Cancel</button>
-      <button className="mos-btn mos-btn-primary" disabled={busy} onClick={() => void restore(reopens)} type="button">{busy ? <><Spinner />Going back</> : reopens ? 'Go back and open them' : 'Go back'}</button>
+      <button className="mos-btn mos-btn-primary" disabled={busy} onClick={() => void restore(reopens)} type="button">{busy ? <><Spinner reason="network" />Going back</> : reopens ? 'Go back and open them' : 'Go back'}</button>
     </>}
     onClose={() => { if (!busy) onClose(); }}
     title="Go back to this version?"

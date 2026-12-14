@@ -76,8 +76,8 @@ function ChangeConsequences({ baseUrl, embeddingModel, place, service, users }: 
 }
 
 function submitLabel(service: AiService | undefined, users: AiServiceApp[], moved: boolean, busy: Busy) {
-  if (!service) return busy ? <><Spinner reason="network" />Adding</> : 'Add';
-  if (busy === 'save-test') return <><Spinner reason="network" />Saving</>;
+  if (!service) return busy ? <><Spinner />Adding</> : 'Add';
+  if (busy === 'save-test') return <><Spinner />Saving</>;
   if (busy === 'save-restart') return <><Spinner reason="apps" />Saving</>;
   if (!users.some((app) => app.running)) return 'Save';
   return moved ? 'Move and restart' : 'Save and restart';
