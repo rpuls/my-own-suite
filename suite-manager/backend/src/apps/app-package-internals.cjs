@@ -175,7 +175,8 @@ function resolveConfigTemplate(value, configRows, { ai = null, app = {}, include
 // value MOS does not have is left out, so an app with no service, or a service
 // with no key or search model, sees those variables unset. ${oidc.*} likewise:
 // an app the owner has not let sign them in with MOS sees none of them.
-// A materialized variable that reads a secret MOS does not hold is left out, never shipped as literal text.
+// A materialized variable that reads a setup value MOS does not hold, an optional
+// field left empty or a missing secret, is left out, never shipped as literal text.
 function renderEnvironment(environment, configRows, options = {}) {
   const { ai = null, includeSecrets = false, oidc = null, smtp = null } = options;
   const relayUnconfigured = smtp instanceof Map && smtp.get('configured') !== 'true';
@@ -184,11 +185,11 @@ function renderEnvironment(environment, configRows, options = {}) {
   const missingAiValue = missingValue('ai', ai);
   const missingOidcValue = missingValue('oidc', oidc);
   const heldKeys = new Set((configRows || []).map((row) => row.key));
-  const missingSecret = (value) => includeSecrets
-    && [...String(value).matchAll(/\$\{secret\.([a-z][A-Za-z0-9]*)\}/gu)].some(([, key]) => !heldKeys.has(key));
+  const missingSetupValue = (value) => includeSecrets
+    && [...String(value).matchAll(/\$\{(?:config|secret)\.([a-z][A-Za-z0-9]*)\}/gu)].some(([, key]) => !heldKeys.has(key));
   return Object.fromEntries(
     Object.entries(environment || {})
-      .filter(([, value]) => !(relayUnconfigured && /\$\{smtp\./u.test(String(value))) && !missingAiValue(value) && !missingOidcValue(value) && !missingSecret(value))
+      .filter(([, value]) => !(relayUnconfigured && /\$\{smtp\./u.test(String(value))) && !missingAiValue(value) && !missingOidcValue(value) && !missingSetupValue(value))
       .map(([key, value]) => [key, resolveConfigTemplate(value, configRows, options)]),
   );
 }

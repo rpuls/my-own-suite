@@ -189,6 +189,16 @@ test('an env var that reads a secret MOS does not hold is left out of the projec
   assert.deepEqual(materializeRuntimeCompose(compose, held).services[0].environment, { SECRET_KEY: 'held-value' });
 });
 
+test('an env var that reads an optional setup field the owner left empty is left out, never shipped as literal text', () => {
+  const { materializeRuntimeCompose, renderDryRunProjections } = require('../src/apps/app-package-internals.cjs');
+  const compose = { services: [{ environment: { EXTRA_URL: '${config.extraUrl}', NAME: '${config.name}' }, id: 'app' }] };
+  const held = [{ key: 'name', secret: false, value: 'Owner' }];
+  assert.deepEqual(materializeRuntimeCompose(compose, held).services[0].environment, { NAME: 'Owner' });
+  // The stored render keeps the reference, as it does for integration env resolved later.
+  const manifest = { health: { type: 'http', url: 'http://app:80/' }, id: 'app', resources: { services: { app: { dockerfile: 'Dockerfile', env: compose.services[0].environment, internalPort: 80 } } }, routes: [] };
+  assert.equal(renderDryRunProjections(manifest, held).find((projection) => projection.kind === 'compose').content.services[0].environment.EXTRA_URL, '${config.extraUrl}');
+});
+
 test('Stirling PDF asks an existing install for nothing, and a new install still needs a sign-in name', () => {
   const { compareAppPackages } = require('../src/apps/app-update-comparison.cjs');
   const { accountInputProblem, accountOf } = require('../../../shared/app-account-contract.cjs');
