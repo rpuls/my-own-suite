@@ -73,8 +73,9 @@ class OidcClients {
   }
 
   // External packages never gain the owner's identity by declaring it: the owner turns it on.
+  // A stopped app keeps the choice, so starting it renders its sign-in again; find() refuses it meanwhile.
   enabled(instance) {
-    if (!instance || instance.status === 'disabled' || !this.declaredOidc(instance)) return false;
+    if (!instance || !this.declaredOidc(instance)) return false;
     const chosen = this.store.getAppSignIn(instance.id);
     return chosen === null ? !parseNamespacedPackageId(instance.packageId).namespaced : chosen;
   }
@@ -85,12 +86,12 @@ class OidcClients {
     return readSecretValue(this.secretDir, target);
   }
 
-  // An app whose sign-in is off keeps no way back in: no live grant or token, and a new secret next time.
+  // An app whose sign-in is off, or that is stopped or gone, keeps no way back in:
+  // no live grant or token, and a new secret next time. A reinstall reuses the client id.
   revoke(packageId) {
-    const instance = this.store.getAppInstanceByPackageId(packageId);
-    if (!instance) return;
-    fs.rmSync(secretFilePath(this.secretDir, instance.id, CLIENT_SECRET_KEY), { force: true });
     this.forgetClient(packageId);
+    const instance = this.store.getAppInstanceByPackageId(packageId);
+    if (instance) fs.rmSync(secretFilePath(this.secretDir, instance.id, CLIENT_SECRET_KEY), { force: true });
   }
 
   requiresPkce(clientId) {
@@ -99,7 +100,7 @@ class OidcClients {
 
   find(clientId) {
     const instance = this.store.getAppInstanceByPackageId(clientId);
-    if (!this.enabled(instance)) return null;
+    if (instance?.status === 'disabled' || !this.enabled(instance)) return null;
     return clientMetadata({
       clientId: instance.packageId,
       clientName: this.manifestOf(instance).name || instance.packageId,

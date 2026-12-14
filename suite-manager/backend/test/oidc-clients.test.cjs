@@ -58,9 +58,11 @@ test('a package that does not declare oidc gets no client and cannot be turned o
   assert.throws(() => clients.choose('photos', true), { code: 'APP_SIGN_IN_UNSUPPORTED' });
 });
 
-test('a disabled app has no client', (t) => {
+test('a disabled app has no client, yet keeps its sign-in values for the start that brings it back', (t) => {
   const { clients } = fixture(t, { instances: [{ ...official, status: 'disabled' }] });
   assert.equal(clients.find('photos'), null);
+  assert.equal(clients.templateValues('photos').get('clientId'), 'photos');
+  assert.equal(clients.statusOf('photos').enabled, true);
 });
 
 test('the client may return to the app under the recorded address and the Easy Door', (t) => {
@@ -105,6 +107,12 @@ test('turning an app off forgets what it holds and gives it a new secret next ti
   assert.deepEqual(forgotten, ['photos']);
   clients.choose('photos', true);
   assert.notEqual(clients.find('photos').client_secret, first);
+});
+
+test('an uninstalled app is forgotten even after its row is gone, so a reinstall under the same client id starts clean', (t) => {
+  const { clients, forgotten } = fixture(t, { instances: [] });
+  clients.revoke('photos');
+  assert.deepEqual(forgotten, ['photos']);
 });
 
 test('PKCE is required unless the package says the app cannot send it', (t) => {

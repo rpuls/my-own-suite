@@ -27,7 +27,7 @@ Suite Manager shows these entries on its update screen, and `npm run release:che
 
 ### Removed
 
-- **MOS no longer repairs an NTFS drive itself.** Check drive is gone: the quick repair it ran could lose files that were already saved when a drive was pulled while being written. A drive pulled while in use now opens as normal, and its row says so until you eject it. One that needs a check, such as a drive Windows left in fast startup, still opens read-only so its apps can read it, and **How to fix** on its row shows how to check it on a Windows computer.
+- **MOS no longer repairs an NTFS drive itself.** Check drive is gone: the quick repair it ran could lose files that were already saved when a drive was pulled while being written. A drive pulled while in use now opens as normal, and its row says so until you eject it. One that needs a check, such as a drive Windows left in fast startup or one pulled from Windows without ejecting it, still opens read-only so its apps can read it, and **How to fix** on its row shows how to check it on a Windows computer.
 
 ### Fixed
 

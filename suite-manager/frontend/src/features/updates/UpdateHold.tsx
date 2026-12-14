@@ -57,7 +57,7 @@ function nextHold(current: Hold, progress: UpdateProgress | null): Hold {
   if (!progress) return holding ? { ...current, phase: 'reconnecting' } : current;
   if (isRunning(progress.job)) return { phase: 'running', progress };
   if (progress.apps?.state === 'running') return { phase: 'apps', progress };
-  if (current.phase === 'apps') return { phase: 'done', progress };
+  if (current.phase === 'apps') return { phase: progress.job?.status === 'failed' ? 'failed' : 'done', progress };
   if (!holding || progress.job?.id !== current.progress.job?.id) return holding ? { phase: 'idle' } : current;
   if (progress.job?.status === 'succeeded') return { phase: 'done', progress };
   if (progress.job?.status === 'failed') return { phase: 'failed', progress };

@@ -739,7 +739,7 @@ class AppUpdateService {
         },
         instanceId: instance.id,
         operationId,
-        platformRevision: await this.apps.agentPlatformRevision(),
+        platformRevision: this.apps.platformRevision,
         snapshotPath: promoted.snapshotPath,
       });
       this.apps.dropRetiredConfig(instance, this.apps.retiredConfigKeys({ from: installedPackage.manifest, to: candidate.manifest }));

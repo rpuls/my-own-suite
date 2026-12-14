@@ -333,6 +333,10 @@ test('a finished job stored without a record version is rewritten, and a running
   write(paths.currentJobPath, running);
   assert.equal(upgradeJobRecord(paths), false);
   assert.equal(fs.readFileSync(paths.currentJobPath, 'utf8'), running);
+  const newer = JSON.stringify({ id: 'job-3', recordVersion: JOB_RECORD_VERSION + 1, status: 'succeeded' });
+  write(paths.currentJobPath, newer);
+  assert.equal(upgradeJobRecord(paths), false);
+  assert.equal(fs.readFileSync(paths.currentJobPath, 'utf8'), newer, 'a newer MOS\'s record is never rewritten as this one');
   fs.rmSync(paths.currentJobPath);
   assert.equal(upgradeJobRecord(paths), false);
 });

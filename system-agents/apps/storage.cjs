@@ -21,7 +21,8 @@ const OWNERLESS_OPTIONS = `uid=${FILES_ID},gid=${FILES_ID},fmask=0113,dmask=0002
 // Windows could not open.
 const MOUNTS = new Map([
   ['exfat', { options: OWNERLESS_OPTIONS, type: 'exfat' }],
-  ['ntfs', { options: `${OWNERLESS_OPTIONS},big_writes,windows_names,usermapping=/dev/null/none`, type: 'ntfs-3g' }],
+  // norecover: by default ntfs-3g discards the journal of a drive Windows did not close and opens it read-write.
+  ['ntfs', { options: `${OWNERLESS_OPTIONS},big_writes,windows_names,usermapping=/dev/null/none,norecover`, type: 'ntfs-3g' }],
   ['vfat', { options: `${OWNERLESS_OPTIONS},quiet`, type: 'vfat' }],
   // ext4 keeps its own owners and modes, so it takes only the safety options.
   ['ext4', { options: 'noatime,nodev,nosuid,noexec', type: 'ext4' }],
@@ -383,17 +384,36 @@ class AppStorage {
     return drive;
   }
 
+  // Whether attach would close a mount still at the drive's path. The apps holding it
+  // must stop first: the kernel keeps their mount alive under any new one.
+  async replacesMount(driveId) {
+    if (isShareId(driveId)) return false;
+    const current = await this.mountOn(driveMountPath(driveId, this.mountRoot));
+    if (!current) return false;
+    const drive = (await this.candidates()).find((item) => item.id === driveId);
+    return !(drive && current.source === drive.devicePath && isCurrentMount(drive.fileSystem, current));
+  }
+
+  async isOpen(driveId) {
+    if (isShareId(driveId)) return true;
+    const current = await this.mountOn(driveMountPath(driveId, this.mountRoot));
+    const drive = (await this.candidates()).find((item) => item.id === driveId);
+    return Boolean(current && drive && current.source === drive.devicePath);
+  }
+
   // Replaces a mount a pulled drive left behind, or one an older MOS made with other
-  // options. A drive Windows would check first opens read-only, so its apps keep
-  // their files. Folders are made only after this.
-  async attach(driveId) {
+  // options, which closes for real once its apps have stopped. An apply keeps an
+  // older MOS's mount (keepOlder) rather than pull it from under the drive's other apps.
+  // A drive Windows would check first opens read-only, so its apps keep their files.
+  async attach(driveId, { keepOlder = false } = {}) {
     if (isShareId(driveId)) return this.shares.attach(driveId);
     const target = driveMountPath(driveId, this.mountRoot);
     const drive = await this.connectedDrive(driveId);
     const current = await this.mountOn(target);
-    if (current?.source === drive.devicePath && isCurrentMount(drive.fileSystem, current)) return { drive, readOnly: current.readOnly, target };
     const reopeningOwn = current?.source === drive.devicePath;
-    if (current) await this.execute('umount', ['--lazy', target], { timeoutMs: 30_000 });
+    if (reopeningOwn && (keepOlder || isCurrentMount(drive.fileSystem, current))) return { drive, readOnly: current.readOnly, target };
+    if (reopeningOwn) await this.unmountWhenFree(target);
+    else if (current) await this.execute('umount', ['--lazy', target], { timeoutMs: 30_000 });
     fs.mkdirSync(target, { recursive: true });
     let refusal = null;
     try {
@@ -492,7 +512,7 @@ class AppStorage {
     for (const [driveId, onDrive] of byDrive) {
       const candidate = await this.connectedDrive(driveId);
       if (!candidate.holdsAppFoldersFormat) throw new StorageError(candidate.reason);
-      const { drive, readOnly, target } = await this.attach(driveId);
+      const { drive, readOnly, target } = await this.attach(driveId, { keepOlder: true });
       this.claim(driveId, packageId, drive);
       if (readOnly && onDrive.some((folder) => folder.access === 'write')) throw new StorageError(WRITER_HELD_REASON);
       let created = false;

@@ -255,9 +255,12 @@ test('an app must prove its code with PKCE unless its package says it cannot', a
 test('a sign-in can only return its code in the address, never in a fragment or a posted form', async (t) => {
   const { issuer, origin } = await startProvider(t, { clientFor: photosClient });
   for (const mode of ['fragment', 'form_post']) {
-    const { location, response } = await follow(origin, authorizeUrl(issuer, { ...pkce(), extra: { response_mode: mode } }), signedInJar());
-    assert.equal(location, null);
-    assert.equal(response.status, 400);
+    for (const route of ['/auth?', '/Auth?', '/auth/?']) {
+      const url = authorizeUrl(issuer, { ...pkce(), extra: { response_mode: mode } }).replace('/auth?', route);
+      const { location, response } = await follow(origin, url, signedInJar());
+      assert.equal(location, null, `${mode} ${route}`);
+      assert.equal(response.status, 400, `${mode} ${route}`);
+    }
   }
 });
 

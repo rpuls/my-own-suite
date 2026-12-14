@@ -118,6 +118,29 @@ test('an agent that never comes back on this version leaves every app as it was,
   ]);
 });
 
+test('an ordinary restart while the app agent is down holds nothing and waits for nothing', async (t) => {
+  const apps = await twoApps(t);
+  apps.agent.status = async () => { throw new Error('socket closed'); };
+  const sleeps = [];
+
+  const result = await restartedOn(apps, OLD, { sleeps }).reapplyPlatformRuntimes({ ...requestContext, homepageService });
+
+  assert.equal(result.status, 'nothing');
+  assert.deepEqual(sleeps, []);
+});
+
+test('an installed app that was never started is left for the owner to start', async (t) => {
+  const apps = await twoApps(t);
+  await apps.service.installPackage('memos', { config: { adminUsername: 'owner' } });
+  assert.equal(apps.store.getAppInstanceByPackageId('memos').status, 'installed');
+  apps.agent.revision = NEW;
+
+  const result = await restartedOn(apps, NEW).reapplyPlatformRuntimes({ ...requestContext, homepageService });
+
+  assert.deepEqual(apps.agent.applies.sort(), ['radicale', 'stirling-pdf']);
+  assert.equal(result.status, 'applied');
+});
+
 test('a Suite Manager that cannot read its own revision applies nothing and says why', async (t) => {
   const apps = await twoApps(t);
   apps.agent.revision = NEW;
@@ -151,6 +174,25 @@ test('an app that fails to come back is reported, named by attention, and does n
   ]);
 });
 
+test('a link between apps that cannot be put back keeps every app\'s own result, and attention names it', async (t) => {
+  const apps = await twoApps(t);
+  const { agent, store } = apps;
+  agent.revision = NEW;
+  const service = restartedOn(apps, NEW);
+  const radicale = store.getAppInstanceByPackageId('radicale');
+  store.getAppIntegrations = () => [{ consumerInstanceId: radicale.id, id: 'link-1', providerInstanceId: 'gone', status: 'connected' }];
+  service.reapplyIntegrationRelationship = async () => { throw new Error('provider missing'); };
+
+  const result = await service.reapplyPlatformRuntimes({ ...requestContext, homepageService });
+
+  assert.equal(result.status, 'partial');
+  assert.deepEqual(result.apps.map(({ packageId, state }) => [packageId, state]), [['radicale', 'done'], ['stirling-pdf', 'done']]);
+  assert.match(result.reason, /integration link-1: provider missing/u);
+  assert.deepEqual((await attentionFor(service, store).issues()).filter((issue) => issue.check === 'app-platform-reapply').map((issue) => issue.text), [
+    'Your apps came back, but MOS could not finish connecting them',
+  ]);
+});
+
 test('an app paused on an unplugged drive is skipped with the reason', async (t) => {
   const apps = await twoApps(t);
   const { agent } = apps;
@@ -176,6 +218,8 @@ test('the Updates screen reads the apps coming back from the update service', as
 
   const running = service.reapplyPlatformRuntimes({ ...requestContext, homepageService });
   assert.equal((await updates.progress()).apps.state, 'running');
+  const agentDown = new UpdateService({ agent: { summary: async () => { throw new Error('socket closed'); } }, appPackages: service });
+  assert.equal((await agentDown.progress()).apps.state, 'running', 'the hold stays on the apps while the update agent restarts');
   await running;
   assert.equal((await updates.progress()).apps.state, 'done');
 });

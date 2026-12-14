@@ -472,6 +472,49 @@ http://second-app.mos.home {
   assert.doesNotMatch(routes, /second-app/u);
 });
 
+test('an uninstall finishes when the drive record cannot be read, leaving its claims as they were', async () => {
+  const root = await tempDir();
+  const routesPath = path.join(root, 'routes.caddy');
+  await fsp.writeFile(routesPath, '# mos-app-route:start notes\nhttp://notes.mos.home {\n  reverse_proxy http://127.0.0.1:18103\n}\n# mos-app-route:end notes\n');
+  const adapter = new SystemAppAdapter({
+    caddyBinary: 'caddy',
+    dockerBinary: 'docker',
+    routesPath,
+    async execute(file, args) { return { stdout: args[0] === 'volume' && args[1] === 'ls' ? 'mos-app-notes-data\n' : '' }; },
+    storage: { release: () => { throw Object.assign(new Error('storage.json is version 9; this MOS reads version 2.'), { code: 'STORAGE_RECORD_UNREADABLE' }); } },
+  });
+
+  const result = await adapter.removeAppService({ packageId: 'notes' });
+
+  assert.deepEqual(result.steps, ['stopped', 'volumes-removed', 'route-removed', 'caddy-reloaded']);
+});
+
+test('an uninstall removes the volumes its snapshot names, made before volumes carried labels', async () => {
+  const root = await tempDir();
+  const instanceId = '12345678-1234-4123-8123-123456789abd';
+  await fsp.mkdir(path.join(root, 'packages', instanceId, 'installed'), { recursive: true });
+  await fsp.writeFile(path.join(root, 'packages', instanceId, 'installed', 'manifest.json'), JSON.stringify({ id: 'notes', resources: { services: { db: { volumes: ['db-data:/var/lib/db'] }, web: { volumes: ['uploads:/uploads'] } } } }));
+  const removed = [];
+  const adapter = new SystemAppAdapter({
+    appPackageRoot: path.join(root, 'packages'),
+    caddyBinary: 'caddy',
+    dockerBinary: 'docker',
+    routesPath: path.join(root, 'routes.caddy'),
+    async execute(file, args) {
+      if (args[0] === 'volume' && args[1] === 'inspect') {
+        if (args.at(-1) === 'mos-app-notes-uploads') throw new Error('No such volume');
+        return { stdout: 'null' };
+      }
+      if (args[0] === 'volume' && args[1] === 'rm') removed.push(args[2]);
+      return { stdout: '' };
+    },
+  });
+
+  await adapter.removeAppService({ instanceId, packageId: 'notes' });
+
+  assert.deepEqual(removed, ['mos-app-notes-db-data']);
+});
+
 test('system adapter stops runtime without removing app routes or volumes', async () => {
   const root = await tempDir();
   const routesPath = path.join(root, 'routes.caddy');
@@ -1637,6 +1680,40 @@ test('after an update, a drive an older MOS opened with other owners is opened a
   await adapter.reopenOutdatedMounts();
   assert.deepEqual(opened, ['OLD-0001']);
   assert.deepEqual(commands(), ['restart c1']);
+});
+
+test('a drive opened again stops its apps before its old mount closes, and starts them on the new one', async () => {
+  const order = [];
+  const { adapter, commands } = driveAdapter({
+    attach: async () => { order.push(commands().join('|')); return { readOnly: false }; },
+    replacesMount: async () => true,
+  });
+  assert.deepEqual(await adapter.reattachDrive('1A2B-3C4D'), { attached: true, held: 0, restarted: 1 });
+  assert.deepEqual(order, ['stop c1']);
+  assert.deepEqual(commands(), ['stop c1', 'start c1']);
+});
+
+test('a drive that cannot be opened again starts its apps only while their old mount is still there', async () => {
+  const refuse = async () => { throw new StorageError('Something on the server is still using this drive.'); };
+  const kept = driveAdapter({ attach: refuse, isOpen: async () => true, replacesMount: async () => true });
+  await assert.rejects(kept.adapter.reattachDrive('1A2B-3C4D'), /still using this drive/u);
+  assert.deepEqual(kept.commands(), ['stop c1', 'start c1']);
+  const gone = driveAdapter({ attach: refuse, isOpen: async () => false, replacesMount: async () => true });
+  await assert.rejects(gone.adapter.reattachDrive('1A2B-3C4D'), /still using this drive/u);
+  assert.deepEqual(gone.commands(), ['stop c1'], 'started on the bare folder, the app would write to the system disk');
+});
+
+test('an apply waits until the drives an older MOS opened are opened again', async () => {
+  const { adapter } = driveAdapter({});
+  let release;
+  adapter.reopening = new Promise((resolve) => { release = resolve; });
+  let applied = false;
+  const apply = adapter.applyAppServices({ instanceId: 'missing', packageId: 'jellyfin', services: [] }).catch(() => {}).then(() => { applied = true; });
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(applied, false);
+  release();
+  await apply;
+  assert.equal(applied, true);
 });
 
 test('a drive that opens read-only keeps the apps writing to it stopped until it opens read-write', async () => {

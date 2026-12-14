@@ -277,7 +277,8 @@ class UpdateService {
     try {
       summary = await this.agent.summary();
     } catch {
-      return { apps: null, available: false, destinationLabel: null, job: null, track: { ref: null, type: null } };
+      // The apps coming back are Suite Manager's own work, so they are reported whether or not the update agent answers.
+      return { apps: this.appPackages?.platformReapplyProgress() ?? null, available: false, destinationLabel: null, job: null, track: { ref: null, type: null } };
     }
     const job = normalizeJob(summary?.currentJob);
     const active = job?.status === 'queued' || job?.status === 'running';

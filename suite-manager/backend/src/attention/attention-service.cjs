@@ -49,11 +49,15 @@ const CHECKS = [
     id: 'app-platform-reapply',
     tile: 'apps',
     inDiagnostics: false,
-    find: ({ reapply }) => reapply?.status === 'skipped'
-      ? [{ detail: `${reapply.reason} They keep running as they were, and MOS tries again when it next starts.`, key: 'skipped', text: 'Your apps were not brought onto the new version' }]
-      : (reapply?.apps || []).filter((app) => app.state === 'failed').map((app) => ({
+    find: ({ reapply }) => {
+      if (reapply?.status === 'skipped') return [{ detail: `${reapply.reason} They keep running as they were, and MOS tries again when it next starts.`, key: 'skipped', text: 'Your apps were not brought onto the new version' }];
+      const failed = (reapply?.apps || []).filter((app) => app.state === 'failed').map((app) => ({
         app: app.packageId, detail: 'Its page under Apps says what happened.', key: app.packageId, text: `${app.name} did not come back after the update`,
-      })),
+      }));
+      return reapply?.reason && reapply.status === 'partial'
+        ? [...failed, { detail: reapply.reason, key: 'follow-ups', text: 'Your apps came back, but MOS could not finish connecting them' }]
+        : failed;
+    },
   },
   {
     id: 'app-needs-config',

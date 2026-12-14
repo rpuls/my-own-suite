@@ -16,6 +16,11 @@ function isPlainAuthorization(request, url) {
   return request.method === 'GET' && (!mode || mode === 'query');
 }
 
+// The provider's router ignores case and a trailing slash, so this check must too.
+function isRoute(pathname, route) {
+  return pathname.toLowerCase().replace(/\/+$/u, '') === route;
+}
+
 function signInRedirect(uid) {
   return `${SUITE_MANAGER_SIGN_IN}?continue=${encodeURIComponent(`${INTERACTION_PREFIX}${uid}`)}`;
 }
@@ -164,7 +169,7 @@ class OidcProviderService {
     const path = url.pathname;
     // Caddy owns the host; a forwarded one would only steer the endpoint URLs the provider prints.
     delete request.headers['x-forwarded-host'];
-    if (path === AUTHORIZATION_PATH && !isPlainAuthorization(request, url)) {
+    if (isRoute(path, AUTHORIZATION_PATH) && !isPlainAuthorization(request, url)) {
       response.writeHead(400, { 'Cache-Control': 'no-store', 'Content-Type': 'text/html; charset=utf-8' });
       response.end(errorPage({ error: 'invalid_request', error_description: 'Apps sign in with a plain link that returns the code in the address.' }));
       return;

@@ -171,7 +171,7 @@ test('NTFS opens through ntfs-3g in a mount unit of its own, with no Linux owner
     ['systemd-mount', '--no-ask-password', '--collect', '--type=ntfs-3g', `--options=${MOUNTS.get('ntfs').options}`, '/dev/sdc1', target],
   ]);
   assert.equal(mountUnitName('/media/mos-storage/20C2-CDDC'), 'media-mos\\x2dstorage-20C2\\x2dCDDC.mount');
-  assert.match(MOUNTS.get('ntfs').options, /uid=61000,gid=61000,.*big_writes,windows_names,usermapping=\/dev\/null\/none$/u);
+  assert.match(MOUNTS.get('ntfs').options, /uid=61000,gid=61000,.*big_writes,windows_names,usermapping=\/dev\/null\/none,norecover$/u);
   assert.equal((await storage.drives())[0].state, 'ready');
 });
 
@@ -216,10 +216,20 @@ test('a drive an older MOS opened with other options is opened again', async () 
   const { host, storage, target } = await claimedNtfs();
   host.mounts.set(target, { fsType: 'ntfs3', options: 'rw,uid=0,gid=61000,fmask=0113,dmask=0002', readOnly: false, source: '/dev/sdc1' });
   assert.equal(await storage.outdatedMount(NTFS.uuid), true);
+  assert.equal(await storage.replacesMount(NTFS.uuid), true, 'its apps stop first');
   await storage.attach(NTFS.uuid);
   assert.deepEqual(host.calls.map((call) => call[0]), ['umount', 'systemctl', 'systemctl', 'systemd-mount']);
-  assert.equal(host.calls[0].includes('--lazy'), true, 'the apps on it hold the old mount until they are restarted');
+  assert.equal(host.calls[0].includes('--lazy'), false, 'a lazy unmount would leave the old mount alive under ntfs-3g, which then cannot open the drive');
   assert.equal(await storage.outdatedMount(NTFS.uuid), false);
+  assert.equal(await storage.replacesMount(NTFS.uuid), false);
+});
+
+test('an apply keeps the mount an older MOS made, rather than pull it from under the drive\'s other apps', async () => {
+  const { host, storage, target } = await claimedNtfs();
+  host.mounts.set(target, { fsType: 'ntfs3', options: 'rw,uid=0,gid=61000,fmask=0113,dmask=0002', readOnly: false, source: '/dev/sdc1' });
+  const [bind] = await storage.prepareFolders('jellyfin', [{ access: 'read', drive: NTFS.uuid, name: 'Music', path: '/media/music' }]);
+  assert.equal(bind.access, 'read');
+  assert.equal(host.calls.some((call) => call[0] === 'umount' || call[0] === 'systemd-mount'), false);
 });
 
 test('an app that writes to its folder is held on a read-only drive, while a reader still gets its folder', async () => {

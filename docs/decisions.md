@@ -18,7 +18,7 @@ Consequences:
 
 ## 2026-12-10: NTFS Drives Open Through ntfs-3g, Which Keeps No Linux Owners On The Drive
 
-Decision: NTFS drives are mounted with `ntfs-3g` (`big_writes,windows_names,usermapping=/dev/null/none` plus the ownerless options), not the kernel's `ntfs3`. ntfs-3g is a process, so the app agent starts it as a transient systemd mount unit (`systemd-mount`) that outlives the agent and the attach unit. Only when ntfs-3g refuses a drive is it shown through `ntfs3`, read-only, as a drive that needs a check on Windows. This reverses the driver choice of 2026-10-18; its read-only state and Eject rules stay.
+Decision: NTFS drives are mounted with `ntfs-3g` (`big_writes,windows_names,usermapping=/dev/null/none,norecover` plus the ownerless options), not the kernel's `ntfs3`. ntfs-3g is a process, so the app agent starts it as a transient systemd mount unit (`systemd-mount`) that outlives the agent and the attach unit. Only when ntfs-3g refuses a drive is it shown through `ntfs3`, read-only, as a drive that needs a check on Windows. This reverses the driver choice of 2026-10-18; its read-only state and Eject rules stay.
 
 Reason: ntfs3 stores Linux owners and modes on the drive (`$LXUID`, `$LXGID`, `$LXMOD`) for anything it creates or changes, and reads them back in place of the mount options, so a folder MOS made stayed `root:mos-agent 0770` and no writer could write (issue #378, kernel 6.8). ntfs-3g stores nothing and shows every file with the mount options. In the lab (kernel 6.8.0-151, ntfs-3g 2022.10.3) it also kept every saved file across four cuts mid-write, where ntfs3-written drives lost files. It is slower on fast media (143 against 336 MB/s for a large write, about 1 ms against 0.2 ms per small file on a loop image); on a real USB hard disk the disk itself was slower than either (34 MB/s and 1.95 ms per file natively).
 
@@ -26,6 +26,7 @@ Consequences:
 
 - **ntfs-3g never marks a drive dirty**, so Windows does not ask for a check after a pull. A drive Windows left hibernated, or with fast startup on, ntfs-3g opens read-only by itself, and MOS shows it as needing a check.
 - **MOS keeps its own "opened" note instead**: the boot id in the drive's `storage.json` record, set when it opens a drive read-write and cleared by Eject. A drive that comes back with this boot's note opens as normal and its row says it was removed while in use, until it is ejected; a server restart unmounts cleanly, so an older boot's note says nothing.
+- **`norecover` keeps a drive Windows did not close properly read-only.** ntfs-3g's default resets such a drive's journal and opens it read-write, throwing away what the journal still had to apply; with `norecover` it refuses, and the drive opens through `ntfs3` read-only as needing a check.
 - **`windows_names` refuses names Windows cannot open** (`:`, `?`, a trailing dot), so an app gets an error instead of a file Windows cannot read. `usermapping` stops a planted `.NTFS-3G/UserMapping` file switching the drive to per-file owners.
 - **Folders made under 0.23 to 0.24 need no migration**: ntfs-3g ignores what ntfs3 stored, and a rollback to ntfs3 reads ntfs-3g's files with the mount options.
 - **The files screen accepts `fuseblk`** as a writable drive.

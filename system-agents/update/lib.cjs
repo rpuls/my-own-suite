@@ -157,7 +157,8 @@ function summarizeJob(job) {
 function upgradeJobRecord(paths) {
   let job;
   try { job = readJson(paths.currentJobPath); } catch { return false; }
-  if (!job?.id || job.recordVersion === JOB_RECORD_VERSION || job.status === 'queued' || job.status === 'running') return false;
+  // Only a record from before versions is brought up to date; one from a newer MOS is never rewritten as this one.
+  if (!job?.id || job.recordVersion !== undefined || job.status === 'queued' || job.status === 'running') return false;
   const jobFile = path.join(paths.jobsDir, `${job.id}.json`);
   if (fs.existsSync(jobFile)) writeJson(jobFile, { ...readJson(jobFile), recordVersion: JOB_RECORD_VERSION });
   writeJson(paths.currentJobPath, summarizeJob(job));

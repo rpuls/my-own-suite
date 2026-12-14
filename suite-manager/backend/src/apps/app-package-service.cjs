@@ -68,7 +68,6 @@ const {
   readAppPackageManifest,
 } = require('./package-manifest.cjs');
 const { accountInputProblem, accountOf } = require('../../../../shared/app-account-contract.cjs');
-const { appAgentPlatformRevisionOf } = require('../../../../shared/app-agent-contract.cjs');
 const { baseHostOf } = require('../../../../shared/suite-address.cjs');
 const { buildOperationDiagnostics } = require('../diagnostics/operation-diagnostics.cjs');
 const { readStoredRelay, smtpTemplateValues } = require('../settings/smtp-relay.cjs');
@@ -262,10 +261,9 @@ class AppPackageService {
     }).map((projection) => withAppliedIdentity(projection, applied.get(projection.kind), instance.updatedAt));
   }
 
-  // The platform revision the app agent runs from, null when it cannot be asked
-  // or does not say.
-  async agentPlatformRevision() {
-    return appAgentPlatformRevisionOf(await Promise.resolve(this.agent.status?.()).catch(() => null));
+  // The commit this Suite Manager runs from, which derives every app's wiring; null when it cannot say.
+  get platformRevision() {
+    return this.platformReapply.platformRevision;
   }
 
   // Whether a tile for this app was ever put on Homepage and is still there to
@@ -377,7 +375,7 @@ class AppPackageService {
     const composeProjection = projections.find((projection) => projection.kind === 'compose');
     const caddyProjection = projections.find((projection) => projection.kind === 'caddy');
     const healthProjection = projections.find((projection) => projection.kind === 'health');
-    const platformRevision = await this.agentPlatformRevision();
+    const { platformRevision } = this;
 
     // Derived here rather than taken from the caller. The caller only knows the
     // package id, and an app's web address comes from its projected route host;
@@ -766,7 +764,7 @@ class AppPackageService {
     const installedPackage = this.installedPackageFor(instance);
     const { manifest } = installedPackage;
     const healthProjection = this.renderedProjections(instance, installedPackage).find((projection) => projection.kind === 'health');
-    const platformRevision = await this.agentPlatformRevision();
+    const { platformRevision } = this;
     const at = this.now().toISOString();
     const operationId = crypto.randomUUID();
     const request = {

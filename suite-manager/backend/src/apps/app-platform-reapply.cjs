@@ -43,21 +43,24 @@ class AppPlatformReapply {
     const report = (queue) => { current.queue = queue; onApp(queue); };
     const revision = this.platformRevision;
     if (!revision) return this.finish(current, { apps: [], reason: 'MOS could not read which version it runs, so it cannot tell whether the app agent runs the same one.', startedAt, status: 'skipped' });
+    const stale = this.apps.store.getAppInstances().filter((instance) => instance.status === 'installed' && this.appliedByAnotherPlatform(instance, revision));
+    if (!stale.length) return this.finish(current, { apps: [], platformRevision: revision, startedAt, status: 'nothing' });
     if (!await this.agentOnThisPlatform()) return this.finish(current, { apps: [], reason: 'The app agent did not come back on this version of MOS.', startedAt, status: 'skipped' });
 
-    const stale = this.apps.store.getAppInstances().filter((instance) => instance.status === 'installed' && this.appliedByAnotherPlatform(instance, revision));
     const outcomes = await this.apps.applyRuntimesInTurn(stale, {
       apply: (instance) => this.reapply(instance, requestContext),
       onApp: report,
     });
     const reapplied = outcomes.filter(({ error, skipped }) => !error && !skipped).map(({ instance }) => instance.id);
+    // Each its own failure, so one broken link never hides how every app came back.
+    const followUps = [];
     for (const relationship of this.apps.store.getAppIntegrations()) {
       if (relationship.status === 'removed') continue;
       if (reapplied.includes(relationship.consumerInstanceId) || reapplied.includes(relationship.providerInstanceId)) {
-        await this.apps.reapplyIntegrationRelationship(relationship, requestContext);
+        await this.apps.reapplyIntegrationRelationship(relationship, requestContext).catch((error) => followUps.push(`integration ${relationship.id}: ${error.message}`));
       }
     }
-    if (reapplied.length) await this.apps.reconcileHomepageUrls(requestContext.homepageService, requestContext);
+    if (reapplied.length) await this.apps.reconcileHomepageUrls(requestContext.homepageService, requestContext).catch((error) => followUps.push(`Homepage: ${error.message}`));
 
     const apps = outcomes.map(({ error, instance, skipped }) => ({
       name: instance.displayNameSnapshot || instance.packageId,
@@ -66,8 +69,8 @@ class AppPlatformReapply {
       ...(error ? { error: error.code || error.message } : {}),
       ...(skipped ? { reason: skipped } : {}),
     }));
-    const failed = apps.some((app) => app.state === 'failed');
-    return this.finish(current, { apps, platformRevision: revision, startedAt, status: !apps.length ? 'nothing' : failed ? 'partial' : 'applied' });
+    const failed = apps.some((app) => app.state === 'failed') || followUps.length > 0;
+    return this.finish(current, { apps, platformRevision: revision, startedAt, status: failed ? 'partial' : 'applied', ...(followUps.length ? { reason: followUps.join(' ') } : {}) });
   }
 
   // An agent that names no revision predates this one, so it is still waiting for its restart.
@@ -80,9 +83,11 @@ class AppPlatformReapply {
     }
   }
 
-  // An app applied by a platform that cannot be named is applied again.
+  // An app applied by a platform that cannot be named is applied again; one never
+  // applied has no containers to bring over, and starts when the owner starts it.
   appliedByAnotherPlatform(instance, revision) {
     const applied = new Map(this.apps.store.getAppAppliedRuntime(instance.id).map((row) => [row.kind, row]));
+    if (!applied.has('compose')) return false;
     return RUNTIME_KINDS.some((kind) => applied.get(kind)?.platformRevision !== revision);
   }
 
