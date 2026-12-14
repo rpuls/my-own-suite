@@ -37,6 +37,7 @@ const READ_ONLY_REASON = 'Your apps can read this drive, but nothing can be save
 const WRITER_HELD_REASON = 'This app saves files to its drive, which can only be read right now, so it stays stopped. It starts by itself once the drive can be written again.';
 const UNREADABLE_REASON = `This drive could not be opened, even to read it. ${WINDOWS_CHECK}`;
 const BUSY_REASON = 'Something on the server is still using this drive, so it was not ejected. Try again in a minute.';
+const BUSY_REOPEN_REASON = 'Something on the server is still using this drive, so it stays open with the settings it had.';
 const NOT_OPENED_REASON = 'MOS could not open this drive. Unplug it and plug it back in.';
 const REMOVED_IN_USE_NOTICE = 'This drive was unplugged or lost power while MOS had it open. It opened as normal, but a file being saved at that moment may be incomplete; a check on a Windows computer is the only full one. Eject it here before unplugging it.';
 const ONE_GIB = 1024 * 1024 * 1024;
@@ -412,7 +413,7 @@ class AppStorage {
     const current = await this.mountOn(target);
     const reopeningOwn = current?.source === drive.devicePath;
     if (reopeningOwn && (keepOlder || isCurrentMount(drive.fileSystem, current))) return { drive, readOnly: current.readOnly, target };
-    if (reopeningOwn) await this.unmountWhenFree(target);
+    if (reopeningOwn) await this.unmountWhenFree(target, BUSY_REOPEN_REASON);
     else if (current) await this.execute('umount', ['--lazy', target], { timeoutMs: 30_000 });
     fs.mkdirSync(target, { recursive: true });
     let refusal = null;
@@ -488,12 +489,12 @@ class AppStorage {
 
   // The agents read a drive in short bursts while Storage is open (sizes, other
   // servers' backups), so a busy unmount is tried again before Eject is refused.
-  async unmountWhenFree(point) {
+  async unmountWhenFree(point, busyReason = BUSY_REASON) {
     for (let attempt = 1; ; attempt += 1) {
       try {
         return await this.execute('umount', [point], { timeoutMs: 60_000 });
       } catch {
-        if (attempt === UNMOUNT_ATTEMPTS) throw new StorageError(BUSY_REASON);
+        if (attempt === UNMOUNT_ATTEMPTS) throw new StorageError(busyReason);
         await new Promise((resolve) => { setTimeout(resolve, this.unmountRetryMs); });
       }
     }

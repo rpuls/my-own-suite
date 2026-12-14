@@ -10,7 +10,7 @@ import { apiJson } from '../support/api.mjs';
 import { plugDrive, pullDrive } from '../support/drive.mjs';
 import { saveHandoverIfPending } from '../support/gates.mjs';
 import { runOnLab } from '../support/lab-shell.mjs';
-import { appDriveOf, driveReaches } from './drive.mjs';
+import { appDriveOf, driveReaches, isLabDrive } from './drive.mjs';
 
 const { FILES_DIR, STORAGE_MOUNT_ROOT } = createRequire(import.meta.url)('../../../shared/storage-contract.cjs');
 const { READ_ONLY_SENTENCE } = createRequire(import.meta.url)('../../../shared/drive-files.cjs');
@@ -286,7 +286,7 @@ export async function filesLive(ctx) {
 // in the apps folder, and deleting it whole from its row gives the space back.
 export async function filesLeftovers(ctx) {
   const { page } = ctx;
-  const drives = (await apiJson(page, '/suite-manager/api/storage')).storage.filter((item) => item.kind === 'drive' && item.capabilities.writable);
+  const drives = (await apiJson(page, '/suite-manager/api/storage')).storage.filter((item) => isLabDrive(item) && item.capabilities.writable);
   let found = null;
   for (const drive of drives) {
     const apps = await apiJson(page, `/suite-manager/api/storage/drives/${drive.id}/files?path=${FILES_DIR}%2Fapps`).catch(() => null);

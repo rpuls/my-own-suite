@@ -3,6 +3,7 @@ import { createRequire } from 'node:module';
 import { expect } from '@playwright/test';
 
 import { apiJson } from '../support/api.mjs';
+import { ensureOwnerSession } from '../support/auth.mjs';
 import { checkPulledOnWindows, hibernatePulledOnWindows, mountOptions, plugDrive, pullDrive, REMEMBER_LOOPS, RESTORE_LOOPS, writeInFlight } from '../support/drive.mjs';
 import { saveHandoverIfPending } from '../support/gates.mjs';
 import { vmAddress } from '../support/hyperv.mjs';
@@ -18,19 +19,34 @@ const ATTACH_IMAGE = {
   ntfs: `set -e
 image=/var/lib/mos-lab-drive-ntfs.img
 losetup -j "$image" | grep -q . && exit 0
-[ -f "$image" ] || { truncate -s 2G "$image"; mkfs.ntfs --force --quick --label LABNTFS "$image" >/dev/null; }
+[ -f "$image" ] || { truncate -s 6G "$image"; mkfs.ntfs --force --quick --label LABNTFS "$image" >/dev/null; }
 losetup --find --show "$image"`,
   vfat: `set -e
 image=/var/lib/mos-lab-drive.img
 losetup -j "$image" | grep -q . && exit 0
-[ -f "$image" ] || { truncate -s 2G "$image"; mkfs.vfat -F 32 -n LABDRIVE "$image" >/dev/null; }
+[ -f "$image" ] || { truncate -s 4G "$image"; mkfs.vfat -F 32 -n LABDRIVE "$image" >/dev/null; }
+losetup --find --show "$image"`,
+  spare: `set -e
+image=/var/lib/mos-lab-drive-spare.img
+losetup -j "$image" | grep -q . && exit 0
+[ -f "$image" ] || { truncate -s 8G "$image"; mkfs.vfat -F 32 -n LABSPARE "$image" >/dev/null; }
 losetup --find --show "$image"`,
 };
 
 const STORAGE = '/suite-manager/api/storage';
 
 // The only drives a run may put anything on: the images ATTACH_IMAGE makes. A drive with another label is the owner's.
-const LAB_DRIVE_LABELS = new Set(['LABDRIVE', 'LABNTFS']);
+const LAB_DRIVE_LABELS = new Set(['LABDRIVE', 'LABNTFS', 'LABSPARE']);
+
+export function isLabDrive(item) {
+  return item.kind === 'drive' && LAB_DRIVE_LABELS.has(item.label);
+}
+
+// For a step that needs one more drive than the run has: the spare image, then the FAT32 one.
+export async function attachAnotherLabDrive(ctx) {
+  const labels = new Set((await listDrives(ctx.page)).map((item) => item.label));
+  await runOnLab(ctx.env.labShell, ATTACH_IMAGE[labels.has('LABSPARE') ? 'vfat' : 'spare']);
+}
 
 async function listDrives(page) {
   return ((await apiJson(page, STORAGE).catch(() => ({ storage: [] }))).storage || []).filter((item) => item.kind === 'drive');
@@ -42,7 +58,9 @@ function holdsAppFiles(item) {
 
 export async function drive(ctx, fileSystem) {
   const wanted = fileSystem || null;
-  const offered = async () => (await listDrives(ctx.page)).filter((item) => holdsAppFiles(item) && LAB_DRIVE_LABELS.has(item.label) && (!wanted || item.fileSystem === wanted));
+  // A run continued from another starts signed out, and an unsigned read lists no drives.
+  await ensureOwnerSession(ctx.page, ctx.env, ctx.url('/suite-manager/'));
+  const offered = async () => (await listDrives(ctx.page)).filter((item) => holdsAppFiles(item) && isLabDrive(item) && item.label !== 'LABSPARE' && (!wanted || item.fileSystem === wanted));
   if (!(await offered()).length) {
     await runOnLab(ctx.env.labShell, ATTACH_IMAGE[wanted || 'vfat']);
     await expect.poll(async () => (await offered()).length, { message: `the lab's ${wanted || ''} drive should be offered for app files`, timeout: 60000 }).toBeGreaterThan(0);
@@ -50,11 +68,13 @@ export async function drive(ctx, fileSystem) {
   ctx.labDrive = (await offered())[0].id;
 }
 
+// The lab drive the run's apps keep files on: the run's own when it has one. A drive the run did not make is never pulled, ejected or written to.
 export async function appDriveOf(ctx) {
   const installed = await installedPackages(ctx.page);
-  const holder = installed.find((app) => app.instance?.folders?.length);
-  if (!holder) throw new Error('No installed app keeps files on a drive; install one first.');
-  const driveId = holder.instance.folders[0].driveId;
+  const labDrives = new Set((await listDrives(ctx.page)).filter(isLabDrive).map((item) => item.id));
+  const held = installed.flatMap((app) => app.instance?.folders || []).map((folder) => folder.driveId).filter((id) => labDrives.has(id));
+  const driveId = held.includes(ctx.labDrive) ? ctx.labDrive : held[0];
+  if (!driveId) throw new Error("No installed app keeps files on one of the lab's own drives; add the `drive` step and install one first.");
   const apps = installed.filter((app) => app.instance?.folders?.some((folder) => folder.driveId === driveId)).map((app) => app.id);
   const found = (await listDrives(ctx.page)).find((item) => item.id === driveId);
   return { apps, driveId, fileSystem: found?.fileSystem || null };
@@ -246,6 +266,8 @@ async function restartLab(ctx, command) {
 
 // Reset on the spot with no unmount or shutdown, once what was written is on disk.
 export async function powerCut(ctx) {
+  const others = (await listDrives(ctx.page)).filter((item) => !isLabDrive(item) && ['ready', 'read-only'].includes(item.state));
+  if (others.length) throw new Error(`A power cut would also hit ${others.map((item) => item.name).join(', ')}, which the run did not make. Unplug it from the lab first.`);
   const { apps, driveId } = await appDriveOf(ctx);
   await driveReaches(ctx, driveId, ['ready']);
   await restartLab(ctx, `${writeInFlight(driveId)}; echo b > /proc/sysrq-trigger`);

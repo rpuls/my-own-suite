@@ -204,6 +204,15 @@ test('an NTFS drive ntfs-3g refuses opens read-only through the kernel driver, s
   assert.equal(host.calls.filter((call) => call[0] === 'umount').length, 0, 'a read-only fallback is not reopened on every look');
 });
 
+test('a drive in use when MOS would open it again says it stays as it was, not that it was not ejected', async () => {
+  const { host, storage, target } = await claimedNtfs();
+  host.mounts.set(target, { fsType: 'ntfs3', options: 'rw,uid=0,gid=61000,fmask=0113,dmask=0002', readOnly: false, source: '/dev/sdc1' });
+  storage.execute = (file, args, options) => (file === 'umount' ? Promise.reject(new Error('target is busy')) : host.execute(file, args, options));
+  storage.unmountRetryMs = 0;
+  await assert.rejects(storage.attach(NTFS.uuid), (error) => /stays open with the settings it had/u.test(error.message) && !/ejected/u.test(error.message));
+  assert.equal(await storage.isOpen(NTFS.uuid), true);
+});
+
 test('a drive Windows left hibernated, which ntfs-3g opens read-only by itself, needs a check too', async () => {
   const { storage } = await claimedNtfs();
   const execute = storage.execute;
