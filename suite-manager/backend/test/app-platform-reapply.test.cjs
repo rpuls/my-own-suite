@@ -41,7 +41,7 @@ async function twoApps(t) {
     async status() { return { contractVersion: APP_AGENT_CONTRACT_VERSION, platformRevision: agent.revision }; },
     async storageInventory() { return { drives: agent.drives }; },
   };
-  const service = new AppPackageService({ agent, appsDir, store });
+  const service = new AppPackageService({ agent, appsDir, platformReapply: { platformRevision: OLD }, store });
   await service.installPackage('stirling-pdf', { config: { adminUsername: 'owner@example.test' } });
   await service.installPackage('radicale', { config: { adminPassword: 'calendar passphrase', adminUsername: 'owner', calendarName: 'Family' } });
   for (const packageId of ['stirling-pdf', 'radicale']) await service.applyPackageRuntime(packageId, requestContext.publicUrlFor(packageId));
@@ -50,6 +50,11 @@ async function twoApps(t) {
 }
 
 const homepageService = { reconcileUrls: async () => ({ status: 'applied' }) };
+
+// Suite Manager starting again on another commit, over the same state and agent.
+function restartedOn({ agent, store }, platformRevision, { attempts = 3, sleeps = [] } = {}) {
+  return new AppPackageService({ agent, appsDir, platformReapply: { agentWait: { attempts, intervalMs: 5 }, platformRevision, sleep: async (ms) => { sleeps.push(ms); } }, store });
+}
 
 test('an ordinary restart on the same platform applies nothing', async (t) => {
   const { agent, service } = await twoApps(t);
@@ -63,8 +68,10 @@ test('an ordinary restart on the same platform applies nothing', async (t) => {
 });
 
 test('only the apps another platform applied are applied again, and the queue is reported', async (t) => {
-  const { agent, service } = await twoApps(t);
+  const apps = await twoApps(t);
+  const { agent } = apps;
   agent.revision = NEW;
+  const service = restartedOn(apps, NEW);
   await service.applyPackageRuntime('radicale', requestContext.publicUrlFor('radicale'));
   agent.applies.length = 0;
   const queues = [];
@@ -81,30 +88,53 @@ test('only the apps another platform applied are applied again, and the queue is
   assert.equal((await service.reapplyPlatformRuntimes({ ...requestContext, homepageService })).status, 'nothing');
 });
 
-test('an agent that names no revision gets every app applied again', async (t) => {
-  const { agent, service } = await twoApps(t);
-  agent.revision = null;
+test('the old agent still running after an update is waited for, and the new one applies every app', async (t) => {
+  const apps = await twoApps(t);
+  const { agent } = apps;
+  const answers = [null, OLD, NEW];
+  agent.status = async () => ({ contractVersion: APP_AGENT_CONTRACT_VERSION, platformRevision: answers.length ? answers.shift() : NEW });
+  const sleeps = [];
 
-  const result = await service.reapplyPlatformRuntimes({ ...requestContext, homepageService });
+  const result = await restartedOn(apps, NEW, { sleeps }).reapplyPlatformRuntimes({ ...requestContext, homepageService });
 
+  assert.equal(sleeps.length, 2);
   assert.deepEqual(agent.applies.sort(), ['radicale', 'stirling-pdf']);
   assert.equal(result.status, 'applied');
+  assert.equal(result.platformRevision, NEW);
 });
 
-test('an agent that does not answer leaves every app as it was', async (t) => {
-  const { agent, service } = await twoApps(t);
-  agent.status = async () => { throw new Error('socket closed'); };
+test('an agent that never comes back on this version leaves every app as it was, and attention says so', async (t) => {
+  const apps = await twoApps(t);
+  const { agent, store } = apps;
+  const service = restartedOn(apps, NEW);
 
   const result = await service.reapplyPlatformRuntimes({ ...requestContext, homepageService });
 
   assert.equal(result.status, 'skipped');
+  assert.match(result.reason, /did not come back on this version/u);
   assert.deepEqual(agent.applies, []);
+  assert.deepEqual((await attentionFor(service, store).issues()).filter((issue) => issue.check === 'app-platform-reapply').map((issue) => issue.text), [
+    'Your apps were not brought onto the new version',
+  ]);
+});
+
+test('a Suite Manager that cannot read its own revision applies nothing and says why', async (t) => {
+  const apps = await twoApps(t);
+  apps.agent.revision = NEW;
+
+  const result = await restartedOn(apps, null).reapplyPlatformRuntimes({ ...requestContext, homepageService });
+
+  assert.equal(result.status, 'skipped');
+  assert.match(result.reason, /could not read which version it runs/u);
+  assert.deepEqual(apps.agent.applies, []);
 });
 
 test('an app that fails to come back is reported, named by attention, and does not stop the others', async (t) => {
-  const { agent, service, store } = await twoApps(t);
+  const apps = await twoApps(t);
+  const { agent, store } = apps;
   agent.revision = NEW;
   agent.failFor.add('stirling-pdf');
+  const service = restartedOn(apps, NEW);
 
   const result = await service.reapplyPlatformRuntimes({ ...requestContext, homepageService });
 
@@ -115,26 +145,17 @@ test('an app that fails to come back is reported, named by attention, and does n
   ]);
   assert.equal(service.platformReapplyProgress().state, 'partial');
 
-  const attention = new AttentionService({
-    aiConnections: { aiStore: { levelFor: () => 'off', listClients: () => [] }, catalog: { sources: () => [], tokenOf: () => null } },
-    appPackages: { containersDown: async () => () => false, lastPlatformReapply: service.lastPlatformReapply },
-    backupAgent: { status: async () => null },
-    chatGptTunnel: { status: async () => null },
-    installJobs: { get: () => null },
-    now: () => new Date(),
-    storage: { inventory: async () => ({ storage: [] }) },
-    store,
-    updateJobs: { get: () => null },
-    updates: { lastKnown: async () => ({ serviceAvailable: false }) },
-  });
+  const attention = attentionFor(service, store);
   assert.deepEqual((await attention.issues()).filter((issue) => issue.check === 'app-platform-reapply').map((issue) => [issue.text, issue.detail, issue.app]), [
     ['Stirling PDF did not come back after the update', 'Its page under Apps says what happened.', 'stirling-pdf'],
   ]);
 });
 
 test('an app paused on an unplugged drive is skipped with the reason', async (t) => {
-  const { agent, service } = await twoApps(t);
+  const apps = await twoApps(t);
+  const { agent } = apps;
   agent.revision = NEW;
+  const service = restartedOn(apps, NEW);
   agent.drives = [{ apps: ['radicale'], name: 'Backup disk', state: 'away' }];
 
   const result = await service.reapplyPlatformRuntimes({ ...requestContext, homepageService });
@@ -147,13 +168,29 @@ test('an app paused on an unplugged drive is skipped with the reason', async (t)
 });
 
 test('the Updates screen reads the apps coming back from the update service', async (t) => {
-  const { agent, service } = await twoApps(t);
+  const apps = await twoApps(t);
+  apps.agent.revision = NEW;
+  const service = restartedOn(apps, NEW);
   const updates = new UpdateService({ agent: { summary: async () => ({ currentJob: null, track: {} }) }, appPackages: service });
   assert.equal((await updates.progress()).apps, null);
 
-  agent.revision = NEW;
   const running = service.reapplyPlatformRuntimes({ ...requestContext, homepageService });
   assert.equal((await updates.progress()).apps.state, 'running');
   await running;
   assert.equal((await updates.progress()).apps.state, 'done');
 });
+
+function attentionFor(service, store) {
+  return new AttentionService({
+    aiConnections: { aiStore: { levelFor: () => 'off', listClients: () => [] }, catalog: { sources: () => [], tokenOf: () => null } },
+    appPackages: { containersDown: async () => () => false, lastPlatformReapply: service.lastPlatformReapply },
+    backupAgent: { status: async () => null },
+    chatGptTunnel: { status: async () => null },
+    installJobs: { get: () => null },
+    now: () => new Date(),
+    storage: { inventory: async () => ({ storage: [] }) },
+    store,
+    updateJobs: { get: () => null },
+    updates: { lastKnown: async () => ({ serviceAvailable: false }) },
+  });
+}

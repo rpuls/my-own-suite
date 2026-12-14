@@ -109,12 +109,18 @@ everything that can be automated happens when the tag is pushed.
 
 1. Ensure `staging` is green (CI passing), contains the batch you want to release, and
    has nothing uncommitted.
-2. Rehearse the upgrade on the lab. Reset the lab onto the previous release, then run:
+2. Rehearse the upgrade on the lab. Install the lab from the previous release's published
+   image (it is then at first-run; `reset` needs nothing), wait for the host patching
+   that a fresh install runs within its first hour (it restarts every service, which fails
+   a run in progress), switch its update track to `staging` under Updates (the release
+   goes out from `staging`, and the Updates screen offers `stable`, `main` and `staging`),
+   then run:
 
    ```bash
    npm run e2e -- @upgrade
    ```
 
+   Name a subset of apps comma-separated (`@upgrade immich,paperless-ngx,seafile`).
    It installs and uses every app on the old release, updates the platform to your commit,
    and checks that each app still finds its data and its sign-in. Push the release branch
    while it runs, and come back when it has passed. `release:prepare` refuses without a

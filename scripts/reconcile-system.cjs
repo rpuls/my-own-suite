@@ -604,7 +604,8 @@ function main() {
   run('systemctl', ['daemon-reload']);
   run('systemctl', ['enable', 'mos-vault.service']);
   run('systemctl', ['start', 'mos-vault.service'], { allowFailure: true });
-  for (const service of ['mos-vault-agent.service', 'mos-homepage.service', 'mos-suite-manager.service', 'caddy.service', 'mos-https-agent.service', 'mos-homepage-agent.service', 'mos-app-agent.service', 'mos-backup-agent.service', 'mos-update-agent.service', 'mos-diagnostics-agent.service']) {
+  // Suite Manager last: it re-applies every app at start, through agents that should already run this code.
+  for (const service of ['mos-vault-agent.service', 'mos-homepage.service', 'caddy.service', 'mos-https-agent.service', 'mos-homepage-agent.service', 'mos-app-agent.service', 'mos-backup-agent.service', 'mos-update-agent.service', 'mos-diagnostics-agent.service', 'mos-suite-manager.service']) {
     run('systemctl', ['enable', service]);
     run('systemctl', ['restart', service]);
   }

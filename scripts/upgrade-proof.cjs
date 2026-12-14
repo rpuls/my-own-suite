@@ -101,7 +101,7 @@ function missingProofMessage(previous, reasons) {
   return [
     `no passed ${UPGRADE_PATH} run from ${previous.tag} to this code was found under ${RESULTS_DIR}.`,
     ...reasons.map((reason) => `  rejected ${reason}`),
-    `Reset the lab onto ${previous.tag} and run: npm run e2e -- ${UPGRADE_PATH}`,
+    `Install the lab from ${previous.tag}'s image, switch its update track to staging, and run: npm run e2e -- ${UPGRADE_PATH}`,
     'Only a hotfix that cannot wait skips it: npm run release:prepare -- X.Y.Z --without-upgrade-proof "<reason>"',
   ].join('\n');
 }

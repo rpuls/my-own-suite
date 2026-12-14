@@ -13,6 +13,7 @@ const { createMosTools } = require('../ai/mos-tools.cjs');
 const { AttentionService } = require('../attention/attention-service.cjs');
 const { createDiagnostics } = require('../diagnostics/support-bundle.cjs');
 const { SuiteAddressFile, suiteAddressDir } = require('../../../../shared/suite-address.cjs');
+const { readPlatformRevision } = require('../../../../shared/platform-revision.cjs');
 const { createAppPublicUrls } = require('../address/app-public-urls.cjs');
 const { SuiteAddressService } = require('../address/suite-address-service.cjs');
 const { AppAgentClient } = require('../apps/app-agent-client.cjs');
@@ -189,6 +190,7 @@ function createServices({
     homeLinks: () => homepageConfig.homeServiceHosts(),
     limiter: appOperationLimiter,
     oidcValues: (packageId) => oidcClients?.templateValues(packageId) || new Map(),
+    platformReapply: { platformRevision: readPlatformRevision() },
     store: setup.store,
     suiteAddress,
   });

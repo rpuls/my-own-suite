@@ -100,6 +100,7 @@ class AppPackageService {
     now = () => new Date(),
     officialRepository = 'https://github.com/rpuls/my-own-suite',
     oidcValues = () => new Map(),
+    platformReapply = {},
     secretDir = null,
     store,
     suiteAddress = null,
@@ -124,7 +125,7 @@ class AppPackageService {
     // service is useless without the packages it updates. The dependency runs
     // one way, so neither module imports the other.
     this.updates = new AppUpdateService({ apps: this });
-    this.platformReapply = new AppPlatformReapply({ apps: this });
+    this.platformReapply = new AppPlatformReapply({ ...platformReapply, apps: this });
   }
 
   reapplyPlatformRuntimes(requestContext = {}, options = {}) { return this.platformReapply.run(requestContext, options); }

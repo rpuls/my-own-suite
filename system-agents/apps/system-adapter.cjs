@@ -1,4 +1,3 @@
-const { execFileSync } = require('node:child_process');
 const crypto = require('node:crypto');
 const fs = require('node:fs');
 const fsp = require('node:fs/promises');
@@ -15,6 +14,7 @@ const { STORAGE_ATTACH_IDENTIFIER } = require('../../infrastructure/control-plan
 const { FILES_ID, STORAGE_REGISTRY_FILENAME } = require('../../shared/storage-contract.cjs');
 const { COMMAND_TIMEOUT_MS, accountOf, aiTokenCommandsOf, parseAccountAnswer, parseAiTokenAnswer } = require('../../shared/app-account-contract.cjs');
 const { CodedError } = require('../../shared/coded-error.cjs');
+const { readPlatformRevision } = require('../../shared/platform-revision.cjs');
 const { PausedPages, pausedByDrives } = require('./paused-pages.cjs');
 const { AppStorage, STORAGE_DRIVE_LABEL, StorageError } = require('./storage.cjs');
 
@@ -391,19 +391,6 @@ function describeConnectionError(error) {
 
 function serviceVolumeNames(packageId, service) {
   return (service.volumes || []).map(String).filter((volume) => volume.indexOf(':') > 0).map((volume) => appVolumeName(packageId, volume.slice(0, volume.indexOf(':'))));
-}
-
-const PLATFORM_REPO_ROOT = path.resolve(__dirname, '..', '..');
-
-// The commit of the checkout this agent runs from; null when git cannot say,
-// which a caller reads as "unknown platform", never as a match.
-function readPlatformRevision(repoRoot = PLATFORM_REPO_ROOT) {
-  try {
-    const revision = execFileSync('git', ['-C', repoRoot, 'rev-parse', 'HEAD'], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).trim();
-    return /^[0-9a-f]{40}$/u.test(revision) ? revision : null;
-  } catch {
-    return null;
-  }
 }
 
 class SystemAppAdapter {

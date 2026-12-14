@@ -2,13 +2,19 @@ const { appAgentPlatformRevisionOf } = require('../../../../shared/app-agent-con
 const { requestContextForPackage } = require('./app-package-internals.cjs');
 
 const RUNTIME_KINDS = ['compose', 'caddy', 'health'];
+// An update restarts Suite Manager and the agents one after another, so the agent may still be the old one.
+const AGENT_WAIT = { attempts: 300, intervalMs: 2000 };
 
 // The agent's platform revision is the commit it runs from, so an app whose
 // containers were last applied by another one carries wiring the running
-// platform did not derive. This re-applies those, one app at a time, at start.
+// platform did not derive. This re-applies those, one app at a time, at start,
+// once the agent runs the same commit as this Suite Manager.
 class AppPlatformReapply {
-  constructor({ apps }) {
+  constructor({ apps, platformRevision = null, agentWait = AGENT_WAIT, sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms)) }) {
     this.apps = apps;
+    this.platformRevision = platformRevision;
+    this.agentWait = agentWait;
+    this.sleep = sleep;
     this.current = null;
   }
 
@@ -35,10 +41,10 @@ class AppPlatformReapply {
 
   async reapplyStale(current, requestContext, startedAt, { onApp = () => {} }) {
     const report = (queue) => { current.queue = queue; onApp(queue); };
-    const status = await Promise.resolve(this.apps.agent.status?.()).catch(() => null);
-    if (!status) return this.finish(current, { apps: [], reason: 'The app agent did not answer.', startedAt, status: 'skipped' });
+    const revision = this.platformRevision;
+    if (!revision) return this.finish(current, { apps: [], reason: 'MOS could not read which version it runs, so it cannot tell whether the app agent runs the same one.', startedAt, status: 'skipped' });
+    if (!await this.agentOnThisPlatform()) return this.finish(current, { apps: [], reason: 'The app agent did not come back on this version of MOS.', startedAt, status: 'skipped' });
 
-    const revision = appAgentPlatformRevisionOf(status);
     const stale = this.apps.store.getAppInstances().filter((instance) => instance.status === 'installed' && this.appliedByAnotherPlatform(instance, revision));
     const outcomes = await this.apps.applyRuntimesInTurn(stale, {
       apply: (instance) => this.reapply(instance, requestContext),
@@ -64,11 +70,20 @@ class AppPlatformReapply {
     return this.finish(current, { apps, platformRevision: revision, startedAt, status: !apps.length ? 'nothing' : failed ? 'partial' : 'applied' });
   }
 
-  // Unknown never matches: an app applied by a platform that cannot be named, or
-  // under an agent that cannot name itself, is applied again.
+  // An agent that names no revision predates this one, so it is still waiting for its restart.
+  async agentOnThisPlatform() {
+    for (let attempt = 1; ; attempt += 1) {
+      const status = await Promise.resolve(this.apps.agent.status?.()).catch(() => null);
+      if (appAgentPlatformRevisionOf(status) === this.platformRevision) return true;
+      if (attempt >= this.agentWait.attempts) return false;
+      await this.sleep(this.agentWait.intervalMs);
+    }
+  }
+
+  // An app applied by a platform that cannot be named is applied again.
   appliedByAnotherPlatform(instance, revision) {
     const applied = new Map(this.apps.store.getAppAppliedRuntime(instance.id).map((row) => [row.kind, row]));
-    return revision === null || RUNTIME_KINDS.some((kind) => applied.get(kind)?.platformRevision !== revision);
+    return RUNTIME_KINDS.some((kind) => applied.get(kind)?.platformRevision !== revision);
   }
 
   async reapply(instance, requestContext) {

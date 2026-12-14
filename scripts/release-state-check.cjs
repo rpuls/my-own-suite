@@ -163,7 +163,7 @@ async function openWithCurrentCode({ appsDir = path.join(repoRoot, 'apps'), reco
     });
     const apps = { driveId, rejections: new Map(), snapshotRoot: (instanceId) => path.join(stateRoot, 'app-packages', instanceId, 'installed') };
     const agent = createAgent(apps);
-    const service = new AppPackageService({ agent, appsDir, store });
+    const service = new AppPackageService({ agent, appsDir, platformReapply: { platformRevision: CHECK_REVISION }, store });
     const homepageService = createHomepage(path.join(stateRoot, record.homepageTemplate));
     const publicUrlFor = (packageId) => addressOf(service.publicRouteHostFor(packageId) || packageId);
     const context = { homepageService, publicUrlFor };
