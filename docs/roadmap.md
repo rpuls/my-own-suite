@@ -388,6 +388,13 @@ the update or install path requires SSH.
 - **L12 — A bucket as a shared media library.** Storage rented online holding a library an app
   reads, so a few friends can share one: a mounted bucket beside the drive model, kept apart from
   any backup bucket. The storage module was shaped so this fits; it waits with L11. *(Large)*
+- **L13 — An AI worker as the first cluster node.** A chat model worth talking to needs a GPU the
+  MOS box does not have and should not share with the apps that must stay responsive. The AI
+  capabilities are shaped so this costs nothing in the contract: a model server is an app that
+  exports an `ai-service`, and everything MOS hands a consumer is an address and a key, so a second
+  machine running only that app is a provider at another address. The worker holds no owner data, so
+  it is the one node that can join before backups, updates and health span machines; the rest of
+  clustering waits for those. Post-alpha. *(Large)*
 
 ---
 
