@@ -47,7 +47,7 @@ function appliedAfterUpdate(projections, homepageHadTile) {
   return projections.filter((projection) => kinds.includes(projection.kind)).map(({ digest, kind }) => ({ digest, kind }));
 }
 
-function updateRuntimeRequest({ ai = null, config, env = [], expectedInstalledDigest, healthHost, instance, manifest, oidc = null, packageDigest, projections, requestContext, smtp = null, sourceRevision }) {
+function updateRuntimeRequest({ config, env = [], expectedInstalledDigest, healthHost, instance, manifest, packageDigest, projections, requestContext, runtimeValues = {}, sourceRevision }) {
   const compose = projections.find((item) => item.kind === 'compose');
   const caddy = projections.find((item) => item.kind === 'caddy');
   const health = projections.find((item) => item.kind === 'health');
@@ -55,7 +55,7 @@ function updateRuntimeRequest({ ai = null, config, env = [], expectedInstalledDi
   return {
     appHost: requestContext.appHost,
     caddy: materializeRuntimeCaddy(caddy.content, config),
-    compose: materializeRuntimeCompose(compose.content, config, env, { ai, oidc, smtp }),
+    compose: materializeRuntimeCompose(compose.content, config, env, runtimeValues),
     ...(expectedInstalledDigest ? { expectedInstalledDigest } : {}),
     ...(instance.awaitingAccountSince ? { awaitingAccount: true } : {}),
     health: { ...health.content, host: healthHost },
@@ -371,9 +371,7 @@ class AppUpdateService {
       packageDigest: instance.packageDigest,
       projections: installedProjections,
       requestContext,
-      ai: this.apps.aiRuntimeValues(instance.packageId),
-      oidc: this.apps.oidcRuntimeValues(instance.packageId),
-      smtp: this.apps.smtpRuntimeValues(),
+      runtimeValues: this.apps.runtimeValues(instance.packageId),
       sourceRevision: instance.sourceRevision,
     });
     const candidateRuntime = updateRuntimeRequest({
@@ -386,9 +384,7 @@ class AppUpdateService {
       packageDigest: operation.candidateDigest,
       projections: candidateProjections,
       requestContext,
-      ai: this.apps.aiRuntimeValues(instance.packageId),
-      oidc: this.apps.oidcRuntimeValues(instance.packageId, candidatePackage.manifest),
-      smtp: this.apps.smtpRuntimeValues(),
+      runtimeValues: this.apps.runtimeValues(instance.packageId, candidatePackage.manifest),
       sourceRevision: recovery.candidateSource?.revision,
     });
     await this.agent.rollbackPackageUpdate({ candidate: candidateRuntime, installed: installedRuntime });
@@ -681,9 +677,7 @@ class AppUpdateService {
         packageDigest: instance.packageDigest,
         projections: installedProjections,
         requestContext,
-        ai: this.apps.aiRuntimeValues(instance.packageId),
-        oidc: this.apps.oidcRuntimeValues(instance.packageId),
-        smtp: this.apps.smtpRuntimeValues(),
+        runtimeValues: this.apps.runtimeValues(instance.packageId),
         sourceRevision: instance.sourceRevision,
       });
       const candidateRuntime = updateRuntimeRequest({
@@ -696,9 +690,7 @@ class AppUpdateService {
         packageDigest: candidate.packageDigest,
         projections: candidateProjections,
         requestContext,
-        ai: this.apps.aiRuntimeValues(instance.packageId),
-        oidc: this.apps.oidcRuntimeValues(instance.packageId, candidate.manifest),
-        smtp: this.apps.smtpRuntimeValues(),
+        runtimeValues: this.apps.runtimeValues(instance.packageId, candidate.manifest),
         sourceRevision: candidate.source.revision,
       });
       onStage('switch');

@@ -184,7 +184,7 @@ test('a new app starts at the assistant default level, which is Off unless chang
   t.after(h.close);
   const { client, token } = h.newClient();
   assert.deepEqual(await h.listed(token), []);
-  h.connections.updateClient(client.id, { defaultLevel: 'see' });
+  await h.connections.updateClient(client.id, { defaultLevel: 'see' });
   assert.ok((await h.listed(token)).includes('memos_memo_list_memos'));
   assert.ok((await h.listed(token)).includes('mos_list_apps'));
 });
@@ -398,7 +398,7 @@ test('a token the app refuses is not saved, and a turned-off assistant is refuse
   assert.equal((await h.connections.status()).sources.find((source) => source.id === 'memos').token.configured, true);
 
   const { client, token } = h.newClient();
-  h.connections.updateClient(client.id, { enabled: false });
+  await h.connections.updateClient(client.id, { enabled: false });
   assert.equal((await h.rpc(token, 'tools/list', {})).status, 401);
 });
 
@@ -438,7 +438,7 @@ test('a direct assistant keeps the address it was given until it calls at the ne
   assert.equal(issuedUrl(), 'https://suite.example.com/ai/mcp');
 
   host = 'other.example.org';
-  h.connections.rotateClientToken(client.id);
+  await h.connections.rotateClientToken(client.id);
   assert.equal(issuedUrl(), 'https://other.example.org/ai/mcp');
 });
 

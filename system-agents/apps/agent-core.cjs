@@ -1,6 +1,6 @@
 const { unavailableHandler } = require('../../infrastructure/control-plane-runtime.cjs');
 const { ACCOUNT_VALUE_MAX_LENGTH } = require('../../shared/app-account-contract.cjs');
-const { APP_AGENT_CONTRACT_VERSION } = require('../../shared/app-agent-contract.cjs');
+const { APP_AGENT_CONTRACT_VERSION, HOST_ALIAS_PATTERN } = require('../../shared/app-agent-contract.cjs');
 const { detectServerAddress, easyDoorBaseDomain, easyDoorId } = require('../../shared/easy-door.cjs');
 const { SuiteAddressFile } = require('../../shared/suite-address.cjs');
 
@@ -57,7 +57,8 @@ const SAFE_INTERNAL_PATH_PATTERN = /^\/__[A-Za-z0-9/_-]{8,220}$/u;
 const SAFE_TARGET_PATH_PATTERN = /^\/[A-Za-z0-9._~!$&'()*+,;=:@%/?-]{1,220}$/u;
 const PACKAGE_DIGEST_PATTERN = /^sha256:[a-f0-9]{64}$/u;
 const SOURCE_REVISION_PATTERN = /^(?:sha256:[a-f0-9]{64}|[a-f0-9]{40,64})$/u;
-const HEALTH_HOST_PATTERN = /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?::\d{1,5})?$/u;
+const MAX_HOST_ALIASES = 32;
+const HEALTH_HOST_PATTERN =/^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?::\d{1,5})?$/u;
 
 function dockerIdentityFragment(value) {
   return String(value).replace(/^sha256:/u, '').slice(0, 12);
@@ -119,6 +120,14 @@ function assertServiceFolders(folders) {
   }
 }
 
+// Names the agent points at the host itself; the address is never the request's to choose.
+function assertHostAliases(aliases) {
+  if (aliases === undefined) return;
+  if (!Array.isArray(aliases) || aliases.length > MAX_HOST_ALIASES || !aliases.every((alias) => typeof alias === 'string' && HOST_ALIAS_PATTERN.test(alias))) {
+    throw new AppRuntimeError('INVALID_APP_RUNTIME_REQUEST', 'Service host aliases must be a list of host names.');
+  }
+}
+
 function assertRuntimeRequest(input, { allowExpectedInstalledDigest = false } = {}) {
   const runtimeKeys = ['appHost', 'caddy', 'compose', 'health', 'instanceId', 'packageDigest', 'packageId', 'packageVersion', 'publicUrl', 'sourceRevision'];
   const required = allowExpectedInstalledDigest ? [...runtimeKeys, 'expectedInstalledDigest'] : runtimeKeys;
@@ -161,6 +170,7 @@ function assertRuntimeRequest(input, { allowExpectedInstalledDigest = false } = 
     }
     loopbackPorts.add(service.loopbackPort);
     assertServiceFolders(service.folders);
+    assertHostAliases(service.hostAliases);
     servicesById.set(service.id, service);
   }
 
@@ -369,6 +379,7 @@ function runtimeServices(input, routes) {
   return input.compose.services.map((service) => ({
     dockerfile: service.build.dockerfile,
     environment: resolveEnvironment(service.environment, { publicUrl: input.publicUrl }),
+    hostAliases: [...new Set(service.hostAliases || [])].sort(),
     id: service.id,
     imageTag: packageImageTag({
       packageDigest: input.packageDigest,

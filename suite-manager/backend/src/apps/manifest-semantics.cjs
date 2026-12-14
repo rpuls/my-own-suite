@@ -24,7 +24,7 @@ const ENV_KEY_PATTERN = /^[A-Z_][A-Z0-9_]*$/u;
 // ${no-dot}, $plain — is literal text and passes through untouched, so shell
 // and app-native ${VAR} syntax in env values keeps working.
 const TEMPLATE_REFERENCE = /\$\{([a-z][a-zA-Z0-9]*)\.([^}]*)\}/gu;
-const KNOWN_NAMESPACES = new Set(['ai', 'app', 'config', 'export', 'import', 'oidc', 'owner', 'secret', 'smtp']);
+const KNOWN_NAMESPACES = new Set(['ai', 'app', 'config', 'export', 'import', 'mcp', 'oidc', 'owner', 'secret', 'smtp']);
 const APP_KEYS = new Set(['host', 'publicUrl', 'scheme']);
 const OWNER_KEYS = new Set(['email', 'name']);
 // The owner's shared outbound email relay, projected into a service's runtime
@@ -39,6 +39,10 @@ const AI_KEYS = new Set(AI_TEMPLATE_KEYS);
 // MOS's sign-in for this app, present only while the owner allows it and only in
 // a package that declares `oidc`. ${oidc.clientSecret} is secret-grade.
 const OIDC_KEYS = new Set(['authorizationEndpoint', 'clientId', 'clientSecret', 'discoveryUrl', 'issuer', 'subject', 'tokenEndpoint', 'userinfoEndpoint']);
+// The suite's AI tools for an app that declares `assistant`. Added in MOS 0.25.0;
+// a package that uses them must raise minimumMosVersion to 0.25.0. ${mcp.token} is secret-grade.
+const MCP_KEYS = new Set(['enabled', 'token', 'url']);
+const ASSISTANT_MINIMUM_MOS_VERSION = '0.25.0';
 
 const SUPPORTED_SECRET_SCOPES = new Set(['consumer-instance', 'generated-client', 'provider-instance', 'relationship']);
 const SUPPORTED_INTEGRATION_APPLY_KINDS = new Set(['service-env']);
@@ -350,7 +354,7 @@ function templateRulesFor(manifest) {
   const configIds = new Set(fields.filter((field) => field.secret !== true).map((field) => String(field.id)));
   const secretIds = new Set(fields.filter((field) => field.secret === true).map((field) => String(field.id)));
   const exportIds = new Set(Object.keys(isRecord(manifest.exports) ? manifest.exports : {}));
-  return { configIds, declaresOidc: isRecord(manifest.oidc), exportIds, secretIds };
+  return { configIds, declaresAssistant: isRecord(manifest.assistant), declaresOidc: isRecord(manifest.oidc), exportIds, secretIds };
 }
 
 function checkTemplateString(value, location, rules, errors) {
@@ -379,6 +383,10 @@ function checkTemplateString(value, location, rules, errors) {
       errors.push(`${location.label} references \${oidc.${rest}} but the manifest does not declare oidc.`);
     } else if (namespace === 'oidc' && !OIDC_KEYS.has(rest)) {
       errors.push(`${location.label} references \${oidc.${rest}}; supported oidc keys are ${[...OIDC_KEYS].sort().join(', ')}.`);
+    } else if (namespace === 'mcp' && !rules.declaresAssistant) {
+      errors.push(`${location.label} references \${mcp.${rest}} but the manifest does not declare assistant.`);
+    } else if (namespace === 'mcp' && !MCP_KEYS.has(rest)) {
+      errors.push(`${location.label} references \${mcp.${rest}}; supported mcp keys are ${[...MCP_KEYS].sort().join(', ')}.`);
     } else if (namespace === 'ai' && !AI_KEYS.has(rest)) {
       errors.push(`${location.label} references \${ai.${rest}}; supported ai keys are ${[...AI_KEYS].sort().join(', ')}.`);
     } else if (namespace === 'export' && !rules.exportIds.has(rest.split('.')[0])) {
@@ -414,7 +422,7 @@ function validateTemplates(manifest, errors) {
   // materialized, so they are allowed there and nowhere else — validating one in
   // a location that never resolves it (a bridge, a widget, an export) would ship
   // a broken reference.
-  const serviceEnv = new Set([...runtime, 'ai', 'oidc', 'smtp']);
+  const serviceEnv = new Set([...runtime, 'ai', 'mcp', 'oidc', 'smtp']);
 
   for (const [index, field] of setupFieldsOf(manifest).entries()) {
     if (typeof field.default === 'string') {
@@ -710,6 +718,26 @@ function validateWidgetSemantics(manifest, errors) {
   }
 }
 
+function readsMcp(manifest) {
+  const services = isRecord(manifest.resources?.services) ? Object.values(manifest.resources.services) : [];
+  return services.some((service) => isRecord(service?.env)
+    && Object.values(service.env).some((value) => typeof value === 'string' && value.includes('${mcp.')));
+}
+
+function validateAssistantSemantics(manifest, errors) {
+  if (manifest.assistant === undefined) return;
+  if (!isRecord(manifest.assistant)) {
+    errors.push('assistant must be an object.');
+    return;
+  }
+  if (!readsMcp(manifest)) {
+    errors.push('assistant is declared but no service reads ${mcp.*}, so the app could never reach the suite\'s tools.');
+  }
+  if (typeof manifest.minimumMosVersion === 'string' && compareSemver(manifest.minimumMosVersion, ASSISTANT_MINIMUM_MOS_VERSION) < 0) {
+    errors.push(`assistant requires minimumMosVersion ${ASSISTANT_MINIMUM_MOS_VERSION} or later.`);
+  }
+}
+
 function validateManifestSemantics(manifest, { packageDir = null } = {}) {
   const errors = [];
   if (!isRecord(manifest)) return errors;
@@ -724,6 +752,7 @@ function validateManifestSemantics(manifest, { packageDir = null } = {}) {
   validateHealthSemantics(manifest, errors);
   validateCatalogSemantics(manifest, packageDir, errors);
   validateTemplates(manifest, errors);
+  validateAssistantSemantics(manifest, errors);
   validateExportsSemantics(manifest, errors);
   validateAiToolsFile(manifest, packageDir, errors);
   validateConfigTargetsSemantics(manifest, errors);

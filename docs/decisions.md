@@ -4,6 +4,24 @@ This file records architectural decisions that should survive beyond a single is
 
 For documentation ownership rules, see [docs/README.md](./README.md).
 
+## 2026-12-14: AI Is Capabilities MOS Hands Over, An App Declares Each Side It Takes, And MOS Never Infers Its Kind
+
+Decision: MOS holds generic capabilities an app may take part in: a **model service** (an OpenAI-compatible endpoint with a key and a model), the **tool server** (the gateway at `/ai/mcp`), **sign-in** (OpenID Connect) and an **inbound address** (a route of kind `api`). Each is handed to an app the way the email relay is: a record MOS holds, a binding the owner makes in Settings, and values projected into the app's environment when it starts. MOS is never on the wire, except at the gateway, where it decides each tool call. An app takes a side of a capability by declaring it in its manifest: it reads `${ai.*}` to consume a model, declares `assistant` and reads `${mcp.*}` to consume the suite's tools, declares `exports` of type `mcp-server` to offer tools, declares `oidc` to be signed in, and gives a route `kind: api` to be called. Declarations are independent and additive; MOS never derives what kind of app something is, and one capability's binding never implies another's.
+
+An app that declares `assistant` is an AI assistant in Settings → AI assistants, with a client token MOS mints at install as a machine secret and projects as `${mcp.token}`, and with the default level Off for every source. Its row lives and dies with the app instance.
+
+Reason: the three capabilities MOS already hands over (`${smtp.*}`, `${ai.*}`, `${oidc.*}`) share one pattern, and the gateway was that pattern without its consumer half, so an agent app had to carry the suite's address and a hand-made token as setup fields fixed at install. An attempt to fill the gap by creating an assistant for any app that read a `${ai.toolsToken}` key, when its AI service was switched on, was reverted: it inferred a role from usage, widened two accesses on one switch, bound the assistant's life to an unrelated choice and gave one secret kind a second home. Finishing the pattern needs none of that.
+
+Consequences:
+
+- **`${mcp.*}` is env-only, gated by `minimumMosVersion` 0.25.0, and requires the `assistant` block.** The validator refuses the namespace in a package without the block, and refuses the block in a package without a service reading the namespace. `${mcp.token}` is secret-grade, like `${ai.apiKey}`.
+- **An app client is a client.** Kinds, levels, exceptions, pins, the 30 changes an hour, untrusted-data wrapping and the activity log apply to it unchanged. `ai_clients.route` gains `app`; `ai_clients.instance_id` ties the row to the instance; the token hash is derived from the secret in the secret store, which is the token's one home.
+- **At Off the app sees nothing.** It authenticates and lists zero tools until the owner raises a level, which asks for the Suite Manager password as for any assistant. A package that adds `assistant` in an update asks consent through a permission, as `exports.mcp` asks through `ai-tools`.
+- **Uninstall deletes the row and the secret; stop and disable change nothing.** An update that drops `assistant` removes them too. Rotate token restarts the app. Activity entries outlive the app, as they outlive a removed assistant.
+- **Every app container resolves the suite's own names to its host.** Suite Manager derives `hostAliases` on each apply (the suite address, its Easy Door name, and the addresses of the apps this one is connected to) and the app agent, from contract 18, runs each container with `--add-host <name>:host-gateway`, choosing the address itself. Sign-in's back channel, an app calling a connected app's public address, and `${mcp.url}` then work on routers that do not send a request back inside. The aliases are derived, never stored; `extraHosts` stays forbidden in a manifest.
+- **Outside tool servers, prompt traffic, inbound keys and vendor-native APIs stay outside MOS.** An agent app reaches a third-party MCP server through its own settings, never through values MOS hands it.
+- **Setup fields never hold a binding.** A value the owner may want to change later belongs in Settings and is projected; `${mcp.*}` removes the last reason an agent package had to ask for one at install.
+
 ## 2026-12-10: MOS Never Repairs An NTFS Drive Itself; Windows Checks It
 
 Decision: An NTFS drive that needs a check stays open read-only and is never repaired by MOS. **Check drive** and its `ntfsfix --clear-dirty` are gone; the drive's row says, in plain words, to check it on a Windows computer (Properties, Tools, Check) and offers those steps behind **How to fix**. Reading apps keep running and writing apps stay held, as before. This replaces the Check half of 2026-10-18.

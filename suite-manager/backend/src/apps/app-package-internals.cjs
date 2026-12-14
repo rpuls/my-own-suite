@@ -148,7 +148,7 @@ function configValueMap(configRows, { includeSecrets = false } = {}) {
 // materialized runtime handed to the agent. An unconfigured relay (null map)
 // leaves the reference untouched, exactly as an unset owner-env name does.
 // `ai` is the AI service the owner chose for this app, resolved the same way.
-function resolveConfigTemplate(value, configRows, { ai = null, app = {}, includeSecrets = false, oidc = null, ownerEnv = null, smtp = null } = {}) {
+function resolveConfigTemplate(value, configRows, { ai = null, app = {}, includeSecrets = false, mcp = null, oidc = null, ownerEnv = null, smtp = null } = {}) {
   if (typeof value !== 'string') return value;
   const values = configValueMap(configRows, { includeSecrets });
   return value
@@ -160,6 +160,7 @@ function resolveConfigTemplate(value, configRows, { ai = null, app = {}, include
     .replace(/\$\{smtp\.([a-z][A-Za-z0-9]*)\}/gu, (match, key) => (smtp?.has(key) ? String(smtp.get(key)) : match))
     .replace(/\$\{ai\.([a-z][A-Za-z0-9]*)\}/gu, (match, key) => (ai?.has(key) ? String(ai.get(key)) : match))
     .replace(/\$\{oidc\.([a-z][A-Za-z0-9]*)\}/gu, (match, key) => (oidc?.has(key) ? String(oidc.get(key)) : match))
+    .replace(/\$\{mcp\.([a-z][A-Za-z0-9]*)\}/gu, (match, key) => (mcp?.has(key) ? String(mcp.get(key)) : match))
     .replace(/\$\{ownerEnv\.([A-Za-z_][A-Za-z0-9_]*)\}/gu, (match, name) => (ownerEnv?.has(name) ? String(ownerEnv.get(name)) : match));
 }
 
@@ -174,22 +175,24 @@ function resolveConfigTemplate(value, configRows, { ai = null, app = {}, include
 // ${ai.*} follows the same rule one value at a time: a variable that reads an AI
 // value MOS does not have is left out, so an app with no service, or a service
 // with no key or search model, sees those variables unset. ${oidc.*} likewise:
-// an app the owner has not let sign them in with MOS sees none of them.
+// an app the owner has not let sign them in with MOS sees none of them, and
+// ${mcp.*} the same for an app that cannot reach the suite's tools.
 // A materialized variable that reads a setup value MOS does not hold, an optional
 // field left empty or a missing secret, is left out, never shipped as literal text.
 function renderEnvironment(environment, configRows, options = {}) {
-  const { ai = null, includeSecrets = false, oidc = null, smtp = null } = options;
+  const { ai = null, includeSecrets = false, mcp = null, oidc = null, smtp = null } = options;
   const relayUnconfigured = smtp instanceof Map && smtp.get('configured') !== 'true';
   const missingValue = (namespace, values) => (value) => values instanceof Map
     && [...String(value).matchAll(new RegExp(`\\$\\{${namespace}\\.([a-z][A-Za-z0-9]*)\\}`, 'gu'))].some(([, key]) => !values.get(key));
   const missingAiValue = missingValue('ai', ai);
   const missingOidcValue = missingValue('oidc', oidc);
+  const missingMcpValue = missingValue('mcp', mcp);
   const heldKeys = new Set((configRows || []).map((row) => row.key));
   const missingSetupValue = (value) => includeSecrets
     && [...String(value).matchAll(/\$\{(?:config|secret)\.([a-z][A-Za-z0-9]*)\}/gu)].some(([, key]) => !heldKeys.has(key));
   return Object.fromEntries(
     Object.entries(environment || {})
-      .filter(([, value]) => !(relayUnconfigured && /\$\{smtp\./u.test(String(value))) && !missingAiValue(value) && !missingOidcValue(value) && !missingSetupValue(value))
+      .filter(([, value]) => !(relayUnconfigured && /\$\{smtp\./u.test(String(value))) && !missingAiValue(value) && !missingOidcValue(value) && !missingMcpValue(value) && !missingSetupValue(value))
       .map(([key, value]) => [key, resolveConfigTemplate(value, configRows, options)]),
   );
 }
@@ -497,7 +500,9 @@ function ownerEnvValueMap(envRows, service) {
   return map;
 }
 
-function materializeRuntimeCompose(compose, configRows, envRows = [], { ai = null, oidc = null, smtp = null } = {}) {
+// hostAliases are the suite's own names, which the agent points at the host. They
+// are derived here on every apply and never part of the stored projection.
+function materializeRuntimeCompose(compose, configRows, envRows = [], { ai = null, hostAliases = [], mcp = null, oidc = null, smtp = null } = {}) {
   return {
     ...compose,
     services: compose.services.map((service) => ({
@@ -505,10 +510,12 @@ function materializeRuntimeCompose(compose, configRows, envRows = [], { ai = nul
       environment: renderEnvironment(service.environment, configRows, {
         includeSecrets: true,
         ai,
+        mcp,
         oidc,
         ownerEnv: ownerEnvValueMap(envRows, service.id),
         smtp,
       }),
+      ...(hostAliases.length > 0 ? { hostAliases } : {}),
     })),
   };
 }

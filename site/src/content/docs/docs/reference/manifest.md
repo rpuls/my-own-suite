@@ -37,6 +37,8 @@ The **baseline** is generation 1 as locked in MOS 0.17.0: every package must set
 | [`storage.folders[].additionalMounts`](#folders-on-the-owners-drive-storage) | 0.25.0 | The same folder mounted into more services of the package, each at its own path and access. |
 | [`oidc`](#sign-in-with-my-own-suite-oidc) | 0.25.0 | The app can sign the owner in with their My Own Suite account over OpenID Connect. |
 | [`${oidc.*}`](#the-sign-in-namespace) | 0.25.0 | The app's sign-in client, projected into it while the owner allows it. |
+| [`assistant`](#acts-as-an-ai-assistant-assistant) | 0.25.0 | The app is one of the owner's AI assistants and may use the suite's tools. |
+| [`${mcp.*}`](#the-tool-server-namespace) | 0.25.0 | The suite's MCP address and the app's own token for it. |
 
 ## A complete minimal manifest
 
@@ -201,6 +203,16 @@ The owner is the only person MOS signs in. The ID token and userinfo carry `sub`
 
 An official app may sign the owner in as soon as it is installed, and the owner can turn it off for that app. An app from an added source never can until the owner turns it on, because declaring `oidc` must not by itself hand a package the owner's identity. Flipping the switch restarts the app.
 
+## Acts as an AI assistant (`assistant`)
+
+Present when the app is an AI assistant that works with the owner's other apps through MOS, the way an AI chat on the owner's computer does. While the app is installed, MOS lists it under **Settings → AI assistants** as one more assistant, mints it a token, and fills `${mcp.*}` in its environment. The block is an object; `{}` is all it needs today.
+
+```json
+"assistant": {}
+```
+
+The app starts at Off for every app, MOS's own tools included, so it can reach nothing until the owner raises a level, exactly as for an assistant they added themselves. The owner can turn it off or make it a new token, which restarts the app; it cannot be removed by hand, because uninstalling the app is what removes it, with its token and its levels. A package that declares `assistant` must read `${mcp.*}` in a service's environment, since an assistant that cannot reach the tools means nothing, and must set `minimumMosVersion` to `0.25.0`.
+
 ## Catalog metadata (`catalog`)
 
 All display-only. `description` (the fuller paragraph for the app detail view — the one-line `summary` is what catalog rows show, and neither substitutes for the other), `tags`, `related` (app ids), `features` (`{title, body?}`), `resourceHint` (`level`: `low`/`medium`/`high` + `label`/`description` — the plain-language band, shown alongside the exact figures in `resources.services.<id>.requires`), `privacy` (`summary`, `notes[]` — the plain-language summary; the bound `privacy-review.json` is the authoritative assessment), `links` (`website`/`docs`/`repository`; other keys ignored), `demoDeployTargets` (public-site deploy links), and:
@@ -338,6 +350,8 @@ A reference is recognized only when the namespace is a lowercase word followed b
 | `${owner.name}` / `${owner.email}` | The suite owner's profile | `setup.fields[].default` only |
 | `${smtp.*}` | The owner's shared outbound email relay | Service env and provisional areas |
 | `${ai.*}` | The AI service the owner chose for this app | Service env only |
+| `${oidc.*}` | The app's client of MOS's sign-in | Service env only |
+| `${mcp.*}` | The suite's tools, for an app that is an assistant | Service env only |
 | `${import.*}` / `${export.*}` | Capability wiring | The provisional capability system only |
 
 Because `${app.publicUrl}` ends in `/`, it concatenates cleanly with a path (`${app.publicUrl}welcome/`) but is the wrong value for a variable that wants a bare origin — some servers reject an origin carrying a path and refuse to start. Compose those as `${app.scheme}://${app.host}`.
@@ -395,6 +409,19 @@ Say what the app does with the service in `catalog.aiFeatures`: one plain senten
 ```
 
 While the owner does not allow the app to sign them in, every variable that reads the namespace is left out of the container, so the app runs with its own sign-in only. The issuer follows the suite's address: moving to a domain re-applies the app with the new one. `${oidc.clientSecret}` is secret-grade, like `${smtp.password}`. The namespace was added in MOS 0.25.0; a package that references it must set `minimumMosVersion` to `0.25.0`.
+
+### The tool server namespace
+
+`${mcp.*}` is the suite's tool server, for a package that declares [`assistant`](#acts-as-an-ai-assistant-assistant). There are three keys: `url` is the suite's MCP address over HTTPS (such as `https://home.example.org/ai/mcp`), `token` is the app's own bearer token for it, and `enabled` is `true`.
+
+```json
+"env": {
+  "APP_MCP_URL": "${mcp.url}",
+  "APP_MCP_TOKEN": "${mcp.token}"
+}
+```
+
+The values come all together or not at all. While the suite has no HTTPS address, or the owner has turned the assistant off, every variable that reads the namespace is left out of the container, so the app runs without the suite's tools. What the token may do is decided per app under **Settings → AI assistants**, starting at Off. `${mcp.token}` is secret-grade, like `${oidc.clientSecret}`: MOS mints it at install and keeps it in Suite Manager's state. The namespace was added in MOS 0.25.0; a package that references it must set `minimumMosVersion` to `0.25.0`.
 
 ## Provisional areas — outside the lock
 
