@@ -598,6 +598,7 @@ test('system adapter runs multi-service packages on a private package network', 
       {
         dockerfile: 'Dockerfile',
         environment: { SEAFILE_SERVER_HOSTNAME: 'seafile.mos.home' },
+        hostAliases: ['home.mos.home', 'office.mos.home'],
         id: 'seafile',
         imageTag: 'mos-app-seafile-seafile:0.1.0',
         internalPort: 80,
@@ -615,6 +616,9 @@ test('system adapter runs multi-service packages on a private package network', 
   assert.equal(dockerRuns[0].args.includes('--publish'), false);
   assert.ok(dockerRuns[1].args.includes('127.0.0.1:18123:80'));
   assert.ok(dockerRuns[1].args.includes('mos-app-seafile-data:/shared'));
+  assert.equal(dockerRuns[0].args.includes('--add-host'), false);
+  const added = dockerRuns[1].args.flatMap((arg, index) => (arg === '--add-host' ? [dockerRuns[1].args[index + 1]] : []));
+  assert.deepEqual(added, ['home.mos.home:host-gateway', 'office.mos.home:host-gateway']);
 });
 
 test('system adapter builds an identity-bound update candidate without touching runtime state', async () => {

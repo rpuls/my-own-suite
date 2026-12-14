@@ -145,7 +145,7 @@ export function AiConnectionsPanel() {
     try {
       const created = await aiRequest<IssuedToken>('POST', '/clients', 'The assistant could not be added.', { name, ownerPassword });
       setStatus(created.status);
-      if (created.client) setAddIssued({ clientId: created.client.id, token: created.token });
+      if (created.client && created.token) setAddIssued({ clientId: created.client.id, token: created.token });
     } catch (caught) {
       setAddError(errorText(caught, 'The assistant could not be added.'));
     } finally {
@@ -229,12 +229,13 @@ export function AiConnectionsPanel() {
     let token = '';
     const rotatedOk = await run(client, 'rotate', 'A new token could not be made.', async () => {
       const issued = await aiRequest<IssuedToken>('POST', clientPath(client, '/token'), 'A new token could not be made.', { ownerPassword });
-      token = issued.token;
+      token = issued.token ?? '';
       return issued.status;
     });
     if (!rotatedOk) return;
     setRotating(null);
-    setRotated({ client, token });
+    // An app is handed its new token by its restart, so there is nothing to show.
+    if (token) setRotated({ client, token });
   }
 
   async function removeClient(client: AiClient) {

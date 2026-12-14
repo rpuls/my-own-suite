@@ -290,6 +290,10 @@
       "required": ["redirectPaths"],
       "description": "Present when the app can sign the owner in with their My Own Suite account over OpenID Connect. MOS registers the app as a client and fills ${oidc.*} in its service environment while the owner allows it; official apps are allowed by default, external ones only once the owner turns it on."
     },
+    "assistant": {
+      "type": "object",
+      "description": "Present when the app acts as an AI assistant toward the suite: MOS lists it under Settings → AI assistants, at Off for every app, and fills ${mcp.*} in its service environment while it is installed. Added in 0.25.0."
+    },
     "resources": {
       "type": "object",
       "required": ["services"],

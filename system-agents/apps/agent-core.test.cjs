@@ -306,6 +306,21 @@ test('app apply passes a service its drive folders and refuses any that could na
   await assert.rejects(() => core.apply(withFolders([])), AppRuntimeError);
 });
 
+test('app apply passes a service the suite names it resolves to the host, sorted, and refuses anything else', async () => {
+  const calls = [];
+  const core = new AppAgentCore({ async applyAppServices(input) { calls.push(input); return { steps: [] }; } });
+  const withAliases = (hostAliases) => ({ ...request, compose: { ...request.compose, services: [{ ...request.compose.services[0], hostAliases }] } });
+
+  await core.apply(withAliases(['office.mos.home', 'home.mos.home', 'home.mos.home']));
+  assert.deepEqual(calls[0].services[0].hostAliases, ['home.mos.home', 'office.mos.home']);
+  await core.apply(request);
+  assert.deepEqual(calls[1].services[0].hostAliases, []);
+
+  for (const aliases of [['192.168.1.10'], ['home.mos.home:10.0.0.1'], ['localhost'], [{ name: 'home.mos.home' }], 'home.mos.home', ['Home.mos.home'], ['home.mos.home --privileged']]) {
+    await assert.rejects(() => core.apply(withAliases(aliases)), AppRuntimeError);
+  }
+});
+
 test('app apply renders HTTPS Caddy routes when public URL is HTTPS', async () => {
   const calls = [];
   const core = new AppAgentCore({

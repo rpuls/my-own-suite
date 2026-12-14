@@ -434,7 +434,7 @@ test('an app package cannot reference the ownerEnv namespace', () => {
   };
 
   assert.deepEqual(validateAppPackageManifest(manifest), [
-    'resources.services.example-app.env.LEAK references unknown template namespace "ownerEnv" in ${ownerEnv.SOME_NAME}. Known namespaces: ai, app, config, export, import, oidc, owner, secret, smtp.',
+    'resources.services.example-app.env.LEAK references unknown template namespace "ownerEnv" in ${ownerEnv.SOME_NAME}. Known namespaces: ai, app, config, export, import, mcp, oidc, owner, secret, smtp.',
   ]);
 });
 

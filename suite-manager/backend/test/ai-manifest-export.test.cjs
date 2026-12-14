@@ -77,3 +77,8 @@ test('offering tools to AI clients is a permission an app update must ask consen
   const { exports: _omitted, ...withoutExport } = memosManifest;
   assert.ok(!describeRequestedPermissions(withoutExport).includes('ai-tools'));
 });
+
+test('acting as an AI assistant is a permission an app update must ask consent for', () => {
+  assert.ok(describeRequestedPermissions({ ...memosManifest, assistant: {} }).includes('ai-assistant'));
+  assert.ok(!describeRequestedPermissions(memosManifest).includes('ai-assistant'));
+});

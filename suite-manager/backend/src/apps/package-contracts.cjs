@@ -811,6 +811,7 @@ function describeRequestedPermissions(manifest, { external = false } = {}) {
   if (isPlainRecord(manifest?.exports) && Object.values(manifest.exports).some((entry) => entry?.type === 'mcp-server')) {
     permissions.add('ai-tools');
   }
+  if (isPlainRecord(manifest?.assistant)) permissions.add('ai-assistant');
   return [...permissions].sort((left, right) => left.localeCompare(right, 'en'));
 }
 

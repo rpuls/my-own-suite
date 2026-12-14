@@ -5,7 +5,7 @@ import { navigateOnClick } from '../../../lib/navigation';
 import { SourceIcon } from '../../ai-activity/SourceIcon';
 import { avatarOf } from '../../ai-activity/timeline';
 import { AddressField, AssistantDestination, ChatGptSteps, ConnectDetails, TunnelStatus } from './AddAssistantDialog';
-import { appHelp, clientMeta, contactWhen, holdsOldAddress, levelLabel, needsToken, oldAddressHelp, reloadHint, tokenHelp, tunnelBroken } from './assistant-words';
+import { appHelp, clientMeta, contactWhen, holdsOldAddress, levelLabel, needsToken, oldAddressHelp, reloadHint, rotateWarning, tokenHelp, tunnelBroken } from './assistant-words';
 import {
   customizedTools, isOffered, KIND_GROUPS, LEVEL_OPTIONS, levelOf, toolAllowed,
   type AiClient, type AiException, type AiLevel, type AiSource, type AiTool, type AiTunnel, type OfferedKind,
@@ -166,7 +166,7 @@ function connectionFacts(client: AiClient, sources: AiSource[], mcpUrl: string |
   const total = offered.reduce((sum, entry) => sum + entry.count, 0);
   const lastRequest = client.lastUsedAt ? ` · last request ${contactWhen(client.lastUsedAt)}` : '';
   return [
-    { label: 'Route', value: viaTunnel ? `OpenAI tunnel (${tunnel?.tunnelId ?? 'not set up'})` : 'Direct (bearer token)' },
+    { label: 'Route', value: viaTunnel ? `OpenAI tunnel (${tunnel?.tunnelId ?? 'not set up'})` : client.route === 'app' ? 'Installed app (token kept by MOS)' : 'Direct (bearer token)' },
     ...(!viaTunnel && mcpUrl ? [{ code: true, label: 'MCP address', value: mcpUrl }] : []),
     { label: 'Transport', value: `Streamable HTTP · POST, JSON · ${viaTunnel ? 'key in X-MOS-Gateway-Key' : 'bearer token in Authorization'}` },
     { label: 'Tools offered', value: [String(total), offered.map((entry) => `${entry.name} ${entry.count}`).join(', ')].filter(Boolean).join(' · ') },
@@ -196,7 +196,7 @@ function RowFooter({ busy, client, onToggleEnabled }: { busy: boolean; client: A
 }
 
 function rowPills(client: AiClient, sources: AiSource[], tunnel: AiTunnel | null, mcpUrl: string | null) {
-  const unreachable = tunnelBroken(client, tunnel) || (client.route === 'direct' && !mcpUrl);
+  const unreachable = tunnelBroken(client, tunnel) || (client.route !== 'tunnel' && !mcpUrl);
   const reviewWaiting = sources.some((source) => levelOf(client, source.id) !== 'off' && source.tools.some(needsReview));
   const pills = [unreachable ? 'Not working' : null, !unreachable && holdsOldAddress(client, mcpUrl) ? 'Old address' : null, reviewWaiting ? 'Needs review' : null].filter(Boolean);
   return pills.length ? <>{pills.map((pill, index) => <span key={pill}>{index ? ' ' : null}<span className="mos-pill mos-pill-warning">{pill}</span></span>)}</> : undefined;
@@ -219,18 +219,20 @@ export function ClientItem({ actions, busy, changed, client, expanded, failures,
   const [showingAddress, setShowingAddress] = useState(false);
   const broken = tunnelBroken(client, tunnel);
   const oldAddress = holdsOldAddress(client, mcpUrl);
+  // An installed app holds its address and token already, and leaves only with the app.
+  const isApp = client.route === 'app';
   const menu = <ActionMenu ariaLabel={`More for ${client.name}`} disabled={busy} items={[
     ...(oldAddress ? [{ label: 'Show the new address', onSelect: () => setShowingAddress(true) }] : []),
-    ...(client.route === 'direct' && mcpUrl ? [{ label: 'Make a new token', onSelect: actions.onRotate }] : []),
+    ...((client.route === 'direct' || isApp) && mcpUrl ? [{ label: 'Make a new token', onSelect: actions.onRotate }] : []),
     { label: 'For apps you install later…', onSelect: () => setChoosingDefault(true) },
     { label: client.enabled ? 'Turn off' : 'Turn on', onSelect: actions.onToggleEnabled },
-    { label: 'Remove', onSelect: actions.onRemove },
+    ...(isApp ? [] : [{ label: 'Remove', onSelect: actions.onRemove }]),
   ]} />;
   const customizeSource = sources.find((source) => source.id === customizing);
   const turnOnTunnel = tunnel?.state === 'off' ? <button className="mos-btn mos-btn-secondary" disabled={busy} onClick={actions.onStartTunnel} type="button">Turn on the tunnel</button> : undefined;
 
   return <PanelItem flush quiet={!client.enabled}>
-    <DisclosureRow aside={rowPills(client, sources, tunnel, mcpUrl)} expanded={expanded} lead={<Avatar {...avatarOf(client.name)} />} onToggle={onToggle} trailing={menu}>
+    <DisclosureRow aside={rowPills(client, sources, tunnel, mcpUrl)} expanded={expanded} lead={isApp && client.appPackageId ? <SourceIcon id={client.appPackageId} size={36} /> : <Avatar {...avatarOf(client.name)} />} onToggle={onToggle} trailing={menu}>
       <strong>{client.name}</strong>
       <span className="suite-meta">{clientMeta(client, sources, tunnel)}</span>
       {oldAddress ? <span className="suite-meta">{oldAddressHelp(client)}</span> : null}
@@ -407,7 +409,7 @@ export function RotateTokenDialog({ busy, client, error, onClose, onRotate }: { 
     title={`New token for ${client.name}?`}
   >
     <form className="suite-settings-form" id="suite-ai-rotate" onSubmit={submit}>
-      <p>{client.name}&apos;s current token stops working at once, and {client.name} cannot reach your apps until you paste the new one into it.</p>
+      <p>{rotateWarning(client)}</p>
       <TextInput autoComplete="current-password" helperText="A new token lets a program into your apps, so MOS checks it is you." label="Your Suite Manager password" onChange={(event) => setOwnerPassword(event.target.value)} type="password" value={ownerPassword} />
       {error ? <Notice title="No new token was made" variant="error"><p>{error}</p></Notice> : null}
     </form>

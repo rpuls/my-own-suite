@@ -34,6 +34,12 @@ const DOCKER_BINARY = process.env.MOS_DOCKER_BINARY || '/usr/bin/docker';
 // diagnose a crash loop and small enough that fifty containers cannot fill a
 // modest disk.
 const CONTAINER_LOG_ARGS = ['--log-opt', 'max-size=10m', '--log-opt', 'max-file=3'];
+
+// The suite's own names resolve to this host, where Caddy answers with the real
+// certificate, so an app never depends on the router sending a request back in.
+function hostAliasArgs(service) {
+  return (service.hostAliases || []).flatMap((name) => ['--add-host', `${name}:host-gateway`]);
+}
 // Left to choose, Docker gives each network a /16 or /20 from a list of about 31,
 // so a server ran out at roughly thirty apps. A /24 from 172.16/16, which
 // Docker's default pools leave out, fits 256.
@@ -948,6 +954,7 @@ class SystemAppAdapter {
         '--name', this.containerName(packageId, service.id, serviceCount), '--restart', 'unless-stopped',
         ...CONTAINER_LOG_ARGS,
         '--network', networkName, '--network-alias', service.id,
+        ...hostAliasArgs(service),
         ...(service.public ? ['--publish', `127.0.0.1:${service.loopbackPort}:${service.internalPort}`] : []),
         '--label', `mos.package=${packageId}`,
         '--label', `mos.service=${service.id}`,
@@ -1285,6 +1292,7 @@ class SystemAppAdapter {
           '--restart', 'unless-stopped',
           ...CONTAINER_LOG_ARGS,
           '--network', networkName, '--network-alias', service.id,
+          ...hostAliasArgs(service),
           ...(service.public ? ['--publish', `127.0.0.1:${service.loopbackPort}:${service.internalPort}`] : []),
           '--label', `mos.package=${packageId}`,
           '--label', `mos.service=${service.id}`,
