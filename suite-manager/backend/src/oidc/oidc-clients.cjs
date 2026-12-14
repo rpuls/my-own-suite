@@ -63,9 +63,9 @@ class OidcClients {
     return this.manifests.get(cacheKey);
   }
 
-  declaredOidc(instance) {
+  declaredOidc(instance, manifest = null) {
     try {
-      const oidc = this.manifestOf(instance).oidc;
+      const { oidc } = manifest || this.manifestOf(instance);
       return oidc && typeof oidc === 'object' ? oidc : null;
     } catch {
       return null;
@@ -74,8 +74,8 @@ class OidcClients {
 
   // External packages never gain the owner's identity by declaring it: the owner turns it on.
   // A stopped app keeps the choice, so starting it renders its sign-in again; find() refuses it meanwhile.
-  enabled(instance) {
-    if (!instance || !this.declaredOidc(instance)) return false;
+  enabled(instance, manifest = null) {
+    if (!instance || !this.declaredOidc(instance, manifest)) return false;
     const chosen = this.store.getAppSignIn(instance.id);
     return chosen === null ? !parseNamespacedPackageId(instance.packageId).namespaced : chosen;
   }
@@ -110,10 +110,11 @@ class OidcClients {
     });
   }
 
-  // The ${oidc.*} values for one app's runtime: all of them, or none.
-  templateValues(packageId) {
+  // The ${oidc.*} values for one app's runtime: all of them, or none. An update names
+  // the manifest it moves to, since the instance still points at the installed one.
+  templateValues(packageId, { manifest = null } = {}) {
     const instance = this.store.getAppInstanceByPackageId(packageId);
-    if (!this.enabled(instance)) return new Map();
+    if (!this.enabled(instance, manifest)) return new Map();
     const issuer = this.issuer();
     return new Map([
       ...Object.entries(ENDPOINT_PATHS).map(([key, endpoint]) => [key, `${issuer}${endpoint}`]),

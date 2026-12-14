@@ -115,6 +115,14 @@ test('an uninstalled app is forgotten even after its row is gone, so a reinstall
   assert.deepEqual(forgotten, ['photos']);
 });
 
+test('an update to a version that adds sign-in gets its values before the instance moves to it', (t) => {
+  const { clients } = fixture(t, { instances: [official], oidc: null });
+  assert.equal(clients.templateValues('photos').size, 0);
+  const values = clients.templateValues('photos', { manifest: { id: 'photos', oidc: OIDC } });
+  assert.equal(values.get('clientId'), 'photos');
+  assert.ok(values.get('clientSecret'));
+});
+
 test('PKCE is required unless the package says the app cannot send it', (t) => {
   assert.equal(fixture(t, { instances: [official] }).clients.requiresPkce('photos'), true);
   assert.equal(fixture(t, { instances: [official], oidc: { ...OIDC, pkce: false } }).clients.requiresPkce('photos'), false);

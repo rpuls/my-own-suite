@@ -189,7 +189,7 @@ function createServices({
     externalClient: externalSourceClient,
     homeLinks: () => homepageConfig.homeServiceHosts(),
     limiter: appOperationLimiter,
-    oidcValues: (packageId) => oidcClients?.templateValues(packageId) || new Map(),
+    oidcValues: (packageId, manifest) => oidcClients?.templateValues(packageId, { manifest }) || new Map(),
     platformReapply: { platformRevision: readPlatformRevision() },
     store: setup.store,
     suiteAddress,

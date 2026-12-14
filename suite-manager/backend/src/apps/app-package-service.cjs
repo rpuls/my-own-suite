@@ -333,9 +333,10 @@ class AppPackageService {
     return aiValuesForApp(this.store, packageId, (ref) => readSecretValue(this.secretDir, ref));
   }
 
-  // The ${oidc.*} values for one app: MOS's sign-in for it, or none.
-  oidcRuntimeValues(packageId) {
-    return this.oidcValues(packageId);
+  // The ${oidc.*} values for one app: MOS's sign-in for it, or none. An update passes
+  // the manifest it moves to, which may declare sign-in where the installed one did not.
+  oidcRuntimeValues(packageId, manifest = null) {
+    return this.oidcValues(packageId, manifest);
   }
 
   // Every secret an app's runtime receives, so failure diagnostics can blank them.

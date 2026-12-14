@@ -387,7 +387,7 @@ class AppUpdateService {
       projections: candidateProjections,
       requestContext,
       ai: this.apps.aiRuntimeValues(instance.packageId),
-      oidc: this.apps.oidcRuntimeValues(instance.packageId),
+      oidc: this.apps.oidcRuntimeValues(instance.packageId, candidatePackage.manifest),
       smtp: this.apps.smtpRuntimeValues(),
       sourceRevision: recovery.candidateSource?.revision,
     });
@@ -697,7 +697,7 @@ class AppUpdateService {
         projections: candidateProjections,
         requestContext,
         ai: this.apps.aiRuntimeValues(instance.packageId),
-        oidc: this.apps.oidcRuntimeValues(instance.packageId),
+        oidc: this.apps.oidcRuntimeValues(instance.packageId, candidate.manifest),
         smtp: this.apps.smtpRuntimeValues(),
         sourceRevision: candidate.source.revision,
       });

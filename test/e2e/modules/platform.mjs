@@ -32,7 +32,8 @@ async function waitForUpdate(page, minutes) {
 
 export async function platformUpdate(ctx, mode) {
   const { page, env } = ctx;
-  await page.goto(ctx.url('/suite-manager/'), { waitUntil: 'domcontentloaded' });
+  // A run continued from another starts with no session, and an unsigned status read looks like "no update yet".
+  await ensureOwnerSession(page, env, ctx.url('/suite-manager/'));
   let status = mode === 'wait' ? await waitForUpdate(page, 40) : await readStatus(page);
   if (!status) throw new Error('The Updates status could not be read.');
   if (!status.updateAvailable) {
