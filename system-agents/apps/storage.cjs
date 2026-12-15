@@ -84,8 +84,20 @@ function formatReason(fileSystem) {
   return `This drive is formatted as ${fileSystem}, which MOS cannot use for app files or backups. Drives formatted as exFAT, NTFS or FAT32 work for both.`;
 }
 
+// lsblk reports its flag columns as booleans or as "0"/"1", depending on its version.
+function lsblkFlag(value) {
+  return value === true || value === 1 || value === '1';
+}
+
 function isRemovable(device, disk) {
-  return [device.rm, disk?.rm].some((value) => value === true || value === 1 || value === '1');
+  return [device.rm, disk?.rm].some(lsblkFlag);
+}
+
+// A read-only disk that came with the machine, such as a cloud provider's setup disk,
+// can never become storage. One plugged into a port stays listed: the owner can fix it.
+function isFixedReadOnly(device, disk) {
+  if (![device.ro, disk?.ro].some(lsblkFlag)) return false;
+  return !['usb', 'removable'].includes(transportOf(device, disk));
 }
 
 function transportOf(device, disk) {
@@ -114,6 +126,7 @@ function storageCandidates(blockdevices = [], skip = new Set()) {
   const drives = [];
   function visit(device, disk = null) {
     if (device.type === 'disk' && (holdsSystem(device) || skip.has(device.path || `/dev/${device.name}`))) return;
+    if (isFixedReadOnly(device, disk)) return;
     const fileSystem = String(device.fstype || '').toLowerCase();
     const sizeBytes = Number(device.size) || null;
     const reason = fileSystem ? formatReason(fileSystem) : null;

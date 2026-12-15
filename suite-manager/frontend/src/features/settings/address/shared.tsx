@@ -2,7 +2,7 @@ import type { ReactNode } from 'react';
 
 import { ProgressSteps, type ProgressStep } from '../../../components/ProgressSteps';
 import { AdvancedPanel, Notice, PanelBand, PanelBody, Spinner, type SpinnerReason } from '../../../components/ui';
-import type { AddressChange, AddressStatus, AppReconciliationResult, Contact, LiveProgress, RebuildQueueEntry, SuiteAddress, SuiteAddressController } from './model';
+import type { AddressChange, AddressStatus, AppReconciliationResult, LiveProgress, RebuildQueueEntry, SuiteAddress, SuiteAddressController } from './model';
 
 const CHANGE_STAGE_SENTENCES: Record<string, string> = {
   apps: 'Rebuilding your apps and Homepage on the new address.',
@@ -42,6 +42,9 @@ export function AddressBand({ note, status, suite }: { note: string; status: Add
     return <PanelBand icon="check" note={note} title={<a href={status.address.url}>{status.address.url}</a>} tone="accent" />;
   }
   const target = change.target?.host || 'its new address';
+  if (suite.leftBehind) {
+    return <PanelBand icon="arrow-right" note={`${window.location.hostname} closed with the move, so this page cannot show the rest of it.`} title={`Moving your suite to ${target}`} tone="info" />;
+  }
   const queue = change.live.apps?.queue.length ? change.live.apps.queue : status.appsToRebuild.map((name): RebuildQueueEntry => ({ name, seconds: null, state: 'waiting' }));
   const queueBody = queue.length ? <RebuildQueue queue={queue} /> : null;
   if (change.stage === 'dns') {
@@ -51,8 +54,11 @@ export function AddressBand({ note, status, suite }: { note: string; status: Add
   }
   const apps = change.stage === 'apps' ? change.live.apps : null;
   const doing = apps ? appsSentence(apps) : CHANGE_STAGE_SENTENCES[change.stage || ''] || 'Starting.';
+  const here = suite.leaving
+    ? ` This page is on ${window.location.hostname}, which the move closes; when it stops answering, continue at ${target}.`
+    : suite.contact === 'unreachable' ? ' The web server is restarting, so this page has no answer for a moment. It keeps asking.' : '';
   return <>
-    <PanelBand busy note={`${doing}${suite.contact === 'unreachable' ? ' The web server is restarting, so this page has no answer for a moment. It keeps asking.' : ''}`} reason={STAGE_SPINNERS[change.stage || '']} title={`Moving your suite to ${target}`} tone="info" />
+    <PanelBand busy note={`${doing}${here}`} reason={STAGE_SPINNERS[change.stage || '']} title={`Moving your suite to ${target}`} tone="info" />
     {queueBody}
   </>;
 }
@@ -67,11 +73,28 @@ export function RebuildNotice({ apps }: { apps: string[] }) {
   </Notice>;
 }
 
-export function ContactNotices({ contact, movingTo }: { contact: Contact; movingTo: AddressChange['target'] }) {
-  return <>
-    {contact === 'signed-out' ? <Notice title="Your session ended" variant="warning"><p>Sign in again to see where the address change ended up.</p><a className="mos-btn mos-btn-primary" href="/suite-manager/">Sign in</a></Notice> : null}
-    {contact === 'refused' && movingTo ? <Notice title="This address no longer answers for Settings" variant="info"><p>MOS is running, and the suite has moved. Continue at <a href={`${movingTo.scheme}://${movingTo.host}/suite-manager/settings`}>{`${movingTo.scheme}://${movingTo.host}/`}</a>.</p></Notice> : null}
-  </>;
+// Where Settings answers whatever the suite's address is.
+const doorOf = (status: AddressStatus | null) => status?.easyDoorUrl || status?.bootstrapUrl || null;
+
+// A move closes the name it leaves, so a page on that name hands the owner to
+// the new one, and to the door in case this device cannot resolve it yet.
+function Handover({ door, target }: { door: string | null; target: NonNullable<AddressChange['target']> }) {
+  return <Notice title={`Continue at ${target.host}`} variant="info">
+    <p>Settings at {target.host} shows how the move ends. You sign in once more there.</p>
+    {door ? <p>If {target.host} does not open on this device yet, Settings also answers at <a href={door}>{door}</a>.</p> : null}
+    <a className="mos-btn mos-btn-primary" href={`${target.scheme}://${target.host}/suite-manager/settings`}>Open Settings at {target.host}</a>
+  </Notice>;
+}
+
+export function ContactNotices({ status, suite }: { status: AddressStatus | null; suite: Pick<SuiteAddressController, 'contact' | 'leftBehind' | 'movingTo'> }) {
+  const { contact, leftBehind, movingTo } = suite;
+  const door = doorOf(status);
+  if (contact === 'signed-out') return <Notice title="Your session ended" variant="warning"><p>Sign in again to see where the address change ended up.</p><a className="mos-btn mos-btn-primary" href="/suite-manager/">Sign in</a></Notice>;
+  if (leftBehind && movingTo) return <Handover door={door} target={movingTo} />;
+  if (contact === 'refused') {
+    return <Notice title="This address no longer answers for Settings" variant="info"><p>MOS is running, and the suite is published under another name.{door ? <> Settings always answers at <a href={door}>{door}</a>.</> : null}</p></Notice>;
+  }
+  return null;
 }
 
 // How the change this screen started ended. `dnsHelp` is what the track has to

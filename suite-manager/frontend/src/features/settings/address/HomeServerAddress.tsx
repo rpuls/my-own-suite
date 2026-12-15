@@ -108,7 +108,7 @@ export function HomeServerAddress({ status, suite }: { status: AddressStatus; su
     <AddressBand note={ADDRESS_KIND_SENTENCES[address.kind]} status={status} suite={suite} />
     {!applying && address.kind === 'easy-door' && !status.drifted?.addressMoved && status.easyDoorCertificate.state !== 'not-applicable' ? <EasyDoorLockBand certificate={status.easyDoorCertificate} /> : null}
     {outcome || notices.length || editing || contact !== 'ok' ? <PanelBody>
-      <ContactNotices contact={contact} movingTo={suite.movingTo} />
+      <ContactNotices status={status} suite={suite} />
       <ChangeOutcome address={address} dnsHelp={<LocalDnsInstructions homeHost={address.host} serverAddress={dnsAddress} />} outcome={outcome} />
       {notices}
       {editing ? <form className="suite-settings-form" onSubmit={(event) => void submit(event)}>

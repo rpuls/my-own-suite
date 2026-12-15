@@ -107,6 +107,32 @@ test('the host gate admits the recorded address, both doors, and the target of a
   assert.deepEqual([...cloud.service.allowedHosts()], ['home.mos.home']);
 });
 
+// The web server serves the recorded address and the doors, nothing else, so a
+// move closes the name it leaves; the page asking from there is told up front.
+test('a move closes the name it leaves, never a door, and says so to a page on that name', async () => {
+  const onOld = { acmeEmail: 'o@example.com', baseDomain: 'old.example.com', host: 'home.old.example.com', kind: 'domain', provider: 'cloudflare', scheme: 'https' };
+  let releaseAgent;
+  const gate = new Promise((resolve) => { releaseAgent = resolve; });
+  const { service } = makeService({ address: onOld, agent: fakeAgent({ apply: async () => { await gate; return { rollbackId: 'rollback-one' }; } }) });
+  service.start();
+
+  const started = await service.change(domainInput, { requestHost: 'home.old.example.com' });
+  assert.equal(started.closesThisAddress, true);
+  assert.equal((await service.status({ requestHost: 'home.old.example.com' })).lastChange.closesThisAddress, true);
+  for (const door of ['home.mos.home', 'home.30-104-kqmzrt.local.myownsuite.org', 'home.mos.example.com']) {
+    assert.equal((await service.status({ requestHost: door })).lastChange.closesThisAddress, false, door);
+  }
+
+  releaseAgent();
+  const after = await settled(service);
+  assert.equal(after.lastChange.closesThisAddress, false);
+  assert.equal(service.allowedHosts().has('home.old.example.com'), false);
+
+  // Back to the Easy Door: the domain closes the same way.
+  assert.equal((await service.change({ kind: 'easy-door' }, { requestHost: 'home.mos.example.com' })).closesThisAddress, true);
+  await service.running;
+});
+
 test('a domain change runs its stages in order, records the address only after the web server serves it, and re-bakes the apps last', async () => {
   const order = [];
   const rebaked = [];
@@ -121,8 +147,8 @@ test('a domain change runs its stages in order, records the address only after t
   const { service, store, suiteAddress } = makeService({ address: addressForHost('home.mos.home'), agent, rebake: async (address) => { rebaked.push(address); order.push(['rebake']); return { status: 'applied' }; } });
   service.start();
 
-  const started = await service.change(domainInput);
-  assert.deepEqual(started, { startedAt: '2026-09-20T12:00:00.000Z', status: 'applying', target: { host: 'home.mos.example.com', kind: 'domain', scheme: 'https' } });
+  const started = await service.change(domainInput, { requestHost: 'home.mos.home' });
+  assert.deepEqual(started, { closesThisAddress: false, startedAt: '2026-09-20T12:00:00.000Z', status: 'applying', target: { host: 'home.mos.example.com', kind: 'domain', scheme: 'https' } });
   assert.equal(store.getAddressChange().status, 'applying');
   assert.equal(store.getAddressChange().stage, 'caddy');
   assert.deepEqual(store.getAddressChange().target, { baseDomain: 'mos.example.com', host: 'home.mos.example.com', kind: 'domain', scheme: 'https' });

@@ -211,17 +211,26 @@ class SuiteAddressService {
     return easyDoorHomeHost(this.detectAddress(), this.readEasyDoorId);
   }
 
-  // Every name Suite Manager itself answers on: the recorded address, both
-  // doors, and the name a change in flight is moving to — so the screen polling
-  // through the new name is admitted the moment Caddy serves it.
+  // The names served while `address` is the suite's address: it and the two
+  // doors. A name the suite moved away from is not kept, not even to redirect:
+  // MOS may no longer hold its DNS, its certificate or its token.
+  servedHosts(address) {
+    return new Set([this.bootstrapHost, address?.host, this.easyDoorHost()].filter(Boolean));
+  }
+
+  // Every name Suite Manager itself answers on, plus the name a change in flight
+  // is moving to, so the screen polling through it is admitted the moment Caddy serves it.
   allowedHosts() {
     const change = this.store.getAddressChange();
-    return new Set([
-      this.bootstrapHost,
-      this.suiteAddress.readOrNull()?.host,
-      this.easyDoorHost(),
-      change.status === 'applying' ? change.target?.host : null,
-    ].filter(Boolean));
+    const hosts = this.servedHosts(this.suiteAddress.readOrNull());
+    if (change.status === 'applying' && change.target?.host) hosts.add(change.target.host);
+    return hosts;
+  }
+
+  // A page on a name the move closes loses its server partway through, by
+  // design, so it is told before that happens rather than left to guess.
+  closesHost(host, target) {
+    return Boolean(host && target) && !this.servedHosts(target).has(host);
   }
 
   // Onboarding: the owner completed setup through this door, so this is where
@@ -242,7 +251,7 @@ class SuiteAddressService {
     return { addressMoved: Boolean(recordedAddress) && recordedAddress !== parseEasyDoorHost(live).address, from: address.host, to: live };
   }
 
-  async status() {
+  async status({ requestHost = null } = {}) {
     let agentAvailable = false;
     try {
       const status = await this.agent.status();
@@ -274,6 +283,7 @@ class SuiteAddressService {
         diagnostics: change.diagnostics,
         errorCode: change.errorCode,
         result: change.result,
+        closesThisAddress: change.status === 'applying' && this.closesHost(requestHost, change.target),
         live: this.liveProgress(),
         stage: change.stage,
         stages: CHANGE_STAGES,
@@ -292,7 +302,7 @@ class SuiteAddressService {
   //   { kind: 'domain', baseDomain, acmeEmail, cloudflareApiToken }  a home server's own domain
   //   { kind: 'domain', useOffered: true }                            the domain a restore offered, with its parked credential
   //   { kind: 'easy-door' }                                           follow the machine's live Easy Door name
-  async change(rawInput) {
+  async change(rawInput, { requestHost = null } = {}) {
     const input = rawInput && typeof rawInput === 'object' ? rawInput : {};
     if (!CHANGE_KINDS.includes(input.kind)) throw new HttpsSettingsError('INVALID_ADDRESS_CHANGE', 'Only a domain or the Easy Door can be the suite address.');
     const { credential, target } = input.kind === 'domain' ? await this.domainTarget(input) : this.easyDoorTarget();
@@ -306,7 +316,7 @@ class SuiteAddressService {
     this.live = {};
     this.cancelRequested = false;
     this.running = this.run(target, credential).finally(() => { this.running = null; });
-    return { startedAt, status: 'applying', target: { host: target.host, kind: target.kind, scheme: target.scheme } };
+    return { closesThisAddress: this.closesHost(requestHost, target), startedAt, status: 'applying', target: { host: target.host, kind: target.kind, scheme: target.scheme } };
   }
 
   // Only while the change waits for DNS, when nothing has been touched yet.

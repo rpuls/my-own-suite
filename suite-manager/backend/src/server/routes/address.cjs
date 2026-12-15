@@ -8,8 +8,8 @@ function addressRoutes({ addressService }) {
       method: 'GET',
       path: '/settings/address',
       signIn: ADDRESS,
-      handler: async ({ response }) => {
-        jsonResponse(response, 200, await addressService.status());
+      handler: async ({ requestHost, response }) => {
+        jsonResponse(response, 200, await addressService.status({ requestHost }));
       },
     },
     // 202 before the change runs: for a domain the web server restarts under this
@@ -19,9 +19,9 @@ function addressRoutes({ addressService }) {
       path: '/settings/address/change',
       signIn: ADDRESS,
       bodyLimit: 16 * 1024,
-      handler: async ({ body, response }) => {
+      handler: async ({ body, requestHost, response }) => {
         const input = await body();
-        jsonResponse(response, 202, await addressService.change(input));
+        jsonResponse(response, 202, await addressService.change(input, { requestHost }));
       },
     },
     {

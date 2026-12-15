@@ -4,6 +4,18 @@ This file records architectural decisions that should survive beyond a single is
 
 For documentation ownership rules, see [docs/README.md](./README.md).
 
+## 2026-12-15: A Move Closes The Name It Leaves, And A Page On That Name Is Told Before It Goes
+
+Decision: The web server serves the recorded address and the two doors, and nothing else. Moving the suite closes the name it leaves: the host gate refuses it once the new address is recorded, and the web server stops serving it at its next render, which for a domain is the move itself. There is no grace period and no redirect. This holds the same way for every kind of move (domain to domain, domain to Easy Door, an old Easy Door name to the live one); only the doors never close. Because a page on the closing name loses its server partway through the move by design, the server says so up front: the answer to the change, and the status while it runs, carry `closesThisAddress` for the name the request came in on. A page told that hands the owner over to Settings at the new name, and names the door in case the device cannot resolve the new name yet. It never polls the new name across origins and never waits on a timer.
+
+Reason: On 2026-12-15 a move from one domain to another finished, but the page that started it stayed on "Configuring the web server" forever: the old domain stopped answering at TLS, and the page offered the new address only on a 421 it never got. Keeping the old name open would settle the question the wrong way. MOS may no longer hold the old name's DNS, its certificate renewal or its token (a home server's Cloudflare token is replaced by the new zone's), and a kept name with an expiry would be a stored record of something derived, which rule 10 rejects. The doors already are the way back in, so the old name has no work to do.
+
+Consequences:
+
+- **Which names close is decided once, on the server** (`SuiteAddressService.servedHosts`), and the host gate is built from the same set. The page never works it out from URLs.
+- **A move that fails puts the old name back.** The agent's rollback restores the old web server, and a page still polling the old name reads the failure there.
+- **Sign-in follows the name.** A session belongs to the name it was made on, so the owner signs in once at the new name. The E2E `dns01` step follows the same handover link.
+
 ## 2026-12-14: AI Is Capabilities MOS Hands Over, An App Declares Each Side It Takes, And MOS Never Infers Its Kind
 
 Decision: MOS holds generic capabilities an app may take part in: a **model service** (an OpenAI-compatible endpoint with a key and a model), the **tool server** (the gateway at `/ai/mcp`), **sign-in** (OpenID Connect) and an **inbound address** (a route of kind `api`). Each is handed to an app the way the email relay is: a record MOS holds, a binding the owner makes in Settings, and values projected into the app's environment when it starts. MOS is never on the wire, except at the gateway, where it decides each tool call. An app takes a side of a capability by declaring it in its manifest: it reads `${ai.*}` to consume a model, declares `assistant` and reads `${mcp.*}` to consume the suite's tools, declares `exports` of type `mcp-server` to offer tools, declares `oidc` to be signed in, and gives a route `kind: api` to be called. Declarations are independent and additive; MOS never derives what kind of app something is, and one capability's binding never implies another's.

@@ -39,6 +39,12 @@ test('only drives off the system disk are candidates, and only permission-less f
   assert.match(drives[1].reason, /can hold backups but not app files/u);
 });
 
+test('a read-only disk the machine came with is not a candidate, but a read-only stick in a port is', () => {
+  const setupDisk = { fstype: 'iso9660', label: '2026-12-15-09-49-45-00', mountpoints: [null], name: 'vdb', path: '/dev/vdb', ro: true, size: 479_232, type: 'disk', uuid: '2026-12-15-09-49-45-00' };
+  const lockedCard = { ...USB_DRIVE, children: USB_DRIVE.children.map((part) => ({ ...part, ro: '1' })), ro: '1' };
+  assert.deepEqual(storageCandidates([setupDisk, lockedCard]).map((drive) => drive.id), ['1A2B-3C4D']);
+});
+
 // Both `mount` and `systemd-mount` as one call. ntfs-3g's own options never show in
 // the mount table, as on a real host, so only its type tells its mount apart.
 function mountCall(file, args) {
