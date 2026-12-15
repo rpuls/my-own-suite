@@ -2616,6 +2616,32 @@ test('an HTTPS-only app on the Easy Door says its certificate is on its way, and
   assert.match(elsewhere.reason, /Easy Door or your own domain/u);
 });
 
+test('only a package from an added source is held to its minimum MOS, and this server decides whether it meets it', () => {
+  const { declaredHostRequirements, unmetHostRequirements } = require('../src/apps/host-requirements.cjs');
+  const manifest = { minimumMosVersion: '9.9.9' };
+  assert.equal(declaredHostRequirements(manifest).minimumMosVersion, null);
+  const external = declaredHostRequirements(manifest, { external: true });
+  const [tooOld] = unmetHostRequirements(external, { meetsMinimumMos: () => false });
+  assert.equal(tooOld.id, 'mos-version');
+  assert.match(tooOld.reason, /needs MOS 9\.9\.9 or newer/u);
+  assert.deepEqual(unmetHostRequirements(external, { meetsMinimumMos: () => true }), []);
+});
+
+test('a server on a branch track installs an added-source package that names the release it is building toward', async () => {
+  const root = await tempStateDir();
+  const candidate = await externalCandidate(root, { minimumMosVersion: '9.9.9' });
+  const stable = new SuiteManagerStore(path.join(root, 'stable'));
+  const onStable = new AppPackageService({ agent: externalAgent(root), appsDir: v2AppsDir, catalogService: { meetsMinimumMos: () => false, platformVersion: PLATFORM_VERSION }, store: stable });
+  await assert.rejects(() => onStable.installExternalPackage({ candidate }), (error) => error.code === 'APP_HOST_REQUIREMENT_UNMET' && /needs MOS 9\.9\.9/u.test(error.message));
+  stable.close();
+
+  const staging = new SuiteManagerStore(path.join(root, 'staging'));
+  const onStaging = new AppPackageService({ agent: externalAgent(root), appsDir: v2AppsDir, catalogService: { meetsMinimumMos: () => true, platformVersion: PLATFORM_VERSION }, store: staging });
+  const instance = await onStaging.installExternalPackage({ candidate });
+  assert.equal(instance.packageId, 'x-abcdef01-community-notes');
+  staging.close();
+});
+
 // A connection resolves what the consumer imports from its provider into config
 // rows at connect time, so a move has to resolve them again or the consumer keeps
 // the provider's old address (seen on the lab: Seafile loading ONLYOFFICE's editor

@@ -3,10 +3,13 @@ const { effectiveRouteHost, validateArchitectureCompatibility } = require('./pac
 
 // What a package needs from the server it runs on, as the Apps list, an install
 // and an update preview all judge it. Absent declarations are "no requirement".
-function declaredHostRequirements(manifest) {
+// An official package is read from this server's own checkout, written for the
+// code it runs, so only one from an added source is held to its minimum MOS.
+function declaredHostRequirements(manifest, { external = false } = {}) {
   return {
     architectures: manifest?.architectures ?? null,
     https: manifest?.requirements?.https === true,
+    minimumMosVersion: external ? manifest?.minimumMosVersion || null : null,
     storageDrive: storageRequired(manifest),
   };
 }
@@ -25,6 +28,9 @@ function unmetHostRequirements(declared, host = {}) {
         ? 'This app only works over HTTPS. Your suite\'s certificate is on its way, and the app becomes available by itself when it arrives.'
         : 'This app only works over HTTPS. Serve your suite from the Easy Door or your own domain in Settings first.',
     });
+  }
+  if (declared.minimumMosVersion && host.meetsMinimumMos && !host.meetsMinimumMos(declared.minimumMosVersion)) {
+    unmet.push({ id: 'mos-version', reason: `This app needs MOS ${declared.minimumMosVersion} or newer. Update MOS from the Updates screen first.` });
   }
   if (declared.storageDrive && host.storageDrives === 0) {
     unmet.push({ id: 'storage', reason: 'Requires an extra storage device. Plug in a drive formatted as exFAT, NTFS or FAT32 to install this app.' });

@@ -6,7 +6,6 @@ const {
   namespacedPackageId,
   validateConstrainedCapabilities,
   validateExternalIdentity,
-  validatePlatformCompatibility,
   validateSourceIdentity,
 } = require('./package-contracts.cjs');
 
@@ -178,15 +177,15 @@ function instanceNamespaceId(record, packageId) {
 }
 
 // One fail-closed gate every external candidate must pass before build/apply:
-// source identity, non-impersonation, the constrained capability profile, and
-// platform compatibility. Returns the requested-permission surface for owner
+// source identity, non-impersonation, and the constrained capability profile.
+// A minimum MOS this server lacks is not a fault of the package: it is a host
+// requirement (host-requirements.cjs), so the card can say so. Returns the requested-permission surface for owner
 // consent alongside any blocking errors.
-function validateExternalCandidate({ manifest, officialPackageIds = [], platformVersion, source }) {
+function validateExternalCandidate({ manifest, officialPackageIds = [], source }) {
   const errors = [
     ...validateSourceIdentity(source, { officialRepository: null }),
     ...validateExternalIdentity(manifest, source, { officialPackageIds }),
     ...validateConstrainedCapabilities(manifest, { trust: source?.trust }),
-    ...validatePlatformCompatibility(manifest, platformVersion),
   ];
   // Every candidate reaching this gate is external by construction, so the
   // permissions an owner is shown name the `ext-` addresses it will really serve.

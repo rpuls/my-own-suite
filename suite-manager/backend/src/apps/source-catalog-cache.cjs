@@ -22,7 +22,7 @@ const path = require('node:path');
 // for it directly — so a source that nobody has pushed to costs two API calls a
 // day, not an archive.
 // 2: cards point their screenshots at copies MOS keeps, so every source is read again.
-const CACHE_VERSION = 2;
+const CACHE_VERSION = 3;
 const DEFAULT_POLICY = Object.freeze({
   // How long a probed revision is trusted before the source is due again.
   checkIntervalMs: 6 * 60 * 60 * 1_000,

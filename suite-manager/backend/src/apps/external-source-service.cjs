@@ -5,6 +5,7 @@ const { ExternalSourceClient } = require('./external-source-client.cjs');
 const { ExternalSourceError, buildSourceRecord, removalPlan, sourceInstallable, withStatus } = require('./external-source-registry.cjs');
 const { parseGitPackageUrl } = require('./git-archive-source.cjs');
 const { ExternalScreenshots } = require('./external-screenshots.cjs');
+const { declaredHostRequirements } = require('./host-requirements.cjs');
 const { publicPackageSummary } = require('./package-manifest.cjs');
 const { SourceCatalogCache } = require('./source-catalog-cache.cjs');
 
@@ -57,15 +58,14 @@ function publicSource(record) {
 // repository whose `.mos/` folder MOS reads, of which the single-package case is
 // the one-entry case.
 class ExternalSourceService {
-  constructor({ allowLocalSources = false, appPackages = null, cache = null, client = null, now = () => new Date(), officialPackageIds = [], platformVersion = '0.0.0', screenshots = null, store }) {
+  constructor({ allowLocalSources = false, appPackages = null, cache = null, client = null, now = () => new Date(), officialPackageIds = [], screenshots = null, store }) {
     this.allowLocalSources = allowLocalSources;
     this.appPackages = appPackages;
     this.now = now;
     this.officialPackageIds = officialPackageIds;
-    this.platformVersion = platformVersion;
     this.store = store;
     this.cache = cache || new SourceCatalogCache({ now, stateDir: store.stateDir });
-    this.client = client || new ExternalSourceClient({ officialPackageIds, platformVersion, stateDir: store.stateDir });
+    this.client = client || new ExternalSourceClient({ officialPackageIds, stateDir: store.stateDir });
     this.screenshots = screenshots || new ExternalScreenshots({ now, stateDir: store.stateDir });
     this.sweeping = null;
   }
@@ -227,6 +227,7 @@ class ExternalSourceService {
     }, entry.errors);
     return {
       ...summary,
+      hostRequirements: installable ? declaredHostRequirements(entry.manifest, { external: true }) : summary.hostRequirements,
       iconDataUrl: installable ? this.iconDataUrl(entry) : null,
       // The id every API path addresses this package by. It is the source-namespaced
       // id, never the bare id the manifest claims, because that is the identity the

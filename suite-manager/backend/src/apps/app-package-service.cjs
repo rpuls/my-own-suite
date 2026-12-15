@@ -167,6 +167,7 @@ class AppPackageService {
       homeLinks: await this.homeLinks().catch(() => null),
       https: address ? address.scheme === 'https' : null,
       httpsPending: address?.kind === 'easy-door' && address.scheme === 'http',
+      meetsMinimumMos: this.catalogService ? (minimum) => this.meetsMinimumMos(minimum) : null,
       // A drive that needs a check still opens the install, where the picker says why it waits.
       storageDrives: drives ? drives.filter((drive) => drive.connected && drive.holdsAppFoldersFormat).length : null,
     };
@@ -225,8 +226,8 @@ class AppPackageService {
 
   // Refusing up front turns a build that cannot pull its images, or an app that
   // cannot work here, into an answer the owner can act on.
-  async assertHostRequirementsMet(manifest, agentStatus = null) {
-    const unmet = unmetHostRequirements(declaredHostRequirements(manifest), await this.hostFacts(agentStatus));
+  async assertHostRequirementsMet(manifest, agentStatus = null, { external = false } = {}) {
+    const unmet = unmetHostRequirements(declaredHostRequirements(manifest, { external }), await this.hostFacts(agentStatus));
     if (unmet.length) {
       throw new AppPackageServiceError('APP_HOST_REQUIREMENT_UNMET', `This app cannot be installed on this server. ${unmet.map((item) => item.reason).join(' ')}`, 409);
     }
@@ -1198,7 +1199,7 @@ class AppPackageService {
     return candidate;
   }
 
-  // For MOS's own packages; one from an added source is always held to the version.
+  // Whatever wrote the package: on a branch track the code is ahead of VERSION.
   meetsMinimumMos(minimum) {
     return this.catalogService?.meetsMinimumMos?.(minimum) ?? compareSemver(this.platformVersion, minimum || '0.0.0') >= 0;
   }
@@ -1231,11 +1232,10 @@ class AppPackageService {
     if (!card?.version || compareSemver(card.version, instance.packageVersion) <= 0) {
       return { available: null, installed, sourceCheckedAt: card?.source?.checkedAt || null, status: 'external-source' };
     }
-    const minimumMosVersion = card.minimumMosVersion || '0.0.0';
     return {
       available: {
         appVersion: card.appVersion,
-        compatibility: compareSemver(this.platformVersion, minimumMosVersion) >= 0 ? 'compatible' : 'requires-platform-update',
+        compatibility: this.meetsMinimumMos(card.minimumMosVersion) ? 'compatible' : 'requires-platform-update',
         minimumMosVersion: card.minimumMosVersion || '',
         packageDigest: card.packageDigest,
         packageVersion: card.version,
@@ -1704,7 +1704,7 @@ class AppPackageService {
     }
     const agentStatus = await this.agent.status().catch(() => null);
     assertAppAgentContract(agentStatus);
-    await this.assertHostRequirementsMet(manifest, agentStatus);
+    await this.assertHostRequirementsMet(manifest, agentStatus, { external: true });
     this.assertRouteHostsAvailable(manifest, packageId);
 
     const at = this.now().toISOString();

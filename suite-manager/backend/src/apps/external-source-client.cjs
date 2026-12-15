@@ -22,13 +22,12 @@ const EXTERNAL_PACKAGE_DIR = '.mos';
 // resulting candidates are never mos-reviewed and must pass the constrained
 // capability profile and non-impersonation checks to be installable.
 class ExternalSourceClient {
-  constructor({ fetchImpl = globalThis.fetch, limiter = new AppOperationLimiter(), limits = DEFAULT_LIMITS, now = () => new Date(), officialPackageIds = [], platformVersion = '0.0.0', recordSecurityEvent = () => {}, stateDir }) {
+  constructor({ fetchImpl = globalThis.fetch, limiter = new AppOperationLimiter(), limits = DEFAULT_LIMITS, now = () => new Date(), officialPackageIds = [], recordSecurityEvent = () => {}, stateDir }) {
     this.fetch = fetchImpl;
     this.limiter = limiter;
     this.limits = limits;
     this.now = now;
     this.officialPackageIds = officialPackageIds;
-    this.platformVersion = platformVersion;
     this.recordSecurityEvent = recordSecurityEvent;
     this.stateDir = stateDir;
   }
@@ -158,7 +157,7 @@ class ExternalSourceClient {
     // The constrained gate and the generic manifest contract are reported
     // together so a publisher sees every problem at once instead of peeling them
     // one error class at a time.
-    const gate = validateExternalCandidate({ manifest, officialPackageIds: this.officialPackageIds, platformVersion: this.platformVersion, source: candidateSource });
+    const gate = validateExternalCandidate({ manifest, officialPackageIds: this.officialPackageIds, source: candidateSource });
     const errors = [...gate.errors, ...validateAppPackageManifest(manifest, { packageDir: dir })];
     // A catalog folder is its package's id. Without this rule a repository could
     // publish two folders whose manifests claim one id, and which of them an

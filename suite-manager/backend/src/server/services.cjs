@@ -178,7 +178,6 @@ function createServices({
   const externalSourceClient = new ExternalSourceClient({
     limiter: appOperationLimiter,
     officialPackageIds,
-    platformVersion: catalogService.platformVersion,
     recordSecurityEvent,
     stateDir: setup.store.stateDir,
   });
@@ -297,7 +296,6 @@ function createServices({
     appPackages,
     client: externalSourceClient,
     officialPackageIds,
-    platformVersion: catalogService.platformVersion,
     store: setup.store,
   });
   const backupInventory = new BackupInventoryService({
