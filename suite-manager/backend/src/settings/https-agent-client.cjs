@@ -5,8 +5,8 @@ const { requestAgent } = require('../agent-request.cjs');
 // the agent's own explanation of a failure — the failing command's last output,
 // what Cloudflare replied — already masked of the token before it left root.
 class HttpsAgentError extends CodedError {
-  constructor(code, message, { details = [], statusCode = 502 } = {}) {
-    super(code, message, { details, statusCode });
+  constructor(code, message, { cause, details = [], statusCode = 502 } = {}) {
+    super(code, message, { cause, details, statusCode });
     this.name = 'HttpsAgentError';
   }
 }
@@ -21,10 +21,10 @@ class HttpsAgentClient {
   }
 
   async request(method, requestPath, body) {
-    const answer = await requestAgent({ body, method, path: requestPath, socketPath: this.socketPath, timeoutMs: this.timeoutMs }).catch(({ timedOut }) => {
-      throw timedOut
-        ? new HttpsAgentError('HTTPS_AGENT_TIMEOUT', 'The HTTPS system agent did not finish in time.', { statusCode: 504 })
-        : new HttpsAgentError('HTTPS_AGENT_UNAVAILABLE', 'The HTTPS system agent did not answer.', { statusCode: 503 });
+    const answer = await requestAgent({ body, method, path: requestPath, socketPath: this.socketPath, timeoutMs: this.timeoutMs }).catch((error) => {
+      throw error.timedOut
+        ? new HttpsAgentError('HTTPS_AGENT_TIMEOUT', 'The HTTPS system agent did not finish in time.', { cause: error, statusCode: 504 })
+        : new HttpsAgentError('HTTPS_AGENT_UNAVAILABLE', 'The HTTPS system agent did not answer.', { cause: error, statusCode: 503 });
     });
     if (answer.ok) return answer.body;
     throw new HttpsAgentError(

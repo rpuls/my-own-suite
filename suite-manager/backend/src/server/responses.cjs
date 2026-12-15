@@ -58,6 +58,7 @@ function isClientHangUp(error) {
 
 // An internal error reaches the owner as one generic sentence, so its reason is
 // logged under a reference the response also carries (docs/decisions.md, 2026-09-01).
+// A handled 5xx keeps its own message and still leaves a warn line: the server failed either way.
 // `requestPath` is the path without its query string, which carries claim tokens.
 function respondError(response, error, { logger, method, requestPath }) {
   if (isClientHangUp(error)) return;
@@ -66,6 +67,8 @@ function respondError(response, error, { logger, method, requestPath }) {
   const reference = internal ? requestId() : null;
   if (internal) {
     logger.error('request-failed', { error, method, path: requestPath, reference, statusCode });
+  } else if (statusCode >= 500) {
+    logger.warn('request-failed', { error, method, path: requestPath, statusCode });
   }
   jsonResponse(response, statusCode, {
     code: error.code || 'INTERNAL_ERROR',

@@ -16,8 +16,8 @@ class DiagnosticsAgentClient {
   }
 
   async request(method, requestPath, timeoutMs = this.timeoutMs) {
-    const answer = await requestAgent({ method, path: requestPath, socketPath: this.socketPath, timeoutMs }).catch(() => {
-      throw Object.assign(new Error('The diagnostics system agent is unavailable.'), {
+    const answer = await requestAgent({ method, path: requestPath, socketPath: this.socketPath, timeoutMs }).catch((error) => {
+      throw Object.assign(new Error('The diagnostics system agent is unavailable.', { cause: error }), {
         code: 'DIAGNOSTICS_AGENT_UNAVAILABLE',
       });
     });

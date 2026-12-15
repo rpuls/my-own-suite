@@ -21,8 +21,8 @@ class VaultAgentClient {
   }
 
   async request(method, requestPath, { body = null, timeoutMs = this.timeoutMs } = {}) {
-    const answer = await requestAgent({ body, method, path: requestPath, socketPath: this.socketPath, timeoutMs }).catch(() => {
-      throw Object.assign(new Error('The vault system agent is unavailable.'), {
+    const answer = await requestAgent({ body, method, path: requestPath, socketPath: this.socketPath, timeoutMs }).catch((error) => {
+      throw Object.assign(new Error('The vault system agent is unavailable.', { cause: error }), {
         code: 'VAULT_AGENT_UNAVAILABLE',
       });
     });

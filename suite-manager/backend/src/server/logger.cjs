@@ -32,6 +32,17 @@ function truncate(value, limit = LIMITS.field) {
   return `${text.slice(0, limit)}…[truncated ${text.length - limit} chars]`;
 }
 
+function serializeCode(error, redact) {
+  return error.code ? { code: truncate(redact(String(error.code)), 200) } : {};
+}
+
+// One level of `cause`, without its stack: it is the socket's or the system's
+// own reason, which the stack of the error that wraps it already locates.
+function serializeCause(cause, redact) {
+  if (!cause || typeof cause !== 'object') return {};
+  return { cause: { ...serializeCode(cause, redact), message: truncate(redact(String(cause.message || cause))) } };
+}
+
 function serializeError(error, redact) {
   if (!error || typeof error !== 'object') {
     return error === undefined ? undefined : { message: truncate(redact(String(error))) };
@@ -40,9 +51,10 @@ function serializeError(error, redact) {
     ? error.stack.split('\n').slice(0, LIMITS.stackFrames).join('\n')
     : undefined;
   return {
-    ...(error.code ? { code: truncate(redact(String(error.code)), 200) } : {}),
+    ...serializeCode(error, redact),
     ...(error.name && error.name !== 'Error' ? { name: truncate(redact(String(error.name)), 200) } : {}),
     message: truncate(redact(String(error.message || error))),
+    ...serializeCause(error.cause, redact),
     ...(stack ? { stack: truncate(redact(stack), LIMITS.field * 2) } : {}),
   };
 }
@@ -82,6 +94,7 @@ function formatPretty(record) {
   let line = parts.join(' ');
   if (error) {
     line += `\n  ${error.code ? `${error.code}: ` : ''}${error.message}`;
+    if (error.cause) line += `\n  caused by ${error.cause.code ? `${error.cause.code}: ` : ''}${error.cause.message}`;
     if (error.stack) line += `\n${error.stack.split('\n').slice(1).map((frame) => `  ${frame.trim()}`).join('\n')}`;
   }
   return line;

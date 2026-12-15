@@ -1,8 +1,9 @@
 const http = require('node:http');
 
 // One JSON request to a host agent over its unix socket. Resolves with whatever
-// the agent answered; rejects only when it did not answer, with `timedOut`
-// telling a slow agent from an absent one. Each client words its own errors.
+// the agent answered; rejects only when it did not answer, with the socket's own
+// error and `timedOut` telling a slow agent from an absent one. Each client words
+// its own errors and keeps this one as their `cause`.
 function requestAgent({ body = null, method, path, socketPath, timeoutMs }) {
   return new Promise((resolve, reject) => {
     const payload = body === null ? null : JSON.stringify(body);
@@ -27,7 +28,7 @@ function requestAgent({ body = null, method, path, socketPath, timeoutMs }) {
       timedOut = true;
       request.destroy(new Error('The agent did not answer in time.'));
     });
-    request.on('error', () => reject(Object.assign(new Error('The agent did not answer.'), { timedOut })));
+    request.on('error', (error) => reject(Object.assign(error, { timedOut })));
     if (payload !== null) request.write(payload);
     request.end();
   });

@@ -40,7 +40,7 @@ test('an agent\'s answer comes back with its status, whatever the status', async
 test('an agent that is not there and one that is too slow are told apart', async (t) => {
   await assert.rejects(
     requestAgent({ method: 'GET', path: '/v1/status', socketPath: socketPathFor('absent'), timeoutMs: 5000 }),
-    (error) => error.timedOut === false,
+    (error) => error.timedOut === false && error.code === 'ENOENT',
   );
   const socketPath = await serve(t, 'slow', () => {});
   await assert.rejects(

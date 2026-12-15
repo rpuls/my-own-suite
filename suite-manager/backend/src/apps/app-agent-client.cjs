@@ -24,9 +24,9 @@ class AppAgentClient {
   }
 
   async request(method, requestPath, body, { timeoutMs = this.timeoutMs } = {}) {
-    const answer = await requestAgent({ body, method, path: requestPath, socketPath: this.socketPath, timeoutMs }).catch(({ timedOut }) => {
-      throw Object.assign(new Error(timedOut ? 'App runtime apply timed out.' : 'App runtime system agent is unavailable.'), {
-        code: timedOut ? 'APP_AGENT_TIMEOUT' : 'APP_AGENT_UNAVAILABLE',
+    const answer = await requestAgent({ body, method, path: requestPath, socketPath: this.socketPath, timeoutMs }).catch((error) => {
+      throw Object.assign(new Error(error.timedOut ? 'App runtime apply timed out.' : 'App runtime system agent is unavailable.', { cause: error }), {
+        code: error.timedOut ? 'APP_AGENT_TIMEOUT' : 'APP_AGENT_UNAVAILABLE',
         statusCode: 503,
       });
     });

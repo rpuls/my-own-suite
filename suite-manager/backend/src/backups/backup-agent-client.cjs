@@ -9,8 +9,8 @@ class BackupAgentClient {
   }
 
   async request(method, requestPath, body) {
-    const answer = await requestAgent({ body, method, path: requestPath, socketPath: this.socketPath, timeoutMs: this.timeoutMs }).catch(() => {
-      throw Object.assign(new Error('Backup system agent is unavailable.'), {
+    const answer = await requestAgent({ body, method, path: requestPath, socketPath: this.socketPath, timeoutMs: this.timeoutMs }).catch((error) => {
+      throw Object.assign(new Error('Backup system agent is unavailable.', { cause: error }), {
         code: 'BACKUP_AGENT_UNAVAILABLE',
         statusCode: 503,
       });

@@ -4,6 +4,7 @@ const test = require('node:test');
 const { CodedError } = require('../../../shared/coded-error.cjs');
 const { HomepageConfigError } = require('../../../shared/homepage-contract.cjs');
 const { SuiteAddressError } = require('../../../shared/suite-address.cjs');
+const { AppAgentClient } = require('../src/apps/app-agent-client.cjs');
 const { ExternalSourceError } = require('../src/apps/external-source-registry.cjs');
 const { OfficialCatalogError } = require('../src/apps/official-catalog-service.cjs');
 const { createLogger } = require('../src/server/logger.cjs');
@@ -18,7 +19,10 @@ function answer(error) {
     end(body) { this.body = JSON.parse(body); },
     writeHead(status, headers) { Object.assign(this, { headers, status }); },
   };
-  const logger = { error: (event, fields) => logged.push({ event, ...fields }) };
+  const logger = {
+    error: (event, fields) => logged.push({ event, level: 'error', ...fields }),
+    warn: (event, fields) => logged.push({ event, level: 'warn', ...fields }),
+  };
   respondError(response, error, { logger, method: 'POST', requestPath: '/suite-manager/api/example' });
   return { ...response, logged };
 }
@@ -46,7 +50,10 @@ const kinds = [
 ];
 
 for (const kind of kinds) {
-  test(`${kind.name} answers ${kind.status}${kind.internal ? ' as an internal error, logged under a reference' : ' with its own message and no log line'}`, () => {
+  const serverFailure = kind.status >= 500;
+  const outcome = kind.internal ? 'as an internal error, logged under a reference'
+    : serverFailure ? 'with its own message and a warn line' : 'with its own message and no log line';
+  test(`${kind.name} answers ${kind.status} ${outcome}`, () => {
     const { body, headers, logged, status } = answer(kind.error);
 
     assert.equal(status, kind.status);
@@ -54,19 +61,20 @@ for (const kind of kinds) {
     assert.equal(body.error, kind.message);
     assert.deepEqual(body.details, kind.details);
     assert.equal(headers['Retry-After'], kind.retryAfter);
-    if (!kind.internal) {
-      assert.equal(body.reference, undefined);
+    if (!kind.internal) assert.equal(body.reference, undefined);
+    else assert.match(body.reference, /^[0-9a-f]{8}$/u);
+    if (!serverFailure) {
       assert.deepEqual(logged, []);
       return;
     }
-    assert.match(body.reference, /^[0-9a-f]{8}$/u);
     assert.equal(logged.length, 1);
     assert.deepEqual({ ...logged[0], error: undefined }, {
       error: undefined,
       event: 'request-failed',
+      level: kind.internal ? 'error' : 'warn',
       method: 'POST',
       path: '/suite-manager/api/example',
-      reference: body.reference,
+      ...(kind.internal ? { reference: body.reference } : {}),
       statusCode: kind.status,
     });
     assert.equal(logged[0].error, kind.error);
@@ -110,6 +118,22 @@ test('an internal error is logged with a reference the response also carries', a
     assert.equal(logged[0].error.message, 'throttle store unavailable');
     assert.ok(logged[0].error.stack.includes('throttle store unavailable'));
   });
+});
+
+test('an agent that did not answer leaves a warn line naming the socket error, and the owner its own message', async () => {
+  const { lines, logger } = capturedLogger();
+  const absentSocket = process.platform === 'win32' ? `\\\\.\\pipe\\mos-absent-${process.pid}` : `/nonexistent/mos-absent-${process.pid}.sock`;
+  const error = await new AppAgentClient({ socketPath: absentSocket }).status().catch((failure) => failure);
+  const response = { end(body) { this.body = JSON.parse(body); }, writeHead(status) { this.status = status; } };
+
+  respondError(response, error, { logger, method: 'GET', requestPath: '/suite-manager/api/apps/packages' });
+
+  assert.equal(response.status, 503);
+  assert.equal(response.body.code, 'APP_AGENT_UNAVAILABLE');
+  assert.equal(response.body.reference, undefined);
+  const [line] = lines.filter((entry) => entry.event === 'request-failed');
+  assert.equal(line.level, 'warn');
+  assert.equal(line.error.cause.code, 'ENOENT');
 });
 
 // A handled error reaches the owner with its own message, so logging it would be
