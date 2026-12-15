@@ -34,16 +34,24 @@ function requestFromPage(page, path, options) {
   });
 }
 
+const TRANSIENT_GATEWAY_STATUSES = [502, 503, 504];
+
 // A GET is repeated when the page navigated under it (Suite Manager reloads its own
-// screens around a restore); anything that changes state is never repeated.
+// screens around a restore) or a gateway error answered it once; anything that changes state is never repeated.
 export async function apiJson(page, path, options = {}) {
+  const repeatable = (options.method || 'GET') === 'GET';
   let result;
   for (let attempt = 0; !result; attempt += 1) {
     try {
       result = await requestFromPage(page, path, options);
     } catch (error) {
-      if ((options.method || 'GET') !== 'GET' || attempt >= 3 || !/Execution context was destroyed|Failed to fetch/u.test(error.message)) throw error;
+      if (!repeatable || attempt >= 3 || !/Execution context was destroyed|Failed to fetch/u.test(error.message)) throw error;
       await page.waitForLoadState('domcontentloaded').catch(() => undefined);
+      continue;
+    }
+    if (repeatable && attempt < 3 && TRANSIENT_GATEWAY_STATUSES.includes(result.status)) {
+      result = undefined;
+      await page.waitForTimeout(3000);
     }
   }
 

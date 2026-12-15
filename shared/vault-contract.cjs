@@ -21,6 +21,7 @@ const fs = require('node:fs');
 // Written on the plaintext system partition, because it has to be readable
 // before the thing it describes is open.
 const VAULT_DESCRIPTOR_PATH = '/etc/mos/vault.json';
+const VAULT_MOUNTPOINT = '/var/lib/mos-vault';
 
 const VAULT_STATES = {
   // No descriptor at all: this machine has never been laid out by MOS.
@@ -116,6 +117,7 @@ function machineHasVault(descriptorPath = VAULT_DESCRIPTOR_PATH) {
 module.exports = {
   VAULT_DESCRIPTOR_PATH,
   VAULT_HANDOVER,
+  VAULT_MOUNTPOINT,
   VAULT_STATES,
   VAULT_TPM_MODES,
   VAULT_TPM_SLOTS,

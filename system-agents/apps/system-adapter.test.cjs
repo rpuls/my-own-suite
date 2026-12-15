@@ -6,6 +6,7 @@ const path = require('node:path');
 const test = require('node:test');
 const { digestAppPackage } = require('../../suite-manager/backend/src/apps/package-contracts.cjs');
 const { StorageError } = require('./storage.cjs');
+const { CommandFailure } = require('../lib/command-output.cjs');
 
 const { ADDRESS_TIMEOUT_MS, CRASH_LOOP_RESTARTS, DISPLACED_INSTALLED_DIR, HEALTH_REFRESH_TIMEOUT_MS, HEALTH_TIMEOUT_MS, SystemAppAdapter, removeAppRouteBlock, upsertAppRouteBlock, waitForHttp } = require('./system-adapter.cjs');
 
@@ -678,6 +679,41 @@ test('a missing base image is downloaded before the build and outside its time l
   assert.ok(pull.timeoutMs > build.timeoutMs);
   assert.ok(build.args.includes('mos.package=example-tool'));
   assert.deepEqual(activities, ['downloading vendor/app@sha256:aaa for service "web"', 'docker build for service "web"']);
+});
+
+test('a base image download the registry refuses is tried again, but one that ran out its clock is not', async () => {
+  const root = await tempDir();
+  await fsp.writeFile(path.join(root, 'Dockerfile'), 'FROM vendor/app@sha256:aaa\n');
+  const adapterFailing = (failures) => {
+    const pulls = [];
+    const pauses = [];
+    const adapter = new SystemAppAdapter({
+      dockerBinary: 'docker',
+      async execute(file, args) {
+        if (args[0] === 'image') throw new Error('No such image');
+        if (args[0] !== 'pull') return;
+        pulls.push(args[1]);
+        if (failures.length) throw failures.shift();
+      },
+      async pause(ms) { pauses.push(ms); },
+    });
+    return { adapter, pauses, pulls };
+  };
+  const build = (adapter) => adapter.buildServiceImage({ dockerfile: 'Dockerfile', id: 'web', imageTag: 'app:test' }, { cwd: root, labels: {} }, () => {});
+  const busy = () => new CommandFailure('COMMAND_FAILED', { exitCode: 1, output: 'Error response from daemon: 503 The server is busy' });
+
+  const recovers = adapterFailing([busy(), busy()]);
+  assert.equal(await build(recovers.adapter), true);
+  assert.equal(recovers.pulls.length, 3);
+  assert.deepEqual(recovers.pauses, [1_000, 3_000]);
+
+  const stays = adapterFailing([busy(), busy(), busy()]);
+  await assert.rejects(build(stays.adapter), /COMMAND_FAILED/u);
+  assert.equal(stays.pulls.length, 3);
+
+  const slow = adapterFailing([new CommandFailure('COMMAND_TIMEOUT', { timeoutMs: 1 })]);
+  await assert.rejects(build(slow.adapter), /COMMAND_TIMEOUT/u);
+  assert.equal(slow.pulls.length, 1);
 });
 
 test('an image already built under its tag is reused, not built again', async () => {

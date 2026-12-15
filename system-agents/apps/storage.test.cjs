@@ -495,6 +495,20 @@ test('the system disk is measured per filesystem, so the vault that holds the ap
   ]);
 });
 
+test('a separate /boot on the system disk is neither MOS nor the apps, so the apps get the root filesystem\'s free space', () => {
+  const cloudDisk = {
+    children: [
+      { fstype: 'ext4', mountpoints: ['/'], name: 'vda1', type: 'part' },
+      { fstype: 'ext4', mountpoints: ['/boot'], name: 'vda16', type: 'part' },
+      { fstype: 'vfat', mountpoints: ['/boot/efi'], name: 'vda15', type: 'part' },
+    ],
+    name: 'vda',
+    type: 'disk',
+  };
+  const sizes = { '/': { availableBytes: 110e9, sizeBytes: 159e9 }, '/boot': { availableBytes: 719e6, sizeBytes: 913e6 } };
+  assert.deepEqual(systemSpaces(cloudDisk, (point) => sizes[point]), [{ availableBytes: 110e9, role: 'system', sizeBytes: 159e9 }]);
+});
+
 test('a drive pulled while open says so when it comes back, until it is ejected; a restart or a reopen does not', async () => {
   const host = fakeHost([USB_DRIVE]);
   const { root, storage } = await storageFor(host);

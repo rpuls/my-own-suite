@@ -50,6 +50,9 @@ const HEALTH_TIMEOUT_MS = 15 * 60_000;
 // Base images are fetched before the build, on a clock of their own: a multi-GB
 // first download on a fresh or restored machine is not a build that hung.
 const BASE_IMAGE_PULL_TIMEOUT_MS = 40 * 60_000;
+// A registry that answers "busy" is asked again, on the update agent's fetch policy;
+// a download that ran out its clock is not.
+const BASE_IMAGE_PULL_RETRY_DELAYS_MS = [1_000, 3_000];
 // Each layer on a multi-GB base is committed in full: ONLYOFFICE's eleven steps took over five
 // minutes on a 4-CPU cloud server (2026-11-27).
 const BUILD_TIMEOUT_MS = 15 * 60_000;
@@ -475,7 +478,7 @@ class SystemAppAdapter {
         if (!drive.mountPath || !await this.storage.outdatedMount(drive.id)) continue;
         await this.reattachDrive(drive.id).then(
           ({ restarted }) => this.logDriveEvent(`${drive.id} opened again with this release's options; restarted ${restarted} container(s)`),
-          (error) => this.logDriveEvent(`${drive.id}: not opened again: ${error.message}`),
+          (error) => this.logDriveEvent(`${drive.id}: not opened again: ${describeFailure(error, 'Opening the drive').join('\n')}`),
         );
       }
     })();
@@ -897,13 +900,24 @@ class SystemAppAdapter {
     return this.execute(this.dockerBinary, ['image', 'inspect', '--format', '{{.Id}}', image], { timeoutMs: 30000 }).then(() => true, () => false);
   }
 
+  async pullBaseImage(image) {
+    for (const delayMs of [...BASE_IMAGE_PULL_RETRY_DELAYS_MS, null]) {
+      try {
+        return await this.execute(this.dockerBinary, ['pull', image], { timeoutMs: BASE_IMAGE_PULL_TIMEOUT_MS });
+      } catch (error) {
+        if (delayMs === null || error?.timedOut) throw error;
+        await this.pause(delayMs);
+      }
+    }
+  }
+
   async buildServiceImage(service, { cwd, labels }, onActivity) {
     // The tag names the package digest and source revision, so an image under it is this build already.
     if (await this.imagePresent(service.imageTag)) return false;
     for (const image of baseImages(path.join(cwd, service.dockerfile))) {
       if (await this.imagePresent(image)) continue;
       onActivity(`downloading ${image} for service "${service.id}"`);
-      await this.execute(this.dockerBinary, ['pull', image], { timeoutMs: BASE_IMAGE_PULL_TIMEOUT_MS });
+      await this.pullBaseImage(image);
     }
     onActivity(`docker build for service "${service.id}"`);
     await this.execute(this.dockerBinary, [

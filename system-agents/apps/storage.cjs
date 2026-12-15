@@ -2,6 +2,7 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const { APP_FOLDER_FILESYSTEMS, ARCHIVE_DIR_PATTERN, BACKUPS_DIR, BACKUP_FILESYSTEMS, FILES_DIR, FILES_ID, FORMATTED_DRIVE_LABEL, STORAGE_MOUNT_ROOT } = require('../../shared/storage-contract.cjs');
+const { VAULT_MOUNTPOINT } = require('../../shared/vault-contract.cjs');
 const { LSBLK_ARGS, directorySize, holdsSystem, isWholeDiskFilesystem } = require('../lib/block-devices.cjs');
 const { StorageRegistry, isRememberedDrive, publicBucket } = require('../lib/storage-registry.cjs');
 const { NetworkShares, isCurrentShareMount, isShareId } = require('./shares.cjs');
@@ -421,7 +422,7 @@ class AppStorage {
       await this.mount(drive, MOUNTS.get(drive.fileSystem), target);
     } catch (error) {
       if (drive.fileSystem !== 'ntfs') {
-        this.registry.recordDrive(driveId, { ejected: undefined, problem: { detail: error.message, reason: NOT_OPENED_REASON } });
+        this.registry.recordDrive(driveId, { ejected: undefined, problem: { detail: String(error.output || error.message), reason: NOT_OPENED_REASON } });
         throw error;
       }
       refusal = String(error.output || error.message || 'ntfs-3g refused the drive');
@@ -610,17 +611,15 @@ class AppStorage {
   }
 }
 
-// Every filesystem mounted from the system disk, once each: `/` is MOS itself, the
-// rest (the vault) hold the apps. The EFI partition is neither.
+// The two filesystems of the system disk the owner is told about: `/` is MOS itself,
+// and the vault, where there is one, holds the apps. `/boot` and the EFI partition are neither.
 function systemSpaces(disk, measure) {
   const spaces = [];
   const visit = (device) => {
     const points = (device.mountpoints || []).filter(Boolean);
-    const fileSystem = String(device.fstype || '').toLowerCase();
-    if (points.length && fileSystem && fileSystem !== 'vfat' && fileSystem !== 'swap') {
-      const measured = measure(points.includes('/') ? '/' : points[0]);
-      if (measured) spaces.push({ ...measured, role: points.includes('/') ? 'system' : 'apps' });
-    }
+    const role = points.includes('/') ? 'system' : points.includes(VAULT_MOUNTPOINT) ? 'apps' : null;
+    const measured = role && measure(role === 'system' ? '/' : VAULT_MOUNTPOINT);
+    if (measured) spaces.push({ ...measured, role });
     (device.children || []).forEach(visit);
   };
   if (disk) visit(disk);

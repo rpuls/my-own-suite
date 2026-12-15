@@ -126,22 +126,8 @@ async function installViaUi(ctx, app) {
   if (app.id === await showcaseApp('app-detail-install')) await capturePageShot(page, 'app-detail-install');
 
   const install = details.getByRole('button', { name: /^Install$/iu });
-  // The server runs the install as one job, so a failed job ends the step with
-  // the job's own answer instead of a twelve-minute wait for Running.
-  let settled = false;
-  let refused = new Promise(() => {});
-  if (await install.isVisible().catch(() => false)) {
-    refused = (async () => {
-      while (!settled) {
-        await page.waitForTimeout(3000);
-        const job = (await packageById(page, app.id)).installJob;
-        if (job?.status === 'failed') {
-          throw new Error(`${app.id} install failed at ${job.steps.find((step) => step.status === 'failed')?.id}: ${job.error?.message}`);
-        }
-      }
-      return new Promise(() => {});
-    })();
-    refused.catch(() => undefined);
+  const installing = await install.isVisible().catch(() => false);
+  if (installing) {
     await install.click();
 
     const dialog = page.getByRole('dialog', { name: `Install ${app.name}` });
@@ -165,10 +151,26 @@ async function installViaUi(ctx, app) {
     }
   }
 
-  const running = await Promise.race([waitForRunning(page, app.id, { minutes: 20 }), refused]);
-  settled = true;
+  if (installing) await waitForInstallJob(page, app.id, { minutes: 20 });
+  const running = await waitForRunning(page, app.id, { minutes: 20 });
   await closeAppDetails(details);
   return running;
+}
+
+// The server runs the install as one job: a failed job ends the step with its own answer,
+// and the app is running before the job's last steps (address, Homepage) are done.
+async function waitForInstallJob(page, id, { minutes }) {
+  const deadline = Date.now() + minutes * 60 * 1000;
+  while (Date.now() < deadline) {
+    const app = await packageById(page, id);
+    const job = app.installJob;
+    if (job?.status === 'failed') {
+      throw new Error(`${id} install failed at ${job.steps.find((step) => step.status === 'failed')?.id}: ${job.error?.message}`);
+    }
+    if (job ? job.status === 'succeeded' : appRunning(app)) return;
+    await page.waitForTimeout(3000);
+  }
+  throw new Error(`${id} install did not finish in ${minutes} minutes.`);
 }
 
 export async function install(ctx, id) {

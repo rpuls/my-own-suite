@@ -1,9 +1,8 @@
 const { requestAgent } = require('../agent-request.cjs');
 
 const APP_AGENT_TIMEOUT_MS = 180_000;
-// The agent can build up to eight services sequentially, with five minutes
-// allowed for each build. Keep the caller alive for that full worst case plus
-// a small allowance for request and agent bookkeeping.
+// Three of the agent's 15-minute builds. Not a worst case: the agent sets no limit
+// on services, and each base-image download has 40 minutes of its own.
 const APP_AGENT_UPDATE_BUILD_TIMEOUT_MS = 45 * 60_000;
 // Apply builds too, then waits up to the agent's 15 minutes for the app to answer.
 // Hanging up first does not stop the agent — it strands an app whose containers
