@@ -12,7 +12,7 @@ export const STEPS = {
   'drive-hibernated': { arg: 'none', budgetMinutes: 8, describe: "Pull the apps' NTFS drive, mark it as a Windows computer that hibernated with it plugged in would, and plug it back in; it must open read-only with its readers running." },
   'drive-check': { arg: 'none', budgetMinutes: 15, describe: "The read-only drive's row explains how to check it on a Windows computer; the lab stands in for that trip, and the drive must come back read-write with its apps running." },
   'drive-eject': { arg: 'none', budgetMinutes: 10, describe: 'Eject the drive from Settings, unplug it and plug it back in; it must come back working with no check.' },
-  'power-cut': { arg: 'none', budgetMinutes: 15, describe: 'Reset the lab on the spot with the drive mounted, as a power cut would; the drive must come back working with its apps running.' },
+  'power-cut': { arg: 'none', budgetMinutes: 15, restartsLab: true, describe: 'Reset the lab on the spot with the drive mounted, as a power cut would; the drive must come back working with its apps running.' },
   'drive-files': { arg: 'none', budgetMinutes: 30, describe: "In the files screen of the apps' drive: make a folder, add a multi-GB file while the connection is cut twice, download it back byte for byte, rename it, move it, and delete the lot." },
   'drive-files-read-only': { arg: 'none', budgetMinutes: 5, describe: "The apps' drive needs a check: its files can be browsed and downloaded, and every change is refused." },
   'drive-files-live': { arg: 'none', budgetMinutes: 10, describe: "Eject the apps' drive under an open files screen, which closes, then plug it back in, and the screen opens again without a reload." },
@@ -22,7 +22,7 @@ export const STEPS = {
   'drive-away': { arg: 'none', budgetMinutes: 12, describe: "Back up to a spare drive from Back up now and pull it: the drive and its backups leave Storage and Backups, and plugged back in they are listed again as this server's." },
   'rename-storage': { arg: 'none', budgetMinutes: 6, describe: 'Rename the backup drive and a spare drive in Settings → Storage: Backups and the picker use the new names, and an empty name gives a drive its own label back.' },
   'use-again': { arg: 'none', budgetMinutes: 10, describe: "Eject the apps' drive and bring it back with Use it again on its row, no cable touched: it is ready read-write and its apps run." },
-  reboot: { arg: 'none', budgetMinutes: 15, describe: "Restart the lab; every drive open before is open again, with the same app folders, uninstalled apps' included." },
+  reboot: { arg: 'none', budgetMinutes: 15, restartsLab: true, describe: "Restart the lab; every drive open before is open again, with the same app folders, uninstalled apps' included." },
   dns01: { arg: 'none', budgetMinutes: 30, describe: 'Move the suite to the DNS-01 domain in test/e2e/.env, which rebuilds every installed app one at a time; later steps use its https address.' },
   install: { arg: 'app', budgetMinutes: 25, describe: 'Install the app from the Apps screen with its Homepage tile, and wait until it runs.' },
   app: { arg: 'app', budgetMinutes: 20, describe: "Open the app from its Homepage tile and run the app's own journey." },
@@ -218,7 +218,7 @@ function checkStep(step, catalogIds) {
 // a drive; a reset leaves the drive attached, so once is enough.
 // A cloud server serves HTTPS from its first address, so `startsSecure` runs need no
 // dns01, and a reset returns them to HTTPS rather than to plain HTTP.
-export function resolvePath(items, catalog, { backupTo = null, eachApp = null, startsSecure = false } = {}) {
+export function resolvePath(items, catalog, { backupTo = null, eachApp = null, runsOnLab = false, startsSecure = false } = {}) {
   const catalogIds = new Set(catalog.map((item) => item.id));
   const byId = new Map(catalog.map((item) => [item.id, item]));
   const tokens = [];
@@ -270,7 +270,7 @@ export function resolvePath(items, catalog, { backupTo = null, eachApp = null, s
   let drive = false;
   for (const token of tokens) {
     const step = toLabDestination({ ...parseToken(token), token }, backupTo);
-    const problem = checkStep(step, catalogIds);
+    const problem = checkStep(step, catalogIds) || (runsOnLab && STEPS[step.name].restartsLab ? `${step.name} restarts the lab, which would end this run with it: run it from another computer.` : null);
     if (problem) {
       errors.push(problem);
       continue;

@@ -155,6 +155,12 @@ test('mistakes are reported, not run', () => {
   assert.match(resolvePath(['@nope'], catalog).errors[0], /Unknown path/u);
 });
 
+test('a run on the lab itself refuses the steps that restart it, before anything runs', () => {
+  assert.match(resolvePath(['reboot'], catalog, { runsOnLab: true }).errors[0], /reboot restarts the lab/u);
+  assert.match(resolvePath(['power-cut'], catalog, { runsOnLab: true }).errors[0], /power-cut restarts the lab/u);
+  assert.deepEqual(resolvePath(['reboot'], catalog).errors, []);
+});
+
 test('the real catalog resolves every named path', () => {
   const real = fs.readdirSync(path.join(repoRoot, 'apps'), { withFileTypes: true })
     .filter((entry) => entry.isDirectory() && fs.existsSync(path.join(repoRoot, 'apps', entry.name, 'manifest.json')))
