@@ -16,6 +16,7 @@ const catalog = [
   { hasModule: false, id: 'unfinished', needsHttps: false },
   { hasAccount: true, hasModule: true, id: 'notes-e', needsHttps: false, offersAiTools: true },
   { hasModule: true, id: 'office-f', needsHttps: false, readsAiService: true },
+  { hasModule: true, id: 'photos-g', needsHttps: false, signsInWithSuite: true },
 ];
 
 const tokens = (plan) => plan.steps.map((step) => step.token);
@@ -84,6 +85,17 @@ test('apps that read an AI service get the ai-service step after their journey i
   const full = tokens(resolvePath(['@full'], catalog));
   assert.deepEqual(full.filter((token) => token.startsWith('ai-service:')), ['ai-service:office-f']);
   assert.ok(full.indexOf('ai-service:office-f') > full.indexOf('app:office-f'));
+});
+
+test('apps that sign in with My Own Suite try it after the address move in @full, after the update in @upgrade and after the restore in @app-dr', () => {
+  const full = tokens(resolvePath(['@full'], catalog));
+  assert.deepEqual(full.filter((token) => token.startsWith('suite-sign-in:')), ['suite-sign-in:photos-g']);
+  assert.ok(full.indexOf('suite-sign-in:photos-g') > full.indexOf('dns01'));
+  const upgrade = tokens(resolvePath(['@upgrade', 'plain-a,photos-g'], catalog));
+  assert.ok(upgrade.indexOf('suite-sign-in:photos-g') > upgrade.indexOf('verify:photos-g'));
+  assert.ok(!upgrade.includes('suite-sign-in:plain-a'));
+  const recovery = tokens(resolvePath(['@app-dr', 'photos-g'], catalog));
+  assert.ok(recovery.indexOf('suite-sign-in:photos-g') > recovery.indexOf('restore:bucket'));
 });
 
 test('an app that works over http gets no dns01', () => {

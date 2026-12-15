@@ -224,6 +224,19 @@ export default {
     });
   },
 
+  // Seahub's own button links to its OAuth login, whatever its label says.
+  async suiteSignIn({ freshPage, signInToSuite, state, step, url }) {
+    if (!state.library) throw new Error('Seafile suiteSignIn needs the library its journey made (run app:seafile first, or carry it in with --continue).');
+    const page = await freshPage();
+    await page.goto(new URL('/accounts/login/', url).toString());
+    await step('sign in with My Own Suite', async () => {
+      await page.locator('a[href*="/oauth/login"]').first().click();
+      await signInToSuite(page);
+    });
+    await closeWelcome(page);
+    await expect(page.getByRole('link', { exact: true, name: state.library }), "the administrator's library should be listed").toBeVisible({ timeout: 60000 });
+  },
+
   async verify({ connected, env, freshPage, page, shot, state, step, url }) {
     if (!state.library) throw new Error('Seafile verify needs the library its journey made (run app:seafile first, or carry it in with --continue).');
     await step('sign in', () => signIn(page, env, state));

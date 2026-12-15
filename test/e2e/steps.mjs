@@ -33,6 +33,7 @@ export const STEPS = {
   'update-offered': { arg: 'app', budgetMinutes: 30, describe: 'As `update`, for an app that may be offered none: one already on the newest package is left as it is.' },
   lifecycle: { arg: 'app', budgetMinutes: 15, describe: 'Stop the app, start it again, and wait until it runs.' },
   password: { arg: 'app', budgetMinutes: 10, describe: "Set a new app password from the app's settings with the Suite Manager password: the app must take the new one and refuse the old, and is set back. An app that cannot reset must not offer it." },
+  'suite-sign-in': { arg: 'app', budgetMinutes: 5, describe: "In a browser signed in to nothing, use the app's Sign in with My Own Suite: MOS asks the owner to sign in, hands the browser back, and the app opens as the account MOS linked to the owner." },
   tiles: { arg: 'none', budgetMinutes: 6, describe: 'Every installed app tile on Homepage leads to that app on the current address.' },
   routes: { arg: 'none', budgetMinutes: 8, describe: 'Every installed app answers on its address without a server error.' },
   connect: { arg: 'none', budgetMinutes: 5, describe: 'Connect every installed app to the installed providers it can use.' },
@@ -71,6 +72,7 @@ const each = (step, apps) => apps.map((id) => `${step}:${id}`);
 const offeringAi = (apps, catalog) => apps.filter((id) => catalog.find((item) => item.id === id)?.offersAiTools);
 const readingAiService = (apps, catalog) => apps.filter((id) => catalog.find((item) => item.id === id)?.readsAiService);
 const withAccount = (apps, catalog) => apps.filter((id) => catalog.find((item) => item.id === id)?.hasAccount);
+const signingInWithSuite = (apps, catalog) => apps.filter((id) => catalog.find((item) => item.id === id)?.signsInWithSuite);
 
 function installTogether(group) {
   return [...each('install', group), ...(group.length > 1 ? ['connect'] : []), ...each('app', group)];
@@ -91,7 +93,7 @@ export const NAMED_PATHS = {
     describe: "Disaster recovery: the app's data survives a bucket backup, a wiped lab and a restore from the bucket, with the apps it works with installed and connected.",
     build: (app, catalog) => {
       const group = appGroup(app, catalog);
-      return ['reset', 'owner', ...installTogether(group), 'backup:bucket', 'reset', 'owner', 'restore:bucket', ...each('verify', group), 'routes', 'network', 'cleanup'];
+      return ['reset', 'owner', ...installTogether(group), 'backup:bucket', 'reset', 'owner', 'restore:bucket', ...each('verify', group), ...each('suite-sign-in', signingInWithSuite(group, catalog)), 'routes', 'network', 'cleanup'];
     },
   },
   'drive-drills': {
@@ -129,10 +131,10 @@ export const NAMED_PATHS = {
   },
   upgrade: {
     apps: true,
-    describe: "Upgrade insurance on a lab installed from the last release: every catalog app (or the listed ones) is installed and used there, the platform is updated, each app is updated if it is offered one, and each app's own check must find its data and its sign-in; then each new password, each app's AI tools and the diagnostics file are checked, and the install passwords must be gone from the server.",
+    describe: "Upgrade insurance on a lab installed from the last release: every catalog app (or the listed ones) is installed and used there, the platform is updated, each app is updated if it is offered one, and each app's own check must find its data and its sign-in, by password and with My Own Suite; then each new password, each app's AI tools and the diagnostics file are checked, and the install passwords must be gone from the server.",
     build: (apps, catalog = []) => [
       'reset', 'owner', 'drive', ...each('install', apps), 'connect', ...each('app', apps), 'platform-update:wait',
-      ...each('update-offered', apps), ...each('verify', apps),
+      ...each('update-offered', apps), ...each('verify', apps), ...each('suite-sign-in', signingInWithSuite(apps, catalog)),
       ...each('password', withAccount(apps, catalog)), ...each('ai', offeringAi(apps, catalog)), 'diagnostics', 'install-leaks',
       'routes', 'network',
     ],
@@ -162,6 +164,7 @@ export const NAMED_PATHS = {
         ...each('password', withAccount(secure, catalog)),
         ...each('ai', offeringAi(apps, catalog)),
         ...each('ai-service', readingAiService(apps, catalog)),
+        ...each('suite-sign-in', signingInWithSuite(apps, catalog)),
         'tiles', 'routes', 'diagnostics', 'account-leaks',
         'restore', 'homepage-check', `installed:${first}`, 'cleanup',
       ];
@@ -169,7 +172,7 @@ export const NAMED_PATHS = {
   },
 };
 
-const STEPS_NEEDING_HTTPS = new Set(['install', 'app', 'verify', 'ai-service', 'update', 'update-offered', 'lifecycle', 'password']);
+const STEPS_NEEDING_HTTPS = new Set(['install', 'app', 'verify', 'ai-service', 'update', 'update-offered', 'lifecycle', 'password', 'suite-sign-in']);
 const STEPS_WITH_DESTINATION = new Set(['backup', 'restore']);
 
 // A plain backup or restore goes where the lab keeps its backups: the bucket, on a lab with no backup disk.

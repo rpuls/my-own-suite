@@ -5,6 +5,7 @@ import path from 'node:path';
 import { expect, request, test } from '@playwright/test';
 
 import { apiJson } from '../support/api.mjs';
+import { signInForApp } from '../support/auth.mjs';
 import { catalogApps, loadAppModule, requireAppModule } from '../support/catalog.mjs';
 import { appDrive } from '../support/drive.mjs';
 import { fixtureMaker } from '../support/fixtures.mjs';
@@ -313,6 +314,11 @@ export async function app(ctx, id) {
 
 export async function verify(ctx, id) {
   await runAppHook(ctx, id, 'verify');
+}
+
+// The hook opens the app in its own fresh page, so neither the app's password session nor the suite's is there to help.
+export async function suiteSignIn(ctx, id) {
+  await runAppHook(ctx, id, 'suiteSignIn', { signInToSuite: (page) => signInForApp(page, ctx.env) });
 }
 
 export async function update(ctx, id) {

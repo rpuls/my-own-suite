@@ -136,6 +136,17 @@ export default {
     await shot('album');
   },
 
+  async suiteSignIn({ env, freshPage, signInToSuite, step, url }) {
+    const page = await freshPage();
+    await page.goto(new URL('/auth/login', url).toString());
+    await step('sign in with My Own Suite', async () => {
+      await page.getByRole('button', { name: 'Sign in with My Own Suite' }).click();
+      await signInToSuite(page);
+    });
+    await expect(page.getByRole('link', { name: 'Photos' }), 'Immich should open its timeline').toBeVisible({ timeout: 60000 });
+    expect((await api(page, '/api/users/me')).body?.email, 'signed in as the administrator MOS created').toBe(adminEmail(env));
+  },
+
   async verify({ env, page, shot, state, step, url }) {
     if (!state.stamp) throw new Error('Immich verify needs the photos its journey uploaded (run app:immich first, or carry it in with --continue).');
     await step('sign in', () => signIn(page, env, state, { firstVisit: false }));

@@ -14,6 +14,21 @@ async function gotoHomeDashboard(page, entryUrl) {
   await expectHomeDashboard(page);
 }
 
+async function submitOwnerSignIn(page, env) {
+  await expect(page.getByRole('heading', { name: /Welcome back/i })).toBeVisible({ timeout: 30000 });
+  await page.getByLabel(/email/i).fill(env.owner.email);
+  await page.getByLabel(/^Password/i).fill(env.owner.password);
+  await page.getByRole('button', { name: /Sign in/i }).click();
+}
+
+// Where an app's "Sign in with My Own Suite" sends a browser with no MOS session; signing in hands it back to the app.
+export async function signInForApp(page, env) {
+  await expect(page, 'the app should send the browser to My Own Suite to sign in').toHaveURL((url) => url.pathname.startsWith('/suite-manager') && /^\/oidc\/interaction\//u.test(url.searchParams.get('continue') || ''), { timeout: 60000 });
+  const suiteHost = new URL(page.url()).host;
+  await submitOwnerSignIn(page, env);
+  await expect(page, 'My Own Suite should hand the browser back to the app').not.toHaveURL((url) => url.host === suiteHost, { timeout: 60000 });
+}
+
 export async function ensureOwnerSession(page, env, entryUrl = '/suite-manager/') {
   await page.goto(entryUrl);
   const status = await apiJson(page, apiPathFor(entryUrl, '/suite-manager/api/setup/status'));
@@ -45,10 +60,7 @@ export async function ensureOwnerSession(page, env, entryUrl = '/suite-manager/'
   }
 
   if (status.status === 'signed-out') {
-    await expect(page.getByRole('heading', { name: /Welcome back/i })).toBeVisible();
-    await page.getByLabel(/email/i).fill(env.owner.email);
-    await page.getByLabel(/^Password/i).fill(env.owner.password);
-    await page.getByRole('button', { name: /Sign in/i }).click();
+    await submitOwnerSignIn(page, env);
     // Conditional: only a lab whose owner never accepted, or a terms-version bump, meets the
     // gates here. Sign-in hands over to Homepage on its own, the gates do not — navigate either way.
     await settleAfterSignIn(page);
