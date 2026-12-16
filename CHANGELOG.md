@@ -34,6 +34,8 @@ Suite Manager shows these entries on its update screen, and `npm run release:che
 
 ### Fixed
 
+- **Uninstalling an app another app uses no longer breaks the other app.** Removing ONLYOFFICE, for example, used to leave Seafile pointing at an editor that was gone, and Seafile then failed to start until its settings were repaired by hand. The apps that used the removed app now restart without it straight away, and keep starting. Installing it again and connecting it works as before.
+  - **Compatibility:** what a connection hands an app is read from the other app on every start and no longer stored in the app's own settings; the update deletes the stored copies.
 - **Apps reach your suite's own address without leaving your network.** Sign in with My Own Suite, ONLYOFFICE inside Seafile and AI assistants that are apps now work on routers that do not route a request back inside, because every app container resolves the suite's name to the server itself.
   - **Compatibility:** app containers get `--add-host <suite name>:host-gateway`, plus the names of apps they are connected to; this needs app agent contract 18.
 - **Storage shows the real free space of the system drive on cloud servers.** A server whose system disk has a separate `/boot` partition, as most cloud images do, no longer shows the space left on `/boot` as the space left for apps.

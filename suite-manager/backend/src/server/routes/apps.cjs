@@ -270,7 +270,7 @@ function packageRoutes({ aiConnections, appPackages, appUrls, homepageConfig, in
       pattern: packageRoute('uninstall'),
       signIn: 'Sign in to uninstall app packages.',
       handler: async ({ params: [packageId], response }) => {
-        const uninstalled = await appPackages.uninstallPackage(packageId, homepageConfig);
+        const uninstalled = await appPackages.uninstallPackage(packageId, homepageConfig, { publicUrlFor: appUrls.publicUrls() });
         oidcClients.revoke(packageId);
         installJobs.forget(packageId);
         updateJobs.forget(packageId);

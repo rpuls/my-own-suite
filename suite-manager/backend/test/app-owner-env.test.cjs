@@ -200,7 +200,7 @@ test('a name a connected integration contributes is refused too', async (t) => {
 
   assert.equal(
     composeEnv(service, 'seafile', 'seafile').ONLYOFFICE_APIJS_URL,
-    '${config.integrationDocumentEditorOnlyofficeApijsUrl}',
+    '${integration.documentEditorOnlyofficeApijsUrl}',
   );
 });
 

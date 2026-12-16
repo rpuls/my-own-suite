@@ -257,6 +257,26 @@ test('rebuilding the security event table keeps the events recorded before it', 
   upgraded.close();
 });
 
+test('opening a database drops the connection values a connect used to copy into the consumer', async () => {
+  const stateDir = await tempStateDir();
+  const database = new DatabaseSync(path.join(stateDir, DATABASE_FILENAME));
+  database.exec('CREATE TABLE schema_migrations (version INTEGER PRIMARY KEY, name TEXT NOT NULL, applied_at TEXT NOT NULL) STRICT;');
+  for (const migration of MIGRATIONS.filter(({ version }) => version < 32)) {
+    database.exec(migration.sql);
+    database.prepare('INSERT INTO schema_migrations (version, name, applied_at) VALUES (?, ?, ?)').run(migration.version, migration.name, '2026-12-15T00:00:00.000Z');
+  }
+  database.exec('PRAGMA foreign_keys = OFF;');
+  const insert = database.prepare('INSERT INTO app_instance_config (instance_id, key, value_json, source, secret_ref, updated_at) VALUES (?, ?, ?, ?, ?, ?)');
+  insert.run('seafile-instance', 'integrationDocumentEditorOnlyofficeJwtSecret', null, 'system', '/state/secrets/onlyoffice-instance/jwtSecret.secret', '2026-12-15T00:00:00.000Z');
+  insert.run('seafile-instance', 'integrationDocumentEditorOnlyofficeApijsUrl', '"https://onlyoffice.example.test/"', 'system', null, '2026-12-15T00:00:00.000Z');
+  insert.run('seafile-instance', 'adminEmail', '"owner@example.test"', 'user', null, '2026-12-15T00:00:00.000Z');
+  database.close();
+
+  const upgraded = new SuiteManagerStore(stateDir);
+  assert.deepEqual(upgraded.database.prepare('SELECT key FROM app_instance_config').all().map((row) => row.key), ['adminEmail']);
+  upgraded.close();
+});
+
 test('an existing version-one database receives the named HTTPS migration', async () => {
   const stateDir = await tempStateDir();
   const databasePath = path.join(stateDir, DATABASE_FILENAME);
@@ -308,6 +328,7 @@ test('an existing version-one database receives the named HTTPS migration', asyn
     'app-sign-in',
     'app-applied-runtime',
     'ai-app-clients',
+    'connection-values-derived',
   ]);
   upgraded.close();
 });

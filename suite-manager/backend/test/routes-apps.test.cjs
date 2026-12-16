@@ -124,7 +124,7 @@ test('each package action reaches the package service with the app URLs it needs
     ['disablePackage', 'notes'],
     ['enablePackage', 'notes', runtime],
     ['restartPackageRuntime', 'notes', runtime],
-    ['uninstallPackage', 'notes', homepageConfig],
+    ['uninstallPackage', 'notes', homepageConfig, { publicUrlFor: resolver }],
     ['refreshPackageRuntimeStatus', 'notes'],
     ['installPackage', 'notes', { config: { title: 'Notes' } }],
     ['savePackageEnvironment', 'notes', { variables: [] }, runtime],

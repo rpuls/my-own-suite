@@ -4,6 +4,18 @@ This file records architectural decisions that should survive beyond a single is
 
 For documentation ownership rules, see [docs/README.md](./README.md).
 
+## 2026-12-16: A Connection's Values Are Read From Its Provider On Every Apply, And Removing A Provider Re-Applies Its Consumers
+
+Decision: A connection between two apps is one record: the relationship row (provider, consumer, slot). What the consumer receives through it, the provider's address and the secrets its export names, is never stored with the consumer. The rendered compose carries `${integration.<slot><Variable>}` references, a projection-only namespace like `${ownerEnv.*}`, and every apply resolves them from the provider as it is then. A connection whose provider is gone contributes nothing, so its variables are left out. Uninstalling a provider re-applies each app it fed straight away, and that never fails the uninstall.
+
+Reason: On 2026-12-15 uninstalling ONLYOFFICE left Seafile running against an editor that was gone, and the next start of Seafile failed for good: connecting had copied ONLYOFFICE's address and a path to its JWT file into Seafile's own config rows, and uninstall deleted the file. Those rows were derived state stored as input (rule 10), so every way a provider can disappear (uninstall, a restore without it, a failed install) had to know to clean them up, and none did.
+
+Consequences:
+
+- **A move or a rotated provider secret needs no re-resolve step**: the next apply of the consumer reads the new values.
+- **Migration 32 drops the copies** (`source = 'system'`, keys starting `integration`) from every consumer, including those restored from an older backup.
+- **The E2E `@full` path uninstalls each provider among its apps**, stops and starts every app it fed, then installs and connects it again.
+
 ## 2026-12-15: A Move Closes The Name It Leaves, And A Page On That Name Is Told Before It Goes
 
 Decision: The web server serves the recorded address and the two doors, and nothing else. Moving the suite closes the name it leaves: the host gate refuses it once the new address is recorded, and the web server stops serving it at its next render, which for a domain is the move itself. There is no grace period and no redirect. This holds the same way for every kind of move (domain to domain, domain to Easy Door, an old Easy Door name to the live one); only the doors never close. Because a page on the closing name loses its server partway through the move by design, the server says so up front: the answer to the change, and the status while it runs, carry `closesThisAddress` for the name the request came in on. A page told that hands the owner over to Settings at the new name, and names the door in case the device cannot resolve the new name yet. It never polls the new name across origins and never waits on a timer.

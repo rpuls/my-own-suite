@@ -14,6 +14,7 @@ const {
   materializeRuntimeCompose,
   readSecretValue,
   renderInstanceProjections,
+  requestContextForPackage,
   runtimeHealthFor,
   setupFields,
 } = require('./app-package-internals.cjs');
@@ -300,6 +301,7 @@ class AppUpdateService {
 
   async performRecoverPackageUpdate(packageId, requestContext = {}) {
     const instance = this.store.getAppInstanceByPackageId(packageId);
+    const appUrl = requestContextForPackage(packageId, requestContext);
     if (!instance) {
       throw new AppPackageServiceError('APP_NOT_INSTALLED', 'Install this app before recovering it.', 409);
     }
@@ -371,7 +373,7 @@ class AppUpdateService {
       packageDigest: instance.packageDigest,
       projections: installedProjections,
       requestContext,
-      runtimeValues: this.apps.runtimeValues(instance.packageId),
+      runtimeValues: this.apps.runtimeValues(instance.packageId, null, appUrl),
       sourceRevision: instance.sourceRevision,
     });
     const candidateRuntime = updateRuntimeRequest({
@@ -384,7 +386,7 @@ class AppUpdateService {
       packageDigest: operation.candidateDigest,
       projections: candidateProjections,
       requestContext,
-      runtimeValues: this.apps.runtimeValues(instance.packageId, candidatePackage.manifest),
+      runtimeValues: this.apps.runtimeValues(instance.packageId, candidatePackage.manifest, appUrl),
       sourceRevision: recovery.candidateSource?.revision,
     });
     await this.agent.rollbackPackageUpdate({ candidate: candidateRuntime, installed: installedRuntime });
@@ -459,6 +461,7 @@ class AppUpdateService {
 
   async performStageUpdate(packageId, input = {}, requestContext = {}, onStage = () => {}) {
     const instance = this.store.getAppInstanceByPackageId(packageId);
+    const appUrl = requestContextForPackage(packageId, requestContext);
     if (!instance) throw new AppPackageServiceError('APP_NOT_INSTALLED', 'Install this app before staging an update.', 409);
     // Activation starts the candidate's containers, so updating a disabled app
     // would end with containers running while the store says disabled.
@@ -549,7 +552,7 @@ class AppUpdateService {
         secretDir: this.secretDir,
       });
       const candidateConfig = [...installedConfigRows, ...addedConfig];
-      secrets = this.apps.redactionSecrets(instance.packageId, candidateConfig, envRows);
+      secrets = this.apps.redactionSecrets(instance.packageId, candidateConfig, envRows, appUrl);
       // The row records whether a valid MOS review is bound to this package.
       // Whether one is pending or permanently out of scope belongs to the source
       // and is derived where the status is presented (see packagePrivacyFor).
@@ -677,7 +680,7 @@ class AppUpdateService {
         packageDigest: instance.packageDigest,
         projections: installedProjections,
         requestContext,
-        runtimeValues: this.apps.runtimeValues(instance.packageId),
+        runtimeValues: this.apps.runtimeValues(instance.packageId, null, appUrl),
         sourceRevision: instance.sourceRevision,
       });
       const candidateRuntime = updateRuntimeRequest({
@@ -690,7 +693,7 @@ class AppUpdateService {
         packageDigest: candidate.packageDigest,
         projections: candidateProjections,
         requestContext,
-        runtimeValues: this.apps.runtimeValues(instance.packageId, candidate.manifest),
+        runtimeValues: this.apps.runtimeValues(instance.packageId, candidate.manifest, appUrl),
         sourceRevision: candidate.source.revision,
       });
       onStage('switch');

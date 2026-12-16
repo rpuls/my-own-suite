@@ -705,6 +705,14 @@ const MIGRATIONS = [
     `,
     version: 31,
   },
+  {
+    // A connection's values are read from the provider on every apply. The copies a
+    // connect used to write into the consumer's own config outlived the provider and
+    // failed every later apply of the consumer, so they go.
+    name: 'connection-values-derived',
+    sql: `DELETE FROM app_instance_config WHERE source = 'system' AND key LIKE 'integration%';`,
+    version: 32,
+  },
 ];
 
 function assertNoForeignKeyViolations(database, migration) {
@@ -1540,33 +1548,6 @@ class SuiteManagerStore {
       UPDATE app_sources SET status = ?, status_reason = ?, updated_at = ? WHERE id = ?
     `).run(status, statusReason, at, id);
     return this.getAppSource(id);
-  }
-
-  upsertAppConfigRows({ at, rows }) {
-    for (const row of rows) {
-      this.database.prepare(`
-        INSERT INTO app_instance_config (
-          instance_id, key, value_json, source, secret_ref, redacted_label, fingerprint, updated_at
-        )
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?)
-        ON CONFLICT(instance_id, key) DO UPDATE SET
-          value_json = excluded.value_json,
-          source = excluded.source,
-          secret_ref = excluded.secret_ref,
-          redacted_label = excluded.redacted_label,
-          fingerprint = excluded.fingerprint,
-          updated_at = excluded.updated_at
-      `).run(
-        row.instanceId,
-        row.key,
-        row.valueJson ?? null,
-        row.source,
-        row.secretRef ?? null,
-        row.redactedLabel ?? null,
-        row.fingerprint ?? null,
-        at,
-      );
-    }
   }
 
   deleteAppConfigRows({ instanceId, keys }) {
