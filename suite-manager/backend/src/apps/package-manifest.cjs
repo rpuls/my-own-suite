@@ -222,6 +222,9 @@ function publicPackageSummary(manifest, validationErrors = []) {
           secret: field?.secret === true,
           type: field?.type || '',
           ...(field?.secret === true || field?.default === undefined ? {} : { default: field.default }),
+          ...(field?.ownerKey === true && field?.secret === true && isRecord(field?.generated)
+            ? { ownerKey: { bytes: field.generated.bytes, encoding: field.generated.encoding } }
+            : {}),
         }))
         : [],
     },

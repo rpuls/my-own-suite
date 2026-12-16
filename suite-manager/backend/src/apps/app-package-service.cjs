@@ -21,6 +21,7 @@ const {
   hostArchitectureOf,
   integrationSlots,
   integrationValueKey,
+  isRecord,
   loopbackPortFor,
   managedEnvNames,
   materializeRuntimeCaddy,
@@ -28,6 +29,7 @@ const {
   networkConnectRequest,
   OWNER_ENV_NAME_PATTERN,
   ownerEnvSecretKey,
+  ownerKeyValid,
   primaryProjectedRoute,
   privacyReviewPresentation,
   publicInstance,
@@ -1015,6 +1017,7 @@ class AppPackageService {
     const validated = this.validateOwnerEnvSubmission({ entries, instance, integrations, manifest, previousRows });
     const heldFolders = this.store.getAppInstanceFolders(instance.id);
     const addedFolders = await this.foldersForDrive(manifest, heldFolders, typeof input.drive === 'string' ? input.drive : '');
+    const heldKeys = this.heldOwnerKeys(instance, manifest, input.keys);
 
     // Every stored secret is read into memory before any of them is overwritten.
     // A secret file is keyed by its name, so saving a new value for a name that
@@ -1044,9 +1047,13 @@ class AppPackageService {
     });
 
     const at = this.now().toISOString();
+    for (const id of heldKeys.keys()) writeSecretFile(this.secretDir, instance.id, id, input.keys[id]);
     this.store.transaction(() => {
       this.store.replaceAppEnvRows({ at, instanceId: instance.id, rows });
       this.store.insertAppInstanceFolders(instance.id, addedFolders, at);
+      for (const id of heldKeys.keys()) {
+        this.store.setAppConfigSecretFingerprint({ at, fingerprint: fingerprintFor(input.keys[id]), instanceId: instance.id, key: id });
+      }
     });
 
     try {
@@ -1055,6 +1062,7 @@ class AppPackageService {
     } catch (error) {
       const rollback = await this.rollbackPackageEnvironment({
         addedFolders,
+        heldKeys,
         heldSecrets,
         instance,
         packageId,
@@ -1100,8 +1108,9 @@ class AppPackageService {
   // Puts the instance back the way it was: the previous env rows, their previous
   // secret values, then the runtime rendered from them. Reports rather than throws, because the caller has to be able to tell
   // "your change was refused" from "and the app is in neither state".
-  async rollbackPackageEnvironment({ addedFolders, heldSecrets, instance, packageId, previousRows, requestContext, rows }) {
+  async rollbackPackageEnvironment({ addedFolders, heldKeys, heldSecrets, instance, packageId, previousRows, requestContext, rows }) {
     try {
+      for (const [id, held] of heldKeys) writeSecretFile(this.secretDir, instance.id, id, held.value);
       for (const row of rows) {
         if (!row.secret) continue;
         const key = ownerEnvSecretKey(row.service, row.name);
@@ -1112,6 +1121,9 @@ class AppPackageService {
       this.store.transaction(() => {
         this.store.replaceAppEnvRows({ at, instanceId: instance.id, rows: previousRows });
         this.store.removeAppInstanceFolders(instance.id, addedFolders.map((folder) => folder.name));
+        for (const [id, held] of heldKeys) {
+          this.store.setAppConfigSecretFingerprint({ at, fingerprint: held.fingerprint, instanceId: instance.id, key: id });
+        }
       });
       await this.applyPackageRuntime(packageId, requestContext);
       await this.waitForPackageHealth(packageId);
@@ -1119,6 +1131,28 @@ class AppPackageService {
     } catch (error) {
       return { errorCode: error.code || 'APP_ENV_ROLLBACK_FAILED', restored: false };
     }
+  }
+
+  // The current value of every owner key the save replaces, read before any is
+  // overwritten so a rollback can put it back. Only a field the installed
+  // package marks ownerKey can be replaced, and only by a key of its declared strength.
+  heldOwnerKeys(instance, manifest, keys) {
+    const held = new Map();
+    if (keys === undefined || keys === null) return held;
+    if (!isRecord(keys)) throw new AppPackageServiceError('APP_KEY_INVALID', 'New keys must be sent as an object.', 400);
+    const stored = this.store.getAppConfig(instance.id);
+    for (const [id, value] of Object.entries(keys)) {
+      const field = setupFields(manifest).find((candidate) => candidate.id === id);
+      const row = stored.find((candidate) => candidate.key === id);
+      if (!field || field.ownerKey !== true || !row?.secretRef) {
+        throw new AppPackageServiceError('APP_KEY_INVALID', `${manifest.name} has no key named ${id} that you can replace.`, 400);
+      }
+      if (!ownerKeyValid(field, value)) {
+        throw new AppPackageServiceError('APP_KEY_INVALID', `${field.label || id} is not a key MOS made.`, 400);
+      }
+      held.set(id, { fingerprint: row.fingerprint, value: readSecretValue(this.secretDir, row.secretRef) });
+    }
+    return held;
   }
 
   // Confirms the app is still answering after a change was applied. The agent's

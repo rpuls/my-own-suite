@@ -115,6 +115,12 @@ function validateSetupSemantics(manifest, errors) {
     if (field.type === 'boolean' && field.default !== undefined && !['false', 'true'].includes(field.default)) {
       errors.push(`${prefix}.default must be "true" or "false" for a boolean field.`);
     }
+    if (field.ownerKey !== undefined && typeof field.ownerKey !== 'boolean') {
+      errors.push(`${prefix}.ownerKey must be true or false.`);
+    }
+    if (field.ownerKey === true && (field.secret !== true || !isRecord(field.generated))) {
+      errors.push(`${prefix}.ownerKey needs a generated secret field.`);
+    }
   }
 }
 

@@ -221,6 +221,10 @@
                   "encoding": { "enum": ["base64url", "hex"] }
                 },
                 "description": "MOS generates the value at install instead of asking the owner."
+              },
+              "ownerKey": {
+                "type": "boolean",
+                "description": "A generated secret that is the owner's to hold, such as an API key for a phone shortcut. MOS shows it once when it is made, and lets the owner replace it with a new one in the app's settings. Only for a value the app reads on every start, never one it stores on first start. Requires secret and generated. Added in MOS 0.25.0."
               }
             }
           }

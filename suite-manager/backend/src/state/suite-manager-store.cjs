@@ -1550,6 +1550,12 @@ class SuiteManagerStore {
     return this.getAppSource(id);
   }
 
+  setAppConfigSecretFingerprint({ at, fingerprint, instanceId, key }) {
+    this.database.prepare(`
+      UPDATE app_instance_config SET fingerprint = ?, updated_at = ? WHERE instance_id = ? AND key = ? AND secret_ref IS NOT NULL
+    `).run(fingerprint, at, instanceId, key);
+  }
+
   deleteAppConfigRows({ instanceId, keys }) {
     const remove = this.database.prepare('DELETE FROM app_instance_config WHERE instance_id = ? AND key = ?');
     for (const key of keys) remove.run(instanceId, key);

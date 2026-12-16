@@ -42,9 +42,12 @@ export type OwnerEnvEntry = {
   value?: unknown;
 };
 
+export type OwnerKeySpec = { bytes: number; encoding: 'base64url' | 'hex' };
+
 // A field the package asks for. `generated` means MOS makes the value itself
-// and never shows the owner a box to fill.
-export type SetupField = { default?: unknown; generated: boolean; id: string; label: string; required: boolean; secret: boolean; type: string };
+// and never shows the owner a box to fill. An `ownerKey` is generated too, but
+// is the owner's to copy, and to replace with a new one whenever they like.
+export type SetupField = { default?: unknown; generated: boolean; id: string; label: string; ownerKey?: OwnerKeySpec | null; required: boolean; secret: boolean; type: string };
 
 // A stored setup value on an installed instance. A secret one carries a
 // fingerprint and a label to render, never its value.
@@ -72,6 +75,8 @@ type EditorRow = {
 };
 
 type SaveStep = ProgressStep & { id: 'validate' | 'apply' | 'health' };
+
+type OwnerKeys = Record<string, string>;
 
 type SaveResult =
   | { errorCode: string; reason: string; status: 'rolled-back' }
@@ -163,6 +168,18 @@ function rowsFrom(entries: OwnerEnvEntry[]): EditorRow[] {
 // tell one stored secret from another without being anything on their own.
 function fingerprintTail(fingerprint: string | null) {
   return fingerprint ? fingerprint.replace(/^sha256:/u, '').slice(-6) : '';
+}
+
+// Made in the browser so the owner sees the key before anything uses it; the
+// server holds it to the same length and alphabet.
+function makeOwnerKey({ bytes, encoding }: OwnerKeySpec) {
+  const random = crypto.getRandomValues(new Uint8Array(bytes));
+  if (encoding === 'hex') return Array.from(random, (byte) => byte.toString(16).padStart(2, '0')).join('');
+  return btoa(String.fromCharCode(...random)).replace(/\+/gu, '-').replace(/\//gu, '_').replace(/=+$/u, '');
+}
+
+function freshOwnerKeys(fields: SetupField[]): OwnerKeys {
+  return Object.fromEntries(fields.flatMap((field) => (field.ownerKey ? [[field.id, makeOwnerKey(field.ownerKey)]] : [])));
 }
 
 // People copy KEY=value blocks out of upstream documentation, so that is the
@@ -265,6 +282,11 @@ export function AppConfigDialog({
   const [pasteText, setPasteText] = useState('');
   const [pasteError, setPasteError] = useState('');
   const [copied, setCopied] = useState(false);
+  // Shown keys are on screen for the owner to copy; pending ones are what the
+  // next save sends. MOS never reads a key back, so once closed it is gone.
+  const [shownKeys, setShownKeys] = useState<OwnerKeys>(() => (installed ? {} : freshOwnerKeys(fields)));
+  const [pendingKeys, setPendingKeys] = useState<OwnerKeys>({});
+  const [copiedKey, setCopiedKey] = useState('');
   // A drive the app needs is picked at install. One it can do without stays out
   // of the way until the owner adds it here, in the running app's settings.
   const choosesDrive = Boolean(storage?.folders.length) && !folders.length && (installed ? running && !storage?.required : storage?.required === true);
@@ -273,11 +295,12 @@ export function AppConfigDialog({
 
   const busy = saving || installing;
   // A Save that stays lit after a successful save reads as "not saved yet".
-  const unsaved = submittedRows(rows) !== savedRows || (choosesDrive && Boolean(drive));
+  const unsaved = submittedRows(rows) !== savedRows || (choosesDrive && Boolean(drive)) || Object.keys(pendingKeys).length > 0;
   const signInRules = account || resetRules;
   const signInField = signInRules?.usernameField ? fields.find((field) => field.id === signInRules.usernameField) || null : null;
   const ownerFields = fields.filter((field) => !field.generated && field !== signInField);
-  const generatedFields = fields.filter((field) => field.generated);
+  const generatedFields = fields.filter((field) => field.generated && !field.ownerKey);
+  const keyFields = fields.filter((field) => field.ownerKey);
   const storedFor = (id: string) => config.find((entry) => entry.key === id);
   const [accountPassword, setAccountPassword] = useState('');
   const [resettingPassword, setResettingPassword] = useState(false);
@@ -339,6 +362,28 @@ export function AppConfigDialog({
     } catch { /* selectable either way */ }
   }
 
+  async function copyKey(id: string) {
+    try {
+      await navigator.clipboard.writeText(shownKeys[id] || '');
+      setCopiedKey(id);
+      window.setTimeout(() => setCopiedKey(''), 2_000);
+    } catch { /* the key is selectable text either way */ }
+  }
+
+  function newKey(field: SetupField) {
+    if (!field.ownerKey) return;
+    const value = makeOwnerKey(field.ownerKey);
+    setShownKeys((current) => ({ ...current, [field.id]: value }));
+    if (installed) setPendingKeys((current) => ({ ...current, [field.id]: value }));
+  }
+
+  function keyHelp(field: SetupField) {
+    if (!installed) return `Copy it now. Later MOS can make you a new one, but never show this one again.`;
+    if (pendingKeys[field.id]) return `Save to switch to this key. The old one stops working.`;
+    if (shownKeys[field.id]) return `Copy it now. MOS will not show it again.`;
+    return `MOS does not show a key again. Make a new one if you need it.`;
+  }
+
   async function save() {
     setSaving(true);
     setError('');
@@ -371,6 +416,7 @@ export function AppConfigDialog({
             ...(row.secret && row.stored && !row.value ? {} : { value: row.value }),
           })),
           ...(choosesDrive && drive ? { drive } : {}),
+          ...(Object.keys(pendingKeys).length ? { keys: pendingKeys } : {}),
         }),
         headers: { 'Content-Type': 'application/json' },
         method: 'POST',
@@ -385,9 +431,11 @@ export function AppConfigDialog({
         return;
       }
       setSteps((current) => setStep(setStep(current, 'validate', 'complete'), 'apply', 'complete'));
+      setPendingKeys({});
       if (body.status === 'rolled-back') {
         setSteps((current) => setStep(current, 'health', 'failed'));
         setResult(body);
+        setShownKeys({});
       } else {
         setSteps((current) => setStep(current, 'health', 'complete'));
         setResult({ status: 'applied' });
@@ -420,7 +468,7 @@ export function AppConfigDialog({
       </button>
       {running
         ? <button className="mos-btn mos-btn-primary" disabled={busy || !unsaved} onClick={() => void save()} type="button">{saving ? <><Spinner reason="apps" />Saving</> : 'Save'}</button>
-        : <button className="mos-btn mos-btn-primary" disabled={busy || !canInstall} onClick={() => onInstall({ ...(account ? { account: { password: accountPassword } } : {}), config: { ...setupConfig }, drive: choosesDrive && drive ? drive : null, showOnHomepage: homepageAvailable && showOnHomepage })} type="button">{installing ? <><Spinner reason="apps" />Installing</> : resuming ? 'Finish install' : 'Install'}</button>}
+        : <button className="mos-btn mos-btn-primary" disabled={busy || !canInstall} onClick={() => onInstall({ ...(account ? { account: { password: accountPassword } } : {}), config: { ...setupConfig, ...shownKeys }, drive: choosesDrive && drive ? drive : null, showOnHomepage: homepageAvailable && showOnHomepage })} type="button">{installing ? <><Spinner reason="apps" />Installing</> : resuming ? 'Finish install' : 'Install'}</button>}
     </>}
     onClose={() => { if (!busy) onClose(); }}
     title={running ? `${appName} settings` : `Install ${appName}`}
@@ -480,6 +528,24 @@ export function AppConfigDialog({
               type={field.secret ? 'password' : field.type === 'email' ? 'email' : field.type === 'url' ? 'url' : 'text'}
               value={setupConfig[field.id] || ''}
             />
+          </Row>;
+        })}
+      </Rows>
+    </div> : null}
+
+    {keyFields.length ? <div className="suite-app-config-group">
+      <Rows lead={!ownerFields.length}>
+        {keyFields.map((field) => {
+          const shown = shownKeys[field.id];
+          const label = splitFieldLabel(field.label).label;
+          return <Row help={keyHelp(field)} helpTone={shown ? 'permanent' : 'muted'} key={field.id} label={label}>
+            <RowTrailing>
+              {shown ? <>
+                <RowInput aria-label={label} code onFocus={(event) => event.currentTarget.select()} readOnly spellCheck={false} value={shown} />
+                <RowAction icon={copiedKey === field.id ? 'check' : 'copy'} label={copiedKey === field.id ? 'Key copied' : `Copy ${label}`} onClick={() => void copyKey(field.id)} />
+              </> : <RowValue>{`Hidden · ${fingerprintTail(storedFor(field.id)?.fingerprint ?? null)}`}</RowValue>}
+              {installed && !running ? null : <RowAction disabled={busy} icon="refresh" label={`Make a new ${label}`} onClick={() => newKey(field)} />}
+            </RowTrailing>
           </Row>;
         })}
       </Rows>

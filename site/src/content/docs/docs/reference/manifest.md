@@ -39,6 +39,7 @@ The **baseline** is generation 1 as locked in MOS 0.17.0: every package must set
 | [`${oidc.*}`](#the-sign-in-namespace) | 0.25.0 | The app's sign-in client, projected into it while the owner allows it. |
 | [`assistant`](#acts-as-an-ai-assistant-assistant) | 0.25.0 | The app is one of the owner's AI assistants and may use the suite's tools. |
 | [`${mcp.*}`](#the-tool-server-namespace) | 0.25.0 | The suite's MCP address and the app's own token for it. |
+| [`setup.fields[].ownerKey`](#setup-fields-setupfields) | 0.25.0 | A generated secret the owner copies at install and can replace with a new one in the app's settings. |
 
 ## A complete minimal manifest
 
@@ -156,6 +157,7 @@ The install form, as data. Each field:
 | `redactedLabel` | Label shown in place of a secret's value. |
 | `default` | Prefill for non-secret fields. The **only** place `${owner.name}` / `${owner.email}` may appear. |
 | `generated` | `{ "kind": "random", "bytes": 16–128, "encoding": "base64url" \| "hex" }` — MOS generates the value at install; the owner is never prompted. |
+| `ownerKey` | Optional boolean, on a `secret` and `generated` field. The value is the owner's to hold, such as an API key a phone shortcut sends: the install form shows it once to copy, and the app's settings make a new one, which replaces it and restarts the app. MOS never shows a stored key again. Use it only for a value the app reads on every start: a value the app stores on its first start, such as a database password, would stop matching. |
 
 ## The first administrator (`account`)
 

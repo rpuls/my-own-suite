@@ -119,6 +119,15 @@ function generateValue(field) {
   return value.toString('base64url');
 }
 
+// An owner key is made in the browser, so the owner sees it before it is used.
+// MOS still holds it to the strength the package declared.
+function ownerKeyValid(field, value) {
+  if (field.ownerKey !== true || !isRecord(field.generated) || typeof value !== 'string') return false;
+  const { bytes, encoding } = field.generated;
+  if (encoding === 'hex') return new RegExp(`^[0-9a-f]{${bytes * 2}}$`, 'u').test(value);
+  return new RegExp(`^[A-Za-z0-9_-]{${Math.ceil((bytes * 4) / 3)}}$`, 'u').test(value);
+}
+
 function configValueMap(configRows, { includeSecrets = false } = {}) {
   const map = new Map();
   for (const row of configRows || []) {
@@ -451,6 +460,9 @@ function createConfigRows({ input = {}, instanceId, manifest, secretDir }) {
       // literal text.
       const fallbackDefault = typeof field.default === 'string' && /\$\{owner\./u.test(field.default) ? undefined : field.default;
       const value = hasUserValue ? supplied[field.id] : generated ?? fallbackDefault;
+      if (hasUserValue && field.ownerKey === true && !ownerKeyValid(field, supplied[field.id])) {
+        throw new AppPackageServiceError('APP_SETUP_INVALID', `${field.label || field.id} is not a key MOS made.`, 400);
+      }
       if ((value === undefined || value === null || value === '') && field.required === true) {
         throw new AppPackageServiceError('APP_SETUP_REQUIRED', `${field.label || field.id} is required.`, 400);
       }
@@ -464,7 +476,7 @@ function createConfigRows({ input = {}, instanceId, manifest, secretDir }) {
           redactedLabel: field.redactedLabel || field.label || 'Secret value',
           secret: true,
           secretRef: writeSecretFile(secretDir, instanceId, field.id, rawValue),
-          source: generated !== undefined && !hasUserValue ? 'generated' : 'user',
+          source: field.ownerKey === true || (generated !== undefined && !hasUserValue) ? 'generated' : 'user',
         });
       } else {
         rows.push({
@@ -846,6 +858,7 @@ module.exports = {
   materializeRuntimeCompose,
   networkConnectRequest,
   ownerEnvSecretKey,
+  ownerKeyValid,
   privacyReviewPresentation,
   publicInstance,
   readSecretValue,
