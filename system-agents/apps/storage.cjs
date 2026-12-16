@@ -40,6 +40,7 @@ const UNREADABLE_REASON = `This drive could not be opened, even to read it. ${WI
 const BUSY_REASON = 'Something on the server is still using this drive, so it was not ejected. Try again in a minute.';
 const BUSY_REOPEN_REASON = 'Something on the server is still using this drive, so it stays open with the settings it had.';
 const NOT_OPENED_REASON = 'MOS could not open this drive. Unplug it and plug it back in.';
+const SAME_ID_REASON = 'Two drives plugged in look identical to MOS, as a drive and a copy of it do, so MOS opens neither. Unplug the one MOS should not use.';
 const REMOVED_IN_USE_NOTICE = 'This drive was unplugged or lost power while MOS had it open. It opened as normal, but a file being saved at that moment may be incomplete; a check on a Windows computer is the only full one. Eject it here before unplugging it.';
 const ONE_GIB = 1024 * 1024 * 1024;
 const EFI_PARTITION_TYPE = 'c12a7328-f81f-11d2-ba4b-00a0c93ec93b';
@@ -47,6 +48,7 @@ const EFI_PARTITION_TYPE = 'c12a7328-f81f-11d2-ba4b-00a0c93ec93b';
 // stick knows itself. A disk this does not prove is never offered for formatting.
 const INSTALLER_IMAGE_ID = 'mos-image.json';
 const BOOT_ID_PATH = '/proc/sys/kernel/random/boot_id';
+const SYS_BLOCK_ROOT = '/sys/class/block';
 const UNIT_RELEASE_MS = 15_000;
 const UNIT_POLL_MS = 250;
 const UNMOUNT_ATTEMPTS = 6;
@@ -156,10 +158,35 @@ function storageCandidates(blockdevices = [], skip = new Set()) {
   return drives;
 }
 
+// A loop device's medium is its image file, so one whose file was replaced is a
+// pulled drive the kernel keeps only for a process that still has it open.
+function isPulledImage(devicePath, sysBlockRoot) {
+  const name = path.posix.basename(devicePath);
+  if (!name.startsWith('loop')) return false;
+  try { return fs.readFileSync(path.join(sysBlockRoot, name, 'loop', 'backing_file'), 'utf8').trim().endsWith('(deleted)'); } catch { return false; }
+}
+
+// One entry per filesystem ID, the identity MOS keeps a drive by. Of devices sharing
+// one, the device MOS has open stays the drive; with none open, none may open.
+function onePerDrive(drives, openSources) {
+  const byId = new Map();
+  for (const drive of drives) byId.set(drive.id, [...(byId.get(drive.id) || []), drive]);
+  return [...byId.values()].map((same) => (same.length === 1 ? same[0]
+    : same.find((drive) => drive.devicePath === openSources.get(drive.id)) || { ...same[0], sameId: true }));
+}
+
+function sharedIds(drives) {
+  const seen = new Set();
+  const shared = new Set();
+  for (const { id } of drives) (seen.has(id) ? shared : seen).add(id);
+  return shared;
+}
+
 // The five states an owner is shown, or `available` for a drive MOS keeps nothing on.
-function driveState({ claim, connected, mount }) {
+function driveState({ claim, connected, mount, sameId = false }) {
   if (claim?.ejected) return 'ejected';
   if (!connected) return 'away';
+  if (sameId) return 'failed';
   if (mount) return mount.readOnly ? 'read-only' : 'ready';
   return isRememberedDrive(claim) ? 'failed' : 'available';
 }
@@ -205,7 +232,7 @@ function awayDrive(id, claim) {
 }
 
 class AppStorage {
-  constructor({ bootId = readBootId(), execute, executeCapture, mountRoot = STORAGE_MOUNT_ROOT, probe, registryPath, runtimeDir }) {
+  constructor({ bootId = readBootId(), execute, executeCapture, mountRoot = STORAGE_MOUNT_ROOT, probe, registryPath, runtimeDir, sysBlockRoot = SYS_BLOCK_ROOT }) {
     this.bootId = bootId;
     this.unmountRetryMs = 2000;
     this.registry = new StorageRegistry({ registryPath });
@@ -213,6 +240,7 @@ class AppStorage {
     this.executeCapture = executeCapture;
     this.mountRoot = mountRoot;
     this.provenSticks = new Map();
+    this.sysBlockRoot = sysBlockRoot;
     this.shares = new NetworkShares({ execute, holdsArchive, mountOn: (target) => this.mountOn(target), mountRoot, probe, registry: this.registry, runtimeDir });
   }
 
@@ -224,7 +252,10 @@ class AppStorage {
   async candidates() {
     const devices = await this.blockDevices();
     const sticks = await this.installerSticks(devices);
-    return storageCandidates(devices, new Set(sticks.map((stick) => stick.devicePath)));
+    const present = storageCandidates(devices, new Set(sticks.map((stick) => stick.devicePath))).filter((drive) => !isPulledImage(drive.devicePath, this.sysBlockRoot));
+    const openSources = new Map();
+    for (const id of sharedIds(present)) openSources.set(id, (await this.mountOn(driveMountPath(id, this.mountRoot)))?.source);
+    return onePerDrive(present, openSources);
   }
 
   async mountOn(target) {
@@ -248,7 +279,7 @@ class AppStorage {
       const found = await this.mountOn(target);
       const mount = found?.source === drive.devicePath ? found : null;
       const claim = claims[drive.id];
-      const state = driveState({ claim, connected: true, mount });
+      const state = driveState({ claim, connected: true, mount, sameId: drive.sameId });
       const roots = mount ? [target, ...drive.mountpoints] : drive.mountpoints;
       const open = ['available', 'ready'].includes(state);
       listed.push({
@@ -267,7 +298,7 @@ class AppStorage {
         mountPath: mount ? target : null,
         name: claim?.name || null,
         notice: state === 'ready' ? claim?.notice || null : null,
-        reason: stateReason(state, claim) || drive.reason,
+        reason: drive.sameId ? SAME_ID_REASON : stateReason(state, claim) || drive.reason,
         removable: drive.removable,
         sizeBytes: drive.sizeBytes,
         state,
@@ -424,6 +455,7 @@ class AppStorage {
     if (isShareId(driveId)) return this.shares.attach(driveId);
     const target = driveMountPath(driveId, this.mountRoot);
     const drive = await this.connectedDrive(driveId);
+    if (drive.sameId) throw new StorageError(SAME_ID_REASON);
     const current = await this.mountOn(target);
     const reopeningOwn = current?.source === drive.devicePath;
     if (reopeningOwn && (keepOlder || isCurrentMount(drive.fileSystem, current))) return { drive, readOnly: current.readOnly, target };

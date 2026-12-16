@@ -4,6 +4,17 @@ This file records architectural decisions that should survive beyond a single is
 
 For documentation ownership rules, see [docs/README.md](./README.md).
 
+## 2026-12-16: A Drive Is One Filesystem ID, And Two Devices Sharing One Open Neither
+
+Decision: MOS keeps a drive by its filesystem ID, so Storage and every picker list one entry per ID. When two plugged-in devices share an ID, as a drive and a copy of it do, the device MOS already has open stays the drive; with neither open, MOS opens neither and the entry says to unplug the one it should not use. A loop device whose image file was replaced counts as pulled: its medium is gone, as a pulled USB disk's is when the kernel deletes the device.
+
+Reason: choosing by a rule (larger, newer, first listed) would sometimes open the copy and hand apps the wrong files without a word, while refusing a drive already in use would take files away from running apps for a copy the owner may only be reading.
+
+Consequences:
+
+- **A copy made with a cloning tool is not a second drive.** The owner unplugs one, or gives the copy a new filesystem ID on another computer.
+- **The drive drills' replug is honest again:** the stale loop device a pull leaves behind is no longer offered, as a real pull leaves none.
+
 ## 2026-12-16: The App Agent Owns The Deadline Of Every Change It Makes
 
 Decision: Suite Manager sets no time limit on an app agent call that changes something (apply, update build, activate and rollback, drive and file operations, snapshots, stop, remove). It waits until the agent answers, or until the agent's socket closes because the agent stopped. Every step the agent takes is bounded on its own side (a build 15 minutes, a base image download 40 minutes, a health wait 15 minutes, any other command 2 minutes unless set), so the agent always answers. Reads the screens wait on (status, storage inventory, container states, a health probe, a share test) keep a 3-minute limit, because there a stuck agent must not freeze a page.

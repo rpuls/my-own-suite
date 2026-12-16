@@ -34,6 +34,7 @@ Suite Manager shows these entries on its update screen, and `npm run release:che
 
 ### Fixed
 
+- **A drive and a copy of it plugged in together no longer confuse MOS.** Both used to appear in the drive picker under one name, and MOS could open either. Now Storage shows one entry: a drive MOS already has open stays in use, and otherwise MOS opens neither and asks you to unplug the copy.
 - **A slow install, update or drive change is no longer given up on halfway.** Suite Manager used to stop waiting after a fixed time, such as 45 minutes for an update's build, while MOS's app service carried on, which could leave an app half changed. It now waits until the app service finishes, which always has limits of its own for each build, download and start.
 - **An app says Starting until it answers, instead of Running the moment its containers are up.** After a restart of the server, an app's containers come back by themselves while the app inside is still getting ready, and MOS used to call it Running at once. The Apps screen now shows Starting until the app has answered its own health check since it started.
 - **Uninstalling an app another app uses no longer breaks the other app.** Removing ONLYOFFICE, for example, used to leave Seafile pointing at an editor that was gone, and Seafile then failed to start until its settings were repaired by hand. The apps that used the removed app now restart without it straight away, and keep starting. Installing it again and connecting it works as before.
