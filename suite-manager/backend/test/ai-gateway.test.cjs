@@ -127,7 +127,7 @@ async function harness({ answerMs = 0, failCalls = false, host = () => 'home.exa
       method: 'POST',
     });
     const text = await response.text();
-    return { body: text ? JSON.parse(text) : null, status: response.status };
+    return { body: text ? JSON.parse(text) : null, session: response.headers.get('mcp-session-id'), status: response.status };
   };
   const rpc = (token, method, params) => post({ id: ++id, jsonrpc: '2.0', method, params }, { Authorization: `Bearer ${token}` });
   const listed = async (token) => (await rpc(token, 'tools/list', {})).body.result.tools.map((tool) => tool.name).sort();
@@ -444,7 +444,10 @@ test('an assistant holding the event stream is told to list its tools again when
   t.after(h.close);
   const first = h.newClient('Hermes');
   const other = h.newClient('Claude');
-  assert.deepEqual((await h.rpc(first.token, 'initialize', {})).body.result.capabilities, { tools: { listChanged: true } });
+  const initialized = await h.rpc(first.token, 'initialize', {});
+  assert.deepEqual(initialized.body.result.capabilities, { tools: { listChanged: true } });
+  assert.match(initialized.session, /^[0-9a-f-]{36}$/u, 'MCP clients open the event stream only once given a session');
+  assert.equal((await h.rpc(first.token, 'tools/list', {})).session, null);
   assert.equal((await h.listen(first.token, 'application/json')).status, 406);
   assert.equal((await h.listen('nope')).status, 401);
 

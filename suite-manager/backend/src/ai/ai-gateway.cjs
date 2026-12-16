@@ -1,5 +1,7 @@
 'use strict';
 
+const crypto = require('node:crypto');
+
 const { isHttpsRequest, readJsonBody } = require('../server/request.cjs');
 
 const LOOPBACK = new Set(['127.0.0.1', '::1', '::ffff:127.0.0.1']);
@@ -84,7 +86,10 @@ class AiGateway {
       response.end();
       return;
     }
-    send(response, 200, await this.answer(client, message));
+    // MCP clients open the event stream only once given a session. The token already says
+    // who is calling, so the ID is never checked and a restart leaves no client stranded.
+    const session = message.method === 'initialize' ? { 'Mcp-Session-Id': crypto.randomUUID() } : {};
+    send(response, 200, await this.answer(client, message), session);
   }
 
   // Streamable HTTP's GET: held open so MOS can say when this assistant's tools change.
