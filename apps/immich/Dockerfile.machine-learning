@@ -1,4 +1,4 @@
-FROM ghcr.io/immich-app/immich-machine-learning:v3.4.1@sha256:0fd58356ac250e2fc306f89a56a431181d708677d63ba2867c8b205484856652
+FROM ghcr.io/immich-app/immich-machine-learning:v3.4.3@sha256:340428a7909778420429471f16ad6e0004065b2024f3e971e5069bb2cf3523af
 
 # onnxruntime 1.29+ sends usage telemetry to Microsoft unless this is set. Immich
 # only defaults it in Python; setting it on the image keeps it off for every process.

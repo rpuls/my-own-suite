@@ -51,6 +51,10 @@ Suite Manager shows these entries on its update screen, and `npm run release:che
   - **Compatibility:** new app networks are `/24` subnets from `172.16.0.0/16`, skipping any range the server's own network uses. Networks of apps already installed keep their addresses.
 - **Apps from added sources show their screenshots, and a source added from a branch link stays on that branch.** MOS keeps the screenshots a package ships from the copy it already downloads, so your browser still never contacts the source itself. Settings shows the branch an added source follows. Every added source is read again once after the update.
 
+### Security
+
+- **Immich 3.4.3 closes a critical flaw that let an uploaded file run code on the server.** Package 0.10.1 fixes a remote code execution through exiftool, which reads the metadata of every photo and video you upload. It also fixes integrity report downloads, the slideshow controls and the camera filter. Only the empty tables of the switched-off FUTO Backups feature change on the first start, but going back to 3.4.1 afterwards still means restoring a backup.
+
 ## [0.24.0] - 2026-12-01
 
 ### Added

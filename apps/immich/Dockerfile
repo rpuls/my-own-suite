@@ -1,4 +1,4 @@
-FROM ghcr.io/immich-app/immich-server:v3.4.1@sha256:4351dd621899ecc8ed317ae87cdcaeb968ec8ba4f9d8053d913a73eb6f6dd7c2
+FROM ghcr.io/immich-app/immich-server:v3.4.3@sha256:ddf4f32a1ad225879015f9889ea86efe2aebc165fa81c8061fce6e31ddbe5d49
 
 # The baked config disables Immich's enabled-by-default new-version check (MOS
 # controls when Immich updates are offered; side effect: no scheduled requests to
