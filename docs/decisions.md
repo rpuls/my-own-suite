@@ -4,6 +4,17 @@ This file records architectural decisions that should survive beyond a single is
 
 For documentation ownership rules, see [docs/README.md](./README.md).
 
+## 2026-12-16: Running Means The App Answered Its Health Check Since Its Containers Last Started
+
+Decision: An installed app is Running only when its containers are up and it has answered its package's health check since they last started. Between the two it is Starting. Suite Manager asks the agent for each app's container start time, checks an app once per start in the background, and holds the answers in memory keyed by that start time, so nothing is stored and a restart makes the app prove itself again. A check that answers within a second is waited for, so a healthy app never flickers to Starting.
+
+Reason: The torture test of 2026-12-15 found Actual Budget, Seafile and Navidrome called Running while they could not yet be used. After a reboot Docker starts the containers by itself and MOS never looked further than their state.
+
+Consequences:
+
+- **Running is only as deep as the package's health check.** A package whose health URL answers before the app is usable (seen on 2026-12-15 for Actual Budget, Seafile and Navidrome) is still called Running early; the cure is a deeper health URL in that package, which is a package release.
+- **The E2E harness reads the same state**: `appRunning` requires it, and `verify` waits for it before opening an app.
+
 ## 2026-12-16: A Connection's Values Are Read From Its Provider On Every Apply, And Removing A Provider Re-Applies Its Consumers
 
 Decision: A connection between two apps is one record: the relationship row (provider, consumer, slot). What the consumer receives through it, the provider's address and the secrets its export names, is never stored with the consumer. The rendered compose carries `${integration.<slot><Variable>}` references, a projection-only namespace like `${ownerEnv.*}`, and every apply resolves them from the provider as it is then. A connection whose provider is gone contributes nothing, so its variables are left out. Uninstalling a provider re-applies each app it fed straight away, and that never fails the uninstall.

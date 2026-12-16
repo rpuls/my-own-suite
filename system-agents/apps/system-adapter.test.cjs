@@ -1087,6 +1087,32 @@ test('system adapter checks app health with a short refresh budget', async () =>
   }]);
 });
 
+test('container states carry when each app last started its containers', async () => {
+  const adapter = new SystemAppAdapter({
+    dockerBinary: 'docker',
+    async executeCapture(file, args) {
+      if (args[0] === 'ps') return 'a1\nb2\nc3\n';
+      return [
+        'seafile running 2026-12-16T01:00:05.123456789Z',
+        'seafile running 2026-12-16T01:00:09.000000001Z',
+        'memos exited 2026-12-15T22:00:00.000000000Z',
+      ].join('\n');
+    },
+  });
+
+  assert.deepEqual(await adapter.containerStates(), {
+    startedAt: { memos: '2026-12-15T22:00:00.000000000Z', seafile: '2026-12-16T01:00:09.000000001Z' },
+    states: { memos: ['exited'], seafile: ['running', 'running'] },
+  });
+});
+
+test('container states of a server with no apps ask Docker once', async () => {
+  const calls = [];
+  const adapter = new SystemAppAdapter({ dockerBinary: 'docker', async executeCapture(file, args) { calls.push(args[0]); return ''; } });
+  assert.deepEqual(await adapter.containerStates(), { startedAt: {}, states: {} });
+  assert.deepEqual(calls, ['ps']);
+});
+
 function connectAdapter(attached) {
   const commands = [];
   const adapter = new SystemAppAdapter({

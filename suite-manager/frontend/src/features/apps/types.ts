@@ -88,6 +88,8 @@ export type AppPackageSummary = {
   appVersion: string | null;
   // Installed, but Docker says a container of it is not running.
   containersDown?: boolean;
+  // Its containers are up, but it has not answered its health check since they started.
+  starting?: boolean;
   installJob?: AppJob<InstallStep> | null;
   updateJob?: AppJob<UpdateStep> | null;
   capabilities: {

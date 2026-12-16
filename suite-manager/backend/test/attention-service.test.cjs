@@ -16,7 +16,7 @@ function harness({ backups, clients = [], down = [], instances, sources = [], st
       aiStore: { levelFor: (client, source) => client.levels[source] || client.defaultLevel || 'off', listClients: () => clients },
       catalog: { sources: () => sources, tokenOf: (source) => tokens[source.id] || null },
     },
-    appPackages: { containersDown: async () => (id) => down.includes(id) },
+    appPackages: { runtimeStates: async () => (id) => (down.includes(id) ? 'down' : 'running') },
     backupAgent: { status: async () => backups ?? { backups: [{ createdAt: '2026-11-22T03:00:00Z', owner: 'this' }], places: [{ id: 'nas' }], schedule: { enabled: true, nextRunAt: '2026-11-23T03:00:00Z', timeZone: 'Europe/Amsterdam' } } },
     chatGptTunnel: { status: async () => tunnel },
     installJobs: { get: () => null },
@@ -45,9 +45,9 @@ test('an app that recovers within the grace period is never reported, and its cl
   const h = harness({ down: ['memos'] });
   await h.service.issues();
   h.later(GRACE_MS / 2);
-  h.service.appPackages.containersDown = async () => () => false;
+  h.service.appPackages.runtimeStates = async () => () => 'running';
   await h.service.issues();
-  h.service.appPackages.containersDown = async () => (id) => id === 'memos';
+  h.service.appPackages.runtimeStates = async () => (id) => (id === 'memos' ? 'down' : 'running');
   h.later(GRACE_MS / 2);
   assert.deepEqual(await h.service.issues(), []);
 });
@@ -179,7 +179,7 @@ test('an update check that failed reads as unknown, never as up to date', async 
 
 test('apps whose containers the app agent cannot report leave the apps tile unknown', async () => {
   const h = harness();
-  h.service.appPackages.containersDown = async () => null;
+  h.service.appPackages.runtimeStates = async () => null;
   assert.equal((await h.service.overview()).apps, null);
 });
 

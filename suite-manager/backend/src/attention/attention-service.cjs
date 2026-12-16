@@ -158,16 +158,16 @@ class AttentionService {
   // Each source answers on its own; one that cannot answer leaves its tile unknown
   // rather than taking the rest of the page with it.
   async facts() {
-    const [down, storage, tunnel, updates, backups] = await Promise.all([
-      settle(this.appPackages.containersDown()),
+    const [runtime, storage, tunnel, updates, backups] = await Promise.all([
+      settle(this.appPackages.runtimeStates()),
       settle(this.storage.inventory()),
       settle(this.chatGptTunnel.status()),
       settle(this.updates.lastKnown()),
       settle(this.backupAgent.status()),
     ]);
     const busy = (id) => Boolean(this.installJobs?.get?.(id)?.status === 'running' || this.updateJobs?.get?.(id)?.status === 'running');
-    const apps = down === null ? null : this.store.getAppInstances().filter((instance) => instance.status !== 'uninstalled').map((instance) => ({
-      down: Boolean(instance.status === 'installed' && instance.enabled && !busy(instance.packageId) && down(instance.packageId)),
+    const apps = runtime === null ? null : this.store.getAppInstances().filter((instance) => instance.status !== 'uninstalled').map((instance) => ({
+      down: Boolean(instance.status === 'installed' && instance.enabled && !busy(instance.packageId) && runtime(instance.packageId) === 'down'),
       enabled: instance.enabled === true,
       id: instance.packageId,
       name: instance.displayNameSnapshot || instance.packageId,

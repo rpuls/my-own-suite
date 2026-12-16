@@ -670,15 +670,22 @@ class SystemAppAdapter {
     return this.waitForReady(runtime.healthTarget, { crashed: () => this.crashLoopOf(runtime), host: runtime.healthHost });
   }
 
-  // Each app's containers by state, so an app Docker stopped is not shown as running.
+  // Each app's containers by state, so an app Docker stopped is not shown as running,
+  // and when its containers last started, so an app Docker restarted by itself after
+  // a reboot is not taken as answering before it has.
   async containerStates() {
-    const output = await this.executeCapture(this.dockerBinary, ['ps', '--all', '--filter', 'label=mos.package', '--format', '{{.Label "mos.package"}} {{.State}}'], { timeoutMs: 10_000 });
+    const ids = String(await this.executeCapture(this.dockerBinary, ['ps', '--all', '--quiet', '--filter', 'label=mos.package'], { timeoutMs: 10_000 }) || '').split(/\s+/u).filter(Boolean);
     const states = {};
+    const startedAt = {};
+    if (!ids.length) return { startedAt, states };
+    const output = await this.executeCapture(this.dockerBinary, ['inspect', '--format', '{{index .Config.Labels "mos.package"}} {{.State.Status}} {{.State.StartedAt}}', ...ids], { timeoutMs: 10_000 });
     for (const line of String(output || '').split('\n')) {
-      const [packageId, state] = line.trim().split(' ');
-      if (packageId && state) (states[packageId] ||= []).push(state);
+      const [packageId, state, started] = line.trim().split(' ');
+      if (!packageId || !state) continue;
+      (states[packageId] ||= []).push(state);
+      if (started && (!startedAt[packageId] || started > startedAt[packageId])) startedAt[packageId] = started;
     }
-    return states;
+    return { startedAt, states };
   }
 
   async crashLoopOf({ packageId, services }) {

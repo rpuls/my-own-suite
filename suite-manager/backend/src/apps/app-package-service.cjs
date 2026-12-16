@@ -50,6 +50,7 @@ const {
 } = require('./app-package-internals.cjs');
 const { AppOperationLimiter } = require('./app-operation-limits.cjs');
 const { AppPlatformReapply } = require('./app-platform-reapply.cjs');
+const { AppReadiness } = require('./app-readiness.cjs');
 const { declaredFolders, placeFolders } = require('./app-storage.cjs');
 const { AppUpdateService } = require('./app-update-service.cjs');
 const {
@@ -130,6 +131,7 @@ class AppPackageService {
     // one way, so neither module imports the other.
     this.updates = new AppUpdateService({ apps: this });
     this.platformReapply = new AppPlatformReapply({ ...platformReapply, apps: this });
+    this.readiness = new AppReadiness({ check: (packageId) => this.probeHealth(packageId) });
   }
 
   reapplyPlatformRuntimes(requestContext = {}, options = {}) { return this.platformReapply.run(requestContext, options); }
@@ -173,12 +175,26 @@ class AppPackageService {
     };
   }
 
-  // Whether each installed app's containers are all up, or null when the agent cannot say.
-  async containersDown() {
+  // Each installed app's runtime as it is now: 'down' unless all its containers are
+  // up, 'starting' until it has answered its health check since they last started,
+  // then 'running'. Null when the agent cannot say.
+  async runtimeStates() {
     const answer = await Promise.resolve(this.agent?.containerStates?.()).catch(() => null);
     const states = answer?.packages && typeof answer.packages === 'object' ? answer.packages : null;
     if (!states) return null;
-    return (packageId) => !(states[packageId]?.length && states[packageId].every((state) => state === 'running'));
+    const down = (packageId) => !(states[packageId]?.length && states[packageId].every((state) => state === 'running'));
+    const startedAt = Object.fromEntries(Object.entries(answer.startedAt || {}).filter(([packageId]) => !down(packageId) && this.store.getAppInstanceByPackageId(packageId)?.status === 'installed'));
+    const starting = await this.readiness.startingOf(startedAt);
+    return (packageId) => (down(packageId) ? 'down' : starting(packageId) ? 'starting' : 'running');
+  }
+
+  // One look at the app's own health check, recording nothing: the Apps screen asks this
+  // of every app its containers restarted, and only the owner's refresh is an operation.
+  async probeHealth(packageId) {
+    const instance = this.store.getAppInstanceByPackageId(packageId);
+    const installedPackage = this.installedPackageFor(instance);
+    const health = this.renderedProjections(instance, installedPackage).find((projection) => projection.kind === 'health');
+    await this.agent.checkHealth({ health: runtimeHealthFor(installedPackage.manifest, health), packageId });
   }
 
   // The drives the storage module knows, or null when the agent cannot say.

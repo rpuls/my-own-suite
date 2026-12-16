@@ -34,6 +34,7 @@ Suite Manager shows these entries on its update screen, and `npm run release:che
 
 ### Fixed
 
+- **An app says Starting until it answers, instead of Running the moment its containers are up.** After a restart of the server, an app's containers come back by themselves while the app inside is still getting ready, and MOS used to call it Running at once. The Apps screen now shows Starting until the app has answered its own health check since it started.
 - **Uninstalling an app another app uses no longer breaks the other app.** Removing ONLYOFFICE, for example, used to leave Seafile pointing at an editor that was gone, and Seafile then failed to start until its settings were repaired by hand. The apps that used the removed app now restart without it straight away, and keep starting. Installing it again and connecting it works as before.
   - **Compatibility:** what a connection hands an app is read from the other app on every start and no longer stored in the app's own settings; the update deletes the stored copies.
 - **Apps reach your suite's own address without leaving your network.** Sign in with My Own Suite, ONLYOFFICE inside Seafile and AI assistants that are apps now work on routers that do not route a request back inside, because every app container resolves the suite's name to the server itself.

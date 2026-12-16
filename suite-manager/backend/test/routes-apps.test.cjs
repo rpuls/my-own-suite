@@ -23,7 +23,7 @@ test('the app list carries each app its public URL and jobs, and checks sources 
   const order = [];
   const services = {
     appPackages: {
-      containersDown: async () => (id) => id === 'notes',
+      runtimeStates: async () => (id) => (id === 'notes' ? 'down' : 'starting'),
       hostFacts: async () => ({ architecture: 'amd64' }),
       listPackages: () => [{ id: 'notes', instance: { status: 'installed' } }, { id: 'vaultwarden' }],
     },
@@ -41,8 +41,8 @@ test('the app list carries each app its public URL and jobs, and checks sources 
     assert.deepEqual(listed.json(), {
       catalog: { state: 'fresh' },
       packages: [
-        { containersDown: true, id: 'notes', installJob: { status: 'running' }, instance: { status: 'installed' }, publicUrl: URLS.publicUrl, updateJob: null },
-        { containersDown: false, id: 'vaultwarden', installJob: null, publicUrl: '', updateJob: null },
+        { containersDown: true, id: 'notes', installJob: { status: 'running' }, instance: { status: 'installed' }, publicUrl: URLS.publicUrl, starting: false, updateJob: null },
+        { containersDown: false, id: 'vaultwarden', installJob: null, publicUrl: '', starting: false, updateJob: null },
       ],
       sources: [{ id: 'src-1' }],
     });

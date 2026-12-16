@@ -312,7 +312,9 @@ export async function app(ctx, id) {
   await runAppHook(ctx, id, 'journey');
 }
 
+// After a reboot or a restore an app is checked once MOS says it runs, as an owner would open it.
 export async function verify(ctx, id) {
+  await waitForRunning(ctx.page, id);
   await runAppHook(ctx, id, 'verify');
 }
 
