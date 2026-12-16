@@ -4,6 +4,17 @@ This file records architectural decisions that should survive beyond a single is
 
 For documentation ownership rules, see [docs/README.md](./README.md).
 
+## 2026-12-16: The App Agent Owns The Deadline Of Every Change It Makes
+
+Decision: Suite Manager sets no time limit on an app agent call that changes something (apply, update build, activate and rollback, drive and file operations, snapshots, stop, remove). It waits until the agent answers, or until the agent's socket closes because the agent stopped. Every step the agent takes is bounded on its own side (a build 15 minutes, a base image download 40 minutes, a health wait 15 minutes, any other command 2 minutes unless set), so the agent always answers. Reads the screens wait on (status, storage inventory, container states, a health probe, a share test) keep a 3-minute limit, because there a stuck agent must not freeze a page.
+
+Reason: Suite Manager's limits were guessed sums of the agent's (45 minutes was three 15-minute builds), and no sum holds once the number of services and downloads varies. When Suite Manager hung up first the agent carried on, and the app was left with containers running and its record unapplied. Raising the numbers only moved the edge.
+
+Consequences:
+
+- **A bug that made the agent never answer would leave the operation waiting** instead of failing; the install and update jobs keep showing their step, and restarting the agent fails the call.
+- **`APP_AGENT_TIMEOUT` now means a read the agent did not answer**, and the Apps screen says MOS lost touch with its own app service.
+
 ## 2026-12-16: Running Means The App Answered Its Health Check Since Its Containers Last Started
 
 Decision: An installed app is Running only when its containers are up and it has answered its package's health check since they last started. Between the two it is Starting. Suite Manager asks the agent for each app's container start time, checks an app once per start in the background, and holds the answers in memory keyed by that start time, so nothing is stored and a restart makes the app prove itself again. A check that answers within a second is waited for, so a healthy app never flickers to Starting.
