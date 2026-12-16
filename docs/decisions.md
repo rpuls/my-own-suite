@@ -4,6 +4,17 @@ This file records architectural decisions that should survive beyond a single is
 
 For documentation ownership rules, see [docs/README.md](./README.md).
 
+## 2026-12-16: MOS Tells An Assistant When Its Tools Change, Through MCP's Own Notification
+
+Decision: the AI gateway declares `tools.listChanged` and accepts Streamable HTTP's GET, an event stream each assistant may hold open. When the owner changes what an assistant may use (a level, its default, its switch, an exception, an accepted tool, an app's token), MOS sends `notifications/tools/list_changed` on that assistant's streams, or on every stream when an app's own tools change. The streams live in memory only.
+
+Reason: lowering a level already took effect at once, because every call is decided again, but an assistant lists its tools once and so never saw a raised level until it restarted. Restarting an app assistant on every level change would interrupt its conversations and would not help an assistant outside MOS; the protocol already has the message for this, and Hermes acts on it.
+
+Consequences:
+
+- **An assistant that does not hold the stream still sees new tools only when it lists again**, as before.
+- **Installing or removing an app does not announce yet**; its tools reach assistants at their next listing.
+
 ## 2026-12-16: Every App Container Is Stopped With A 30-Second Grace, Never Killed
 
 Decision: the app agent creates every container with `--stop-timeout 30` and removes a container only after `docker stop`, so each service gets SIGTERM (or its image's own stop signal) and 30 seconds to close its files on every apply, update, uninstall, drive eject and server shutdown. The grace is one platform value, not a manifest field.

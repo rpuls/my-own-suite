@@ -19,6 +19,7 @@ const { AiGateway } = require('../src/ai/ai-gateway.cjs');
 const { ACTIVITY_MAX_ROWS, AiStore } = require('../src/ai/ai-store.cjs');
 const { AiToolCatalog } = require('../src/ai/ai-tool-catalog.cjs');
 const { createMosTools } = require('../src/ai/mos-tools.cjs');
+const { ToolListStreams } = require('../src/ai/tool-list-streams.cjs');
 const { SuiteManagerStore } = require('../src/state/suite-manager-store.cjs');
 
 const APP_TOKEN = 'memos-pat-secret';
@@ -103,16 +104,18 @@ async function harness({ answerMs = 0, failCalls = false, host = () => 'home.exa
     secretDir,
     store: appStore,
   });
+  const streams = new ToolListStreams({ keepaliveMs: 20 });
   const connections = new AiConnectionsService({
     aiStore: new AiStore(store),
     catalog,
     fetchImpl: memos.fetchImpl,
     now,
+    onToolsChanged: (clientId) => streams.announce(clientId),
     secretDir,
     suiteAddress: { readOrNull: () => ({ host: host(), scheme: 'https' }) },
   });
   await connections.setSourceToken('memos', APP_TOKEN);
-  const gateway = new AiGateway({ connections });
+  const gateway = new AiGateway({ connections, streams });
   const server = http.createServer((request, response) => gateway.handle(request, response));
   await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
   const { port } = server.address();
@@ -130,7 +133,20 @@ async function harness({ answerMs = 0, failCalls = false, host = () => 'home.exa
   const listed = async (token) => (await rpc(token, 'tools/list', {})).body.result.tools.map((tool) => tool.name).sort();
   const call = async (token, name, args = {}) => (await rpc(token, 'tools/call', { arguments: args, name })).body.result;
   const newClient = (name = 'ChatGPT') => connections.createClient({ name, preset: 'chatgpt' });
-  return { call, catalog, close: () => new Promise((resolve) => server.close(resolve)), connections, diagnosticReads, instance, listed, memos, newClient, post, restarts, rpc };
+  const listen = (token, accept = 'text/event-stream') => new Promise((resolve) => {
+    const headers = { Accept: accept, Authorization: `Bearer ${token}`, 'X-Forwarded-Proto': 'https' };
+    http.get({ headers, host: '127.0.0.1', path: '/ai/mcp', port }, (response) => {
+      let text = '';
+      response.setEncoding('utf8');
+      response.on('data', (chunk) => { text += chunk; });
+      resolve({ received: () => text, status: response.statusCode });
+    });
+  });
+  const close = () => {
+    server.closeAllConnections();
+    return new Promise((resolve) => server.close(resolve));
+  };
+  return { call, catalog, close, connections, diagnosticReads, instance, listed, listen, memos, newClient, post, restarts, rpc };
 }
 
 test('an assistant sees nothing until its level for an app says so, and the level decides by kind', async (t) => {
@@ -422,6 +438,33 @@ test('the HTTP edge refuses plain HTTP, browser origins, unknown clients and bat
   assert.equal((await h.rpc(token, 'initialize', { protocolVersion: '2025-11-25' })).body.result.protocolVersion, '2025-11-25');
   assert.equal((await h.rpc(token, 'resources/list', {})).body.error.code, -32601);
 });
+
+test('an assistant holding the event stream is told to list its tools again when its own access changes', async (t) => {
+  const h = await harness();
+  t.after(h.close);
+  const first = h.newClient('Hermes');
+  const other = h.newClient('Claude');
+  assert.deepEqual((await h.rpc(first.token, 'initialize', {})).body.result.capabilities, { tools: { listChanged: true } });
+  assert.equal((await h.listen(first.token, 'application/json')).status, 406);
+  assert.equal((await h.listen('nope')).status, 401);
+
+  const stream = await h.listen(first.token);
+  const otherStream = await h.listen(other.token);
+  assert.equal(stream.status, 200);
+  h.connections.setLevel(first.client.id, 'memos', 'see');
+  const told = (watched) => (watched.received().match(/notifications\/tools\/list_changed/gu) || []).length;
+  await waitFor(() => told(stream) === 1 && /: keepalive/u.test(stream.received()));
+  assert.equal(told(otherStream), 0, 'another assistant is not told about a level that is not its own');
+
+  await h.connections.setSourceToken('memos', APP_TOKEN);
+  await waitFor(() => told(otherStream) === 1);
+});
+
+async function waitFor(condition, timeoutMs = 2000) {
+  for (const started = Date.now(); !condition(); await new Promise((resolve) => { setTimeout(resolve, 10); })) {
+    if (Date.now() - started > timeoutMs) throw new Error('the condition never held');
+  }
+}
 
 test('a direct assistant keeps the address it was given until it calls at the new one or gets a new token', async (t) => {
   let host = 'home.example.net';

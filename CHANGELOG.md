@@ -34,6 +34,7 @@ Suite Manager shows these entries on its update screen, and `npm run release:che
 
 ### Fixed
 
+- **Raising what an AI assistant may do takes effect straight away.** An assistant, such as an app like Hermes, used to see newly allowed tools only after it restarted. MOS now tells every connected assistant that keeps a line open when its tools change, using the standard MCP notification.
 - **Apps shut down cleanly instead of being killed.** Every apply, update, uninstall and platform update used to remove an app's containers outright, cutting off its database mid-write. Each app now gets 30 seconds to save its state and stop, on a server shutdown and a drive eject too.
 - **A drive and a copy of it plugged in together no longer confuse MOS.** Both used to appear in the drive picker under one name, and MOS could open either. Now Storage shows one entry: a drive MOS already has open stays in use, and otherwise MOS opens neither and asks you to unplug the copy.
 - **A slow install, update or drive change is no longer given up on halfway.** Suite Manager used to stop waiting after a fixed time, such as 45 minutes for an update's build, while MOS's app service carried on, which could leave an app half changed. It now waits until the app service finishes, which always has limits of its own for each build, download and start.

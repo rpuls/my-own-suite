@@ -35,13 +35,14 @@ function fromThisMachine(request) {
 }
 
 class AiGateway {
-  constructor({ connections }) {
+  constructor({ connections, streams }) {
     this.connections = connections;
+    this.streams = streams;
   }
 
   async handle(request, response) {
-    if (request.method !== 'POST') {
-      send(response, 405, { error: 'Send MCP messages with POST.' }, { Allow: 'POST' });
+    if (!['GET', 'POST'].includes(request.method)) {
+      send(response, 405, { error: 'Send MCP messages with POST.' }, { Allow: 'GET, POST' });
       return;
     }
     if (!isHttpsRequest(request) && !fromThisMachine(request)) {
@@ -56,6 +57,10 @@ class AiGateway {
     const client = this.connections.authenticate(presentedToken(request), request.headers['x-forwarded-host'] ?? request.headers.host ?? null);
     if (!client) {
       send(response, 401, { error: 'Unknown AI. Connect it in My Own Suite under Settings → AI assistants.' }, { 'WWW-Authenticate': 'Bearer' });
+      return;
+    }
+    if (request.method === 'GET') {
+      this.openStream(client, request, response);
       return;
     }
 
@@ -82,13 +87,22 @@ class AiGateway {
     send(response, 200, await this.answer(client, message));
   }
 
+  // Streamable HTTP's GET: held open so MOS can say when this assistant's tools change.
+  openStream(client, request, response) {
+    if (!String(request.headers.accept || '').includes('text/event-stream')) {
+      send(response, 406, { error: 'Open the event stream with Accept: text/event-stream.' });
+      return;
+    }
+    this.streams.open(client.id, response);
+  }
+
   async answer(client, { id, method, params }) {
     const reply = (result) => ({ id, jsonrpc: '2.0', result });
     switch (method) {
       case 'initialize': {
         const asked = params?.protocolVersion;
         return reply({
-          capabilities: { tools: {} },
+          capabilities: { tools: { listChanged: true } },
           instructions: INSTRUCTIONS,
           protocolVersion: SUPPORTED_PROTOCOLS.includes(asked) ? asked : SUPPORTED_PROTOCOLS[0],
           serverInfo: SERVER_INFO,
