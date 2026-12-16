@@ -34,6 +34,11 @@ const DOCKER_BINARY = process.env.MOS_DOCKER_BINARY || '/usr/bin/docker';
 // diagnose a crash loop and small enough that fifty containers cannot fill a
 // modest disk.
 const CONTAINER_LOG_ARGS = ['--log-opt', 'max-size=10m', '--log-opt', 'max-file=3'];
+// Each container keeps its own grace, so every stop honours it: an apply, a drive
+// eject and a server shutdown. Docker's 10 s killed apps still saving their state.
+const STOP_GRACE_SECONDS = 30;
+const CONTAINER_STOP_ARGS = ['--stop-timeout', String(STOP_GRACE_SECONDS)];
+const STOP_TIMEOUT_MS = (STOP_GRACE_SECONDS + 90) * 1000;
 
 // The suite's own names resolve to this host, where Caddy answers with the real
 // certificate, so an app never depends on the router sending a request back in.
@@ -651,6 +656,26 @@ class SystemAppAdapter {
   // A service that writes to a drive runs as the files identity, so the volumes it
   // keeps its own state in are handed to that identity after `docker create` has
   // filled them from the image, and before it first starts.
+  containerArgs({ mounts, networkName, packageDigest, packageId, packageVersion, service, serviceCount, sourceRevision }) {
+    return [
+      '--name', this.containerName(packageId, service.id, serviceCount), '--restart', 'unless-stopped',
+      ...CONTAINER_LOG_ARGS,
+      ...CONTAINER_STOP_ARGS,
+      '--network', networkName, '--network-alias', service.id,
+      ...hostAliasArgs(service),
+      ...(service.public ? ['--publish', `127.0.0.1:${service.loopbackPort}:${service.internalPort}`] : []),
+      '--label', `mos.package=${packageId}`,
+      '--label', `mos.service=${service.id}`,
+      '--label', `mos.package-version=${packageVersion}`,
+      '--label', `mos.package-digest=${packageDigest}`,
+      '--label', `mos.source-revision=${sourceRevision}`,
+      ...this.platformRevisionLabelArgs(),
+      ...Object.entries(service.environment || {}).sort(([left], [right]) => left.localeCompare(right)).flatMap(([key, value]) => ['--env', `${key}=${value}`]),
+      ...mounts.get(service.id),
+      service.imageTag,
+    ];
+  }
+
   async runContainer(packageId, service, args) {
     const options = { mask: environmentSecrets([service]), timeoutMs: 60000 };
     const name = args[args.indexOf('--name') + 1];
@@ -670,15 +695,22 @@ class SystemAppAdapter {
     return this.waitForReady(runtime.healthTarget, { crashed: () => this.crashLoopOf(runtime), host: runtime.healthHost });
   }
 
-  // Each app's containers by state, so an app Docker stopped is not shown as running.
+  // Each app's containers by state, so an app Docker stopped is not shown as running,
+  // and when its containers last started, so an app Docker restarted by itself after
+  // a reboot is not taken as answering before it has.
   async containerStates() {
-    const output = await this.executeCapture(this.dockerBinary, ['ps', '--all', '--filter', 'label=mos.package', '--format', '{{.Label "mos.package"}} {{.State}}'], { timeoutMs: 10_000 });
+    const ids = String(await this.executeCapture(this.dockerBinary, ['ps', '--all', '--quiet', '--filter', 'label=mos.package'], { timeoutMs: 10_000 }) || '').split(/\s+/u).filter(Boolean);
     const states = {};
+    const startedAt = {};
+    if (!ids.length) return { startedAt, states };
+    const output = await this.executeCapture(this.dockerBinary, ['inspect', '--format', '{{index .Config.Labels "mos.package"}} {{.State.Status}} {{.State.StartedAt}}', ...ids], { timeoutMs: 10_000 });
     for (const line of String(output || '').split('\n')) {
-      const [packageId, state] = line.trim().split(' ');
-      if (packageId && state) (states[packageId] ||= []).push(state);
+      const [packageId, state, started] = line.trim().split(' ');
+      if (!packageId || !state) continue;
+      (states[packageId] ||= []).push(state);
+      if (started && (!startedAt[packageId] || started > startedAt[packageId])) startedAt[packageId] = started;
     }
-    return states;
+    return { startedAt, states };
   }
 
   async crashLoopOf({ packageId, services }) {
@@ -964,22 +996,7 @@ class SystemAppAdapter {
     await this.ensureAppVolumes({ instanceId, packageId, services });
     const mounts = await this.containerMountArgs(packageId, services);
     for (const service of services) {
-      await this.runContainer(packageId, service, [
-        '--name', this.containerName(packageId, service.id, serviceCount), '--restart', 'unless-stopped',
-        ...CONTAINER_LOG_ARGS,
-        '--network', networkName, '--network-alias', service.id,
-        ...hostAliasArgs(service),
-        ...(service.public ? ['--publish', `127.0.0.1:${service.loopbackPort}:${service.internalPort}`] : []),
-        '--label', `mos.package=${packageId}`,
-        '--label', `mos.service=${service.id}`,
-        '--label', `mos.package-version=${packageVersion}`,
-        '--label', `mos.package-digest=${packageDigest}`,
-        '--label', `mos.source-revision=${sourceRevision}`,
-        ...this.platformRevisionLabelArgs(),
-        ...Object.entries(service.environment || {}).sort(([left], [right]) => left.localeCompare(right)).flatMap(([key, value]) => ['--env', `${key}=${value}`]),
-        ...mounts.get(service.id),
-        service.imageTag,
-      ]).catch((error) => {
+      await this.runContainer(packageId, service, this.containerArgs({ mounts, networkName, packageDigest, packageId, packageVersion, service, serviceCount, sourceRevision })).catch((error) => {
         throw error instanceof AppApplyError ? error : new AppApplyError('run', describeFailure(error, `docker run for service "${service.id}"`));
       });
     }
@@ -1300,24 +1317,7 @@ class SystemAppAdapter {
       await this.ensureAppVolumes({ instanceId, packageId, services });
       for (const service of services) {
         activity = `docker run for service "${service.id}"`;
-        const containerName = this.containerName(packageId, service.id, serviceCount);
-        await this.runContainer(packageId, service, [
-          '--name', containerName,
-          '--restart', 'unless-stopped',
-          ...CONTAINER_LOG_ARGS,
-          '--network', networkName, '--network-alias', service.id,
-          ...hostAliasArgs(service),
-          ...(service.public ? ['--publish', `127.0.0.1:${service.loopbackPort}:${service.internalPort}`] : []),
-          '--label', `mos.package=${packageId}`,
-          '--label', `mos.service=${service.id}`,
-          '--label', `mos.package-version=${packageVersion}`,
-          '--label', `mos.package-digest=${packageDigest}`,
-          '--label', `mos.source-revision=${sourceRevision}`,
-          ...this.platformRevisionLabelArgs(),
-          ...Object.entries(service.environment || {}).sort(([left], [right]) => left.localeCompare(right)).flatMap(([key, value]) => ['--env', `${key}=${value}`]),
-          ...mounts.get(service.id),
-          service.imageTag,
-        ]);
+        await this.runContainer(packageId, service, this.containerArgs({ mounts, networkName, packageDigest, packageId, packageVersion, service, serviceCount, sourceRevision }));
       }
 
       stage = 'health';
@@ -1525,9 +1525,7 @@ class SystemAppAdapter {
 
   async removePackageContainers({ packageId, serviceCount = 1, serviceIds = [] }) {
     const ids = serviceIds.length ? serviceIds : [packageId];
-    for (const serviceId of ids) {
-      await this.execute(this.dockerBinary, ['rm', '-f', this.containerName(packageId, serviceId, serviceCount)], { timeoutMs: 30000 }).catch(() => {});
-    }
+    await this.removeContainers(ids.map((serviceId) => this.containerName(packageId, serviceId, serviceCount)));
     if (serviceCount > 1 || serviceIds.length > 1) {
       await this.execute(this.dockerBinary, ['network', 'rm', this.networkName(packageId)], { timeoutMs: 30000 }).catch(() => {});
     }
@@ -1541,9 +1539,15 @@ class SystemAppAdapter {
   }
 
   async removePackageRuntime(packageId) {
-    const containers = await this.dockerIdsLabeled('container', packageId);
-    if (containers.length) await this.execute(this.dockerBinary, ['rm', '-f', ...containers], { timeoutMs: 30000 }).catch(() => {});
+    await this.removeContainers(await this.dockerIdsLabeled('container', packageId));
     await this.removePackageNetwork(packageId);
+  }
+
+  // Stopped before removed, so each service gets its grace: `rm -f` alone kills at once.
+  async removeContainers(containers) {
+    if (!containers.length) return;
+    await this.execute(this.dockerBinary, ['stop', ...containers], { timeoutMs: STOP_TIMEOUT_MS }).catch(() => {});
+    await this.execute(this.dockerBinary, ['rm', '-f', ...containers], { timeoutMs: 30000 }).catch(() => {});
   }
 
   async stopAppService({ packageId }) {

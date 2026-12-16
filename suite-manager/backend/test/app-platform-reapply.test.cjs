@@ -227,7 +227,7 @@ test('the Updates screen reads the apps coming back from the update service', as
 function attentionFor(service, store) {
   return new AttentionService({
     aiConnections: { aiStore: { levelFor: () => 'off', listClients: () => [] }, catalog: { sources: () => [], tokenOf: () => null } },
-    appPackages: { containersDown: async () => () => false, lastPlatformReapply: service.lastPlatformReapply },
+    appPackages: { runtimeStates: async () => () => 'running', lastPlatformReapply: service.lastPlatformReapply },
     backupAgent: { status: async () => null },
     chatGptTunnel: { status: async () => null },
     installJobs: { get: () => null },

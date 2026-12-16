@@ -89,7 +89,7 @@ function healthFailed(app: AppPackageSummary) {
 // agent's own message says what broke and stays in the panel below with the
 // code; this is the half a person who did not build MOS can act on.
 const FAILURE_COPY: Record<string, { detail: string; title: string }> = {
-  APP_AGENT_TIMEOUT: { detail: 'Heavy apps can need around ten minutes the first time they start, so try again before assuming it is broken.', title: 'This app took too long to start' },
+  APP_AGENT_TIMEOUT: { detail: 'The part of MOS that starts apps stopped answering. Restarting the server usually clears this.', title: 'MOS lost touch with its own app service' },
   APP_AGENT_UNAVAILABLE: { detail: 'The part of MOS that starts apps is not responding. Restarting the server usually clears this.', title: 'MOS could not reach its own app service' },
   APP_BUILD_FAILED: { detail: 'This is most often the server running out of disk space, or a download that failed part way.', title: 'This app could not be prepared' },
   APP_CADDY_RELOAD_FAILED: { detail: 'The app itself is running, and other apps are unaffected. Trying again usually publishes the address.', title: 'This app is running but has no web address' },
@@ -221,6 +221,7 @@ export function statusFor(app: AppPackageSummary, { paused = false } = {}) {
   if (app.instance?.awaitingAccount) return { className: 'is-attention', label: 'Choose your sign-in', tone: 'warning' };
   if (runtimeApplied(app) && paused) return { className: 'is-progress', label: 'Paused', tone: 'info' };
   if (runtimeApplied(app) && app.containersDown) return { className: 'is-attention', label: 'Not running', tone: 'error' };
+  if (runtimeApplied(app) && app.starting) return { className: 'is-progress', label: 'Starting', tone: 'info' };
   if (runtimeApplied(app)) return { className: 'is-ready', label: 'Running', tone: 'success' };
   if (installIncomplete(app)) return { className: 'is-attention', label: 'Install incomplete', tone: 'warning' };
   return { className: 'is-available', label: 'Available', tone: 'info' };

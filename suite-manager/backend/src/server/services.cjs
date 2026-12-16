@@ -5,6 +5,7 @@ const { PUBLIC_CLOUD_FRONT_DOORS, hostingTrack } = require('../../../../infrastr
 const { AiConnectionsService, mcpUrlOf } = require('../ai/ai-connections-service.cjs');
 const { ChatGptTunnel } = require('../ai/chatgpt-tunnel.cjs');
 const { AiGateway } = require('../ai/ai-gateway.cjs');
+const { ToolListStreams } = require('../ai/tool-list-streams.cjs');
 const { AiServiceStore } = require('../ai/ai-service-store.cjs');
 const { AiServices } = require('../ai/ai-services.cjs');
 const { AiStore } = require('../ai/ai-store.cjs');
@@ -225,6 +226,7 @@ function createServices({
     secretDir: appPackages.secretDir,
     store: setup.store,
   });
+  const toolListStreams = new ToolListStreams();
   const aiConnections = new AiConnectionsService({
     appAssistants,
     appTokens: { issue: (packageId) => appPackages.issueAiToken(packageId), revoke: (packageId, token) => appPackages.revokeAiToken(packageId, token) },
@@ -245,12 +247,13 @@ function createServices({
       secretDir: appPackages.secretDir,
       store: setup.store,
     }),
+    onToolsChanged: (clientId) => toolListStreams.announce(clientId),
     restartApp,
     secretDir: appPackages.secretDir,
     store: setup.store,
     suiteAddress,
   });
-  const aiGateway = new AiGateway({ connections: aiConnections });
+  const aiGateway = new AiGateway({ connections: aiConnections, streams: toolListStreams });
   const chatGptTunnel = new ChatGptTunnel({
     aiConnections,
     appAgent,

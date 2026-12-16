@@ -15,8 +15,9 @@ export function projectionApplied(app, kind) {
   return Boolean(projection?.appliedDigest && projection.appliedDigest === projection.digest && projection.status === 'applied');
 }
 
+// Running as the Apps screen says it: applied, its containers up, and answering since they started.
 export function appRunning(app) {
-  return Boolean(app.instance && runtimeKinds.every((kind) => projectionApplied(app, kind)));
+  return Boolean(app.instance && runtimeKinds.every((kind) => projectionApplied(app, kind)) && !app.containersDown && !app.starting);
 }
 
 export function isInstalled(app) {

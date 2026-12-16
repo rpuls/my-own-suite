@@ -88,11 +88,54 @@ function fakeHost(blockdevices, { busy = [], refuse = () => null } = {}) {
   return { calls, execute, executeCapture, mounts };
 }
 
-async function storageFor(host) {
+async function storageFor(host, { imageFiles = {} } = {}) {
   const root = await fsp.mkdtemp(path.join(os.tmpdir(), 'mos-storage-'));
-  const storage = new AppStorage({ bootId: BOOT, registryPath: path.join(root, 'storage.json'), execute: host.execute, executeCapture: host.executeCapture, mountRoot: path.join(root, 'media') });
+  const sysBlockRoot = path.join(root, 'sys');
+  for (const [name, file] of Object.entries(imageFiles)) {
+    fs.mkdirSync(path.join(sysBlockRoot, name, 'loop'), { recursive: true });
+    fs.writeFileSync(path.join(sysBlockRoot, name, 'loop', 'backing_file'), `${file}\n`);
+  }
+  const storage = new AppStorage({ bootId: BOOT, registryPath: path.join(root, 'storage.json'), execute: host.execute, executeCapture: host.executeCapture, mountRoot: path.join(root, 'media'), sysBlockRoot });
   return { root, storage };
 }
+
+const COPY_DRIVE = { ...USB_DRIVE, children: USB_DRIVE.children.map((part) => ({ ...part, name: 'sdd1', path: '/dev/sdd1' })), model: 'Bigger copy', name: 'sdd' };
+
+test('two drives plugged in with one filesystem ID are one entry that neither opens, and say why', async () => {
+  const host = fakeHost([USB_DRIVE, COPY_DRIVE]);
+  const { storage } = await storageFor(host);
+  const listed = (await storage.drives()).filter((drive) => drive.id === '1A2B-3C4D');
+  assert.equal(listed.length, 1);
+  assert.equal(listed[0].state, 'failed');
+  assert.equal(listed[0].usable, false);
+  assert.match(listed[0].reason, /look identical .* Unplug the one MOS should not use/u);
+  await assert.rejects(storage.prepareFolders('jellyfin', [{ drive: '1A2B-3C4D', name: 'Movies', path: '/media/movies' }]), /look identical/u);
+  assert.deepEqual(host.calls, []);
+  assert.equal(storage.registry.read().drives['1A2B-3C4D'], undefined, 'a copy plugged in is not a problem with the drive');
+});
+
+test('a copy plugged in beside a drive MOS has open leaves that drive open and in use', async () => {
+  const host = fakeHost([USB_DRIVE]);
+  const { storage } = await storageFor(host);
+  await storage.open('1A2B-3C4D');
+  const withCopy = fakeHost([COPY_DRIVE, USB_DRIVE]);
+  withCopy.mounts.set(...host.mounts.entries().next().value);
+  const sameStorage = new AppStorage({ bootId: BOOT, registryPath: storage.registry.registryPath, execute: withCopy.execute, executeCapture: withCopy.executeCapture, mountRoot: storage.mountRoot, sysBlockRoot: storage.sysBlockRoot });
+  const [listed] = (await sameStorage.drives()).filter((drive) => drive.id === '1A2B-3C4D');
+  assert.deepEqual([listed.devicePath, listed.state], ['/dev/sdb1', 'ready']);
+  await sameStorage.attach('1A2B-3C4D');
+  assert.deepEqual(withCopy.calls, []);
+});
+
+test('a disk image whose file was replaced is a pulled drive, so its replacement is the only one', async () => {
+  const image = (name) => ({ fstype: 'exfat', label: 'LABDRIVE', mountpoints: [null], name, path: `/dev/${name}`, size: 2_147_483_648, type: 'loop', uuid: 'ABCD-0001' });
+  const host = fakeHost([image('loop0'), image('loop1')]);
+  const { storage } = await storageFor(host, { imageFiles: { loop0: '/var/lib/lab/drive.img (deleted)', loop1: '/var/lib/lab/drive.img' } });
+  const listed = (await storage.drives()).filter((drive) => drive.id === 'ABCD-0001');
+  assert.deepEqual(listed.map((drive) => [drive.devicePath, drive.state]), [['/dev/loop1', 'available']]);
+  await storage.attach('ABCD-0001');
+  assert.equal(host.calls.find((call) => call[0] === 'mount').at(-2), '/dev/loop1');
+});
 
 test('preparing folders mounts the drive with MOS options, creates them on it, flushes it, and claims it', async () => {
   const host = fakeHost([USB_DRIVE]);

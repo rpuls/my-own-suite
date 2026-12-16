@@ -21,12 +21,13 @@ function catalogRoutes({ appPackages, appUrls, catalogService, externalSourceSer
       path: '/apps/packages',
       signIn: REVIEW,
       handler: async ({ response }) => {
-        const [host, down] = await Promise.all([appPackages.hostFacts(), appPackages.containersDown()]);
+        const [host, runtime] = await Promise.all([appPackages.hostFacts(), appPackages.runtimeStates()]);
         jsonResponse(response, 200, {
           catalog: catalogService.status(),
           packages: appPackages.listPackages(host).map((app) => ({
             ...withPublicUrl(app),
-            containersDown: Boolean(down && app.instance?.status === 'installed' && down(app.id)),
+            containersDown: Boolean(runtime && app.instance?.status === 'installed' && runtime(app.id) === 'down'),
+            starting: Boolean(runtime && app.instance?.status === 'installed' && runtime(app.id) === 'starting'),
             installJob: installJobs.get(app.id),
             updateJob: updateJobs.get(app.id),
           })),
@@ -270,7 +271,7 @@ function packageRoutes({ aiConnections, appPackages, appUrls, homepageConfig, in
       pattern: packageRoute('uninstall'),
       signIn: 'Sign in to uninstall app packages.',
       handler: async ({ params: [packageId], response }) => {
-        const uninstalled = await appPackages.uninstallPackage(packageId, homepageConfig);
+        const uninstalled = await appPackages.uninstallPackage(packageId, homepageConfig, { publicUrlFor: appUrls.publicUrls() });
         oidcClients.revoke(packageId);
         installJobs.forget(packageId);
         updateJobs.forget(packageId);

@@ -1182,7 +1182,7 @@ test('updating an integration consumer keeps its integration env and reconciles 
     slotId: 'documentEditor',
   });
   const seafile = store.getAppInstanceByPackageId('seafile');
-  const envReference = '${config.integrationDocumentEditorOnlyofficeApijsUrl}';
+  const envReference = '${integration.documentEditorOnlyofficeApijsUrl}';
   const composeEnv = () => service.renderedProjections(store.getAppInstanceByPackageId('seafile')).find((projection) => projection.kind === 'compose')
     .content.services.find((item) => item.id === 'seafile').environment;
   assert.equal(composeEnv().ONLYOFFICE_APIJS_URL, envReference);
@@ -1200,8 +1200,8 @@ test('updating an integration consumer keeps its integration env and reconciles 
   const activatedEnv = activate.candidate.compose.services.find((item) => item.id === 'seafile').environment;
   assert.match(String(activatedEnv.ONLYOFFICE_APIJS_URL), /onlyoffice\.example\.test/u);
   assert.equal(activatedEnv.ONLYOFFICE_FORCE_SAVE, 'true');
-  // The render still holds the env as config references, so any later restart
-  // applies it.
+  // The render still holds the env as a reference to the connection, so any
+  // later restart reads it from the provider again.
   assert.equal(composeEnv().ONLYOFFICE_APIJS_URL, envReference);
   // The relationship was reconciled after the commit against the new runtime,
   // not before it against the old one.
@@ -2642,10 +2642,9 @@ test('a server on a branch track installs an added-source package that names the
   staging.close();
 });
 
-// A connection resolves what the consumer imports from its provider into config
-// rows at connect time, so a move has to resolve them again or the consumer keeps
-// the provider's old address (seen on the lab: Seafile loading ONLYOFFICE's editor
-// from the pre-move host after DNS-01, blocked as mixed content).
+// What a consumer imports from its provider is read on every apply, so a move
+// hands it the provider's new address (seen on the lab before: Seafile loading
+// ONLYOFFICE's editor from the pre-move host after DNS-01, blocked as mixed content).
 test('moving the suite re-resolves what a connected app imports from its provider', async () => {
   const applies = [];
   let connects = 0;
@@ -2673,9 +2672,6 @@ test('moving the suite re-resolves what a connected app imports from its provide
     slotId: 'documentEditor',
   });
   const editorUrl = (input) => input.compose.services.find((item) => item.id === 'seafile').environment.ONLYOFFICE_APIJS_URL;
-  const seafile = store.getAppInstanceByPackageId('seafile');
-  const jwtRow = () => store.getAppConfig(seafile.id).find((row) => row.key === 'integrationDocumentEditorOnlyofficeJwtSecret');
-  const jwtBefore = jwtRow();
   assert.equal(editorUrl(applies.at(-1)), 'https://onlyoffice.example.test/web-apps/apps/api/documents/api.js');
 
   const moved = {
@@ -2687,11 +2683,48 @@ test('moving the suite re-resolves what a connected app imports from its provide
   const seafileApply = applies.filter((input) => input.packageId === 'seafile').at(-1);
   assert.equal(seafileApply.publicUrl, 'https://seafile.moved.test/');
   assert.equal(editorUrl(seafileApply), 'https://onlyoffice.moved.test/web-apps/apps/api/documents/api.js');
-  assert.equal(jwtRow().secretRef, jwtBefore.secretRef);
   // Re-applying recreated both apps' containers, so the pair is joined again.
   assert.equal(connects, 2);
   assert.deepEqual(result.integrations.map((item) => item.status), ['active']);
   assert.equal(store.getAppIntegrations()[0].status, 'active');
+  store.close();
+});
+
+// Torture test 2026-12-15: removing ONLYOFFICE left Seafile holding a copy of its
+// editor address and a reference to its JWT file, so Seafile kept serving a dead
+// editor and every later start failed on the deleted secret.
+test('uninstalling a provider re-applies its consumer without the connection, and the consumer keeps starting', async () => {
+  const applies = [];
+  const agent = {
+    async apply(input) { applies.push(input); return { status: 'applied', steps: [] }; },
+    async connectNetwork() { return { status: 'connected' }; },
+    async remove() { return { status: 'removed', steps: [] }; },
+    async snapshotPackage(input) { return snapshotResult(input); },
+    async status() { return agentStatus(); },
+  };
+  const homepageService = { async read() { return { content: '[]', revision: 'sha256:current' }; } };
+  const store = new SuiteManagerStore(await tempStateDir());
+  const service = new AppPackageService({ agent, appsDir: v2AppsDir, store });
+  await service.installPackage('seafile', { adminEmail: 'owner@example.test', adminPassword: 'not-a-real-secret' });
+  await service.installPackage('onlyoffice');
+  await service.applyPackageRuntime('seafile', requestContext().publicUrlFor('seafile'));
+  await service.applyPackageRuntime('onlyoffice', requestContext().publicUrlFor('onlyoffice'));
+  await service.connectPackages({ consumerPackageId: 'seafile', providerCapabilityId: 'documentEditor', providerPackageId: 'onlyoffice', requestContext: requestContext(), slotId: 'documentEditor' });
+  const seafileEnv = (input) => input.compose.services.find((item) => item.id === 'seafile').environment;
+  const connected = seafileEnv(applies.at(-1));
+  assert.equal(connected.ONLYOFFICE_APIJS_URL, 'https://onlyoffice.example.test/web-apps/apps/api/documents/api.js');
+  assert.ok(connected.ONLYOFFICE_JWT_SECRET);
+  const seafile = store.getAppInstanceByPackageId('seafile');
+  assert.equal(store.getAppConfig(seafile.id).some((row) => row.key.startsWith('integration')), false, 'nothing of the provider is copied into the consumer');
+
+  const uninstalled = await service.uninstallPackage('onlyoffice', homepageService, requestContext());
+
+  assert.deepEqual(uninstalled.consumers, [{ packageId: 'seafile', status: 'applied' }]);
+  const reapplied = seafileEnv(applies.at(-1));
+  assert.equal(applies.at(-1).packageId, 'seafile');
+  assert.equal(Object.keys(reapplied).some((name) => name.startsWith('ONLYOFFICE_')), false);
+  await service.restartPackageRuntime('seafile', requestContext());
+  assert.equal(applies.at(-1).packageId, 'seafile');
   store.close();
 });
 
@@ -2733,18 +2766,17 @@ async function retiringPasswordUpdate(root, agentChanges = {}) {
   });
   await service.installPackage('stirling-pdf', STIRLING_SETUP);
   const instance = store.getAppInstanceByPackageId('stirling-pdf');
-  store.upsertAppConfigRows({ at: new Date().toISOString(), rows: [{ instanceId: instance.id, key: 'integrationOfficeUrl', source: 'system', valueJson: '"kept"' }] });
   const secretFile = path.join(service.secretDir, instance.id, 'adminPassword.secret');
   const keys = () => store.getAppConfig(instance.id).map((row) => row.key).sort();
   const update = async () => service.stagePackageUpdate('stirling-pdf', { confirmationToken: (await service.preparePackageUpdate('stirling-pdf')).confirmationToken }, requestContext().publicUrlFor('stirling-pdf'));
   return { instance, keys, secretFile, service, store, update };
 }
 
-test('an update that retires a stored password deletes its config row and secret file and keeps integration values', async () => {
+test('an update that retires a stored password deletes its config row and secret file', async () => {
   const app = await retiringPasswordUpdate(await tempStateDir());
   assert.ok(fs.existsSync(app.secretFile));
   assert.equal((await app.update()).operation.status, 'succeeded');
-  assert.deepEqual(app.keys(), ['adminUsername', 'integrationOfficeUrl']);
+  assert.deepEqual(app.keys(), ['adminUsername']);
   assert.equal(fs.existsSync(app.secretFile), false);
   app.store.close();
 });
@@ -2766,7 +2798,7 @@ test('an update finished by startup recovery deletes the stored password it reti
   assert.ok(app.keys().includes('adminPassword'));
   const [recovery] = await app.service.recoverInterruptedUpdates();
   assert.equal(recovery.status, 'committed');
-  assert.deepEqual(app.keys(), ['adminUsername', 'integrationOfficeUrl']);
+  assert.deepEqual(app.keys(), ['adminUsername']);
   assert.equal(fs.existsSync(app.secretFile), false);
   app.store.close();
 });

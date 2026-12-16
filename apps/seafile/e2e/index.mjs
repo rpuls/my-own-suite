@@ -230,7 +230,8 @@ export default {
     const page = await freshPage();
     await page.goto(new URL('/accounts/login/', url).toString());
     await step('sign in with My Own Suite', async () => {
-      await page.locator('a[href*="/oauth/login"]').first().click();
+      // Seahub's sign-on is a button by id; its label is Seahub's own and may change.
+      await page.locator('#sso').click();
       await signInToSuite(page);
     });
     await closeWelcome(page);

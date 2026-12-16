@@ -81,7 +81,7 @@ function reviewStateOf(tool, pins) {
 }
 
 class AiConnectionsService {
-  constructor({ aiStore, appAssistants = null, appTokens = null, appUrlOf = () => null, catalog, fetchImpl = fetch, now = () => new Date(), restartApp = async () => {}, secretDir, store = null, suiteAddress }) {
+  constructor({ aiStore, appAssistants = null, appTokens = null, appUrlOf = () => null, catalog, fetchImpl = fetch, now = () => new Date(), onToolsChanged = () => {}, restartApp = async () => {}, secretDir, store = null, suiteAddress }) {
     this.aiStore = aiStore;
     this.appAssistants = appAssistants;
     this.appTokens = appTokens;
@@ -89,6 +89,7 @@ class AiConnectionsService {
     this.catalog = catalog;
     this.fetchImpl = fetchImpl;
     this.now = now;
+    this.onToolsChanged = onToolsChanged;
     this.restartApp = restartApp;
     this.secretDir = secretDir;
     this.store = store;
@@ -223,6 +224,7 @@ class AiConnectionsService {
     }
     if (enabled !== undefined && typeof enabled !== 'boolean') throw new AiConnectionsError('AI_CLIENT_INVALID', 'Turn the assistant on or off.');
     if (!this.aiStore.updateClient(clientId, { defaultLevel, enabled, name: trimmed })) throw this.unknownClient();
+    this.onToolsChanged(clientId);
     if (isApp && enabled !== undefined && enabled !== current.enabled) await this.restartInstalledApp(current.instanceId);
   }
 
@@ -273,6 +275,7 @@ class AiConnectionsService {
     if (!LEVELS.includes(level)) throw this.invalidLevel();
     if (!this.catalog.source(sourceId)) throw new AiConnectionsError('AI_SOURCE_NOT_FOUND', 'That app does not offer tools to an AI.', 404);
     this.aiStore.setLevel({ at: this.at(), clientId, level, source: sourceId });
+    this.onToolsChanged(clientId);
   }
 
   async setException(clientId, toolName, exception) {
@@ -284,6 +287,7 @@ class AiConnectionsService {
       if (!OFFERABLE_KINDS.has(found.tool.kind)) throw new AiConnectionsError('AI_TOOL_NOT_OFFERED', 'This tool is never offered to an AI.', 409);
     }
     this.aiStore.setException({ at: this.at(), clientId, exception, tool: String(toolName) });
+    this.onToolsChanged(clientId);
   }
 
   resetExceptions(clientId, sourceId) {
@@ -291,12 +295,14 @@ class AiConnectionsService {
     const source = this.catalog.source(sourceId);
     if (!source) throw new AiConnectionsError('AI_SOURCE_NOT_FOUND', 'That app does not offer tools to an AI.', 404);
     this.aiStore.clearExceptions({ clientId, toolPrefix: source.prefix });
+    this.onToolsChanged(clientId);
   }
 
   async acceptTool(toolName) {
     const found = await this.catalog.find(String(toolName));
     if (!found?.tool) throw new AiConnectionsError('AI_TOOL_NOT_FOUND', 'That tool is not offered right now.', 404);
     this.aiStore.pin({ at: this.at(), hash: found.tool.hash, tool: found.tool.name });
+    this.onToolsChanged();
   }
 
   // Only an app with its own sign-in takes a token; one MOS holds the key for is never overwritten.
@@ -317,7 +323,13 @@ class AiConnectionsService {
       if (verdict) throw new AiConnectionsError('AI_TOKEN_REJECTED', verdict);
     }
     writeSecretFile(this.secretDir, source.instance.id, APP_TOKEN_KEY, token);
-    this.catalog.forget(source.id);
+    this.sourceChanged(source.id);
+  }
+
+  // An app's token decides which of its tools MOS can reach, for every assistant.
+  sourceChanged(sourceId) {
+    this.catalog.forget(sourceId);
+    this.onToolsChanged();
   }
 
   async verifyToken(source, token) {
@@ -347,7 +359,7 @@ class AiConnectionsService {
     if (!source.running) throw new AiConnectionsError('AI_SOURCE_NOT_RUNNING', `${source.name} is not running right now.`, 409);
     const { token } = await this.appTokens.issue(source.id);
     writeSecretFile(this.secretDir, source.instance.id, APP_TOKEN_KEY, token);
-    this.catalog.forget(source.id);
+    this.sourceChanged(source.id);
   }
 
   // Revoked in the app first, so the token dies there and not only in MOS. A revoke that
@@ -357,7 +369,7 @@ class AiConnectionsService {
     const token = this.catalog.ownerTokenOf(source);
     if (source.mcp.issuer && token) await this.appTokens.revoke(source.id, token).catch(() => undefined);
     fs.rmSync(this.catalog.ownerTokenPath(source), { force: true });
-    this.catalog.forget(source.id);
+    this.sourceChanged(source.id);
   }
 
   // ---- the gateway's side ----
@@ -477,7 +489,7 @@ class AiConnectionsService {
       const result = await callMcp({ appToken, fetchImpl: this.fetchImpl, method: 'tools/call', params: { arguments: args, name: tool.upstreamName }, token, url: source.url });
       if (appToken && result?._meta?.[SIGN_IN_META] === 'refused') {
         fs.rmSync(this.catalog.ownerTokenPath(source), { force: true });
-        this.catalog.forget(source.id);
+        this.sourceChanged(source.id);
         return { outcome: 'failed', result: textResult(`${source.name} no longer accepts the token My Own Suite had. The owner can let it in again in My Own Suite, on the ${source.name} page under Apps.`, true) };
       }
       return { outcome: result?.isError ? 'tool-error' : 'ok', result: untrustedResult(source.name, result) };

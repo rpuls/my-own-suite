@@ -74,6 +74,15 @@ const readingAiService = (apps, catalog) => apps.filter((id) => catalog.find((it
 const withAccount = (apps, catalog) => apps.filter((id) => catalog.find((item) => item.id === id)?.hasAccount);
 const signingInWithSuite = (apps, catalog) => apps.filter((id) => catalog.find((item) => item.id === id)?.signsInWithSuite);
 
+// Each provider among the apps is uninstalled and installed again, and every app
+// it fed must still stop and start in between, without it.
+function providerRemovals(apps, catalog) {
+  const byId = new Map(catalog.map((item) => [item.id, item]));
+  const fed = (provider) => apps.filter((id) => id !== provider && byId.has(id) && feeds(byId.get(provider), byId.get(id)));
+  return apps.filter((id) => byId.has(id) && fed(id).length > 0)
+    .flatMap((provider) => [`uninstall:${provider}`, `absent:${provider}`, ...each('lifecycle', fed(provider)), `install:${provider}`, 'connect']);
+}
+
 function installTogether(group) {
   return [...each('install', group), ...(group.length > 1 ? ['connect'] : []), ...each('app', group)];
 }
@@ -157,7 +166,7 @@ export const NAMED_PATHS = {
         ...plain.map((id) => `app:${id}`),
         'dns01',
         ...secure.map((id) => `install:${id}`),
-        'connect', 'marketing',
+        'connect', ...providerRemovals(apps, catalog), 'marketing',
         ...plain.map((id) => `verify:${id}`),
         ...each('password', withAccount(plain, catalog)),
         ...secure.map((id) => `app:${id}`),

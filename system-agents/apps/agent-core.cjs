@@ -563,7 +563,8 @@ class AppAgentCore {
   }
 
   async containerStates() {
-    return { packages: await this.adapter.containerStates() };
+    const { startedAt, states } = await this.adapter.containerStates();
+    return { packages: states, startedAt };
   }
 
   async storageUsage() {

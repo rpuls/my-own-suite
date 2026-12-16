@@ -4,6 +4,73 @@ This file records architectural decisions that should survive beyond a single is
 
 For documentation ownership rules, see [docs/README.md](./README.md).
 
+## 2026-12-16: MOS Tells An Assistant When Its Tools Change, Through MCP's Own Notification
+
+Decision: the AI gateway declares `tools.listChanged` and accepts Streamable HTTP's GET, an event stream each assistant may hold open. When the owner changes what an assistant may use (a level, its default, its switch, an exception, an accepted tool, an app's token), MOS sends `notifications/tools/list_changed` on that assistant's streams, or on every stream when an app's own tools change. The streams live in memory only.
+
+Reason: lowering a level already took effect at once, because every call is decided again, but an assistant lists its tools once and so never saw a raised level until it restarted. Restarting an app assistant on every level change would interrupt its conversations and would not help an assistant outside MOS; the protocol already has the message for this, and Hermes acts on it.
+
+Consequences:
+
+- **An assistant that does not hold the stream still sees new tools only when it lists again**, as before.
+- **Installing or removing an app does not announce yet**; its tools reach assistants at their next listing.
+
+## 2026-12-16: Every App Container Is Stopped With A 30-Second Grace, Never Killed
+
+Decision: the app agent creates every container with `--stop-timeout 30` and removes a container only after `docker stop`, so each service gets SIGTERM (or its image's own stop signal) and 30 seconds to close its files on every apply, update, uninstall, drive eject and server shutdown. The grace is one platform value, not a manifest field.
+
+Reason: removal used `docker rm -f`, which kills at once, so every re-apply after a platform update cut off each app's database mid-write and left it to crash recovery. A per-package grace would be a manifest contract amendment for a need no package has shown; one generous value serves every app, and an app that ignores the signal costs only those seconds.
+
+Consequences:
+
+- **Stopping or re-applying an app that ignores its stop signal takes up to 30 seconds longer.** It is still killed then.
+- **Containers created by an earlier release keep Docker's 10 seconds** until their app is next applied, which the re-apply after this update does.
+
+## 2026-12-16: A Drive Is One Filesystem ID, And Two Devices Sharing One Open Neither
+
+Decision: MOS keeps a drive by its filesystem ID, so Storage and every picker list one entry per ID. When two plugged-in devices share an ID, as a drive and a copy of it do, the device MOS already has open stays the drive; with neither open, MOS opens neither and the entry says to unplug the one it should not use. A loop device whose image file was replaced counts as pulled: its medium is gone, as a pulled USB disk's is when the kernel deletes the device.
+
+Reason: choosing by a rule (larger, newer, first listed) would sometimes open the copy and hand apps the wrong files without a word, while refusing a drive already in use would take files away from running apps for a copy the owner may only be reading.
+
+Consequences:
+
+- **A copy made with a cloning tool is not a second drive.** The owner unplugs one, or gives the copy a new filesystem ID on another computer.
+- **The drive drills' replug is honest again:** the stale loop device a pull leaves behind is no longer offered, as a real pull leaves none.
+
+## 2026-12-16: The App Agent Owns The Deadline Of Every Change It Makes
+
+Decision: Suite Manager sets no time limit on an app agent call that changes something (apply, update build, activate and rollback, drive and file operations, snapshots, stop, remove). It waits until the agent answers, or until the agent's socket closes because the agent stopped. Every step the agent takes is bounded on its own side (a build 15 minutes, a base image download 40 minutes, a health wait 15 minutes, any other command 2 minutes unless set), so the agent always answers. Reads the screens wait on (status, storage inventory, container states, a health probe, a share test) keep a 3-minute limit, because there a stuck agent must not freeze a page.
+
+Reason: Suite Manager's limits were guessed sums of the agent's (45 minutes was three 15-minute builds), and no sum holds once the number of services and downloads varies. When Suite Manager hung up first the agent carried on, and the app was left with containers running and its record unapplied. Raising the numbers only moved the edge.
+
+Consequences:
+
+- **A bug that made the agent never answer would leave the operation waiting** instead of failing; the install and update jobs keep showing their step, and restarting the agent fails the call.
+- **`APP_AGENT_TIMEOUT` now means a read the agent did not answer**, and the Apps screen says MOS lost touch with its own app service.
+
+## 2026-12-16: Running Means The App Answered Its Health Check Since Its Containers Last Started
+
+Decision: An installed app is Running only when its containers are up and it has answered its package's health check since they last started. Between the two it is Starting. Suite Manager asks the agent for each app's container start time, checks an app once per start in the background, and holds the answers in memory keyed by that start time, so nothing is stored and a restart makes the app prove itself again. A check that answers within a second is waited for, so a healthy app never flickers to Starting.
+
+Reason: The torture test of 2026-12-15 found Actual Budget, Seafile and Navidrome called Running while they could not yet be used. After a reboot Docker starts the containers by itself and MOS never looked further than their state.
+
+Consequences:
+
+- **Running is only as deep as the package's health check.** A package whose health URL answers before the app is usable (seen on 2026-12-15 for Actual Budget, Seafile and Navidrome) is still called Running early; the cure is a deeper health URL in that package, which is a package release.
+- **The E2E harness reads the same state**: `appRunning` requires it, and `verify` waits for it before opening an app.
+
+## 2026-12-16: A Connection's Values Are Read From Its Provider On Every Apply, And Removing A Provider Re-Applies Its Consumers
+
+Decision: A connection between two apps is one record: the relationship row (provider, consumer, slot). What the consumer receives through it, the provider's address and the secrets its export names, is never stored with the consumer. The rendered compose carries `${integration.<slot><Variable>}` references, a projection-only namespace like `${ownerEnv.*}`, and every apply resolves them from the provider as it is then. A connection whose provider is gone contributes nothing, so its variables are left out. Uninstalling a provider re-applies each app it fed straight away, and that never fails the uninstall.
+
+Reason: On 2026-12-15 uninstalling ONLYOFFICE left Seafile running against an editor that was gone, and the next start of Seafile failed for good: connecting had copied ONLYOFFICE's address and a path to its JWT file into Seafile's own config rows, and uninstall deleted the file. Those rows were derived state stored as input (rule 10), so every way a provider can disappear (uninstall, a restore without it, a failed install) had to know to clean them up, and none did.
+
+Consequences:
+
+- **A move or a rotated provider secret needs no re-resolve step**: the next apply of the consumer reads the new values.
+- **Migration 32 drops the copies** (`source = 'system'`, keys starting `integration`) from every consumer, including those restored from an older backup.
+- **The E2E `@full` path uninstalls each provider among its apps**, stops and starts every app it fed, then installs and connects it again.
+
 ## 2026-12-15: A Move Closes The Name It Leaves, And A Page On That Name Is Told Before It Goes
 
 Decision: The web server serves the recorded address and the two doors, and nothing else. Moving the suite closes the name it leaves: the host gate refuses it once the new address is recorded, and the web server stops serving it at its next render, which for a domain is the move itself. There is no grace period and no redirect. This holds the same way for every kind of move (domain to domain, domain to Easy Door, an old Easy Door name to the live one); only the doors never close. Because a page on the closing name loses its server partway through the move by design, the server says so up front: the answer to the change, and the status while it runs, carry `closesThisAddress` for the name the request came in on. A page told that hands the owner over to Settings at the new name, and names the door in case the device cannot resolve the new name yet. It never polls the new name across origins and never waits on a timer.
