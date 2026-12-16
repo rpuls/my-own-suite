@@ -184,6 +184,9 @@ export function AppDetail({
   const [comparison, setComparison] = useState<UpdateComparison | null>(null);
   const [comparisonError, setComparisonError] = useState('');
   const [comparisonLoading, setComparisonLoading] = useState(false);
+  // A job's step list stays until it has shown every step, after the job itself has ended.
+  const [installStepsActive, setInstallStepsActive] = useState(false);
+  const [updateStepsActive, setUpdateStepsActive] = useState(false);
   const [updateInput, setUpdateInput] = useState<Record<string, string>>({});
   const [startingUpdate, setStartingUpdate] = useState(false);
   const [updateStartedAt, setUpdateStartedAt] = useState('');
@@ -250,11 +253,11 @@ export function AppDetail({
   }, [app.id, owner]);
 
   useEffect(() => {
-    if (dialogJob?.status !== 'succeeded') return;
+    if (dialogJob?.status !== 'succeeded' || updateStepsActive) return;
     setComparison(null);
     setUpdateInput({});
     setUpdateStartedAt('');
-  }, [dialogJob?.status]);
+  }, [dialogJob?.status, updateStepsActive]);
 
   async function prepareUpdate() {
     setComparisonLoading(true);
@@ -445,13 +448,13 @@ export function AppDetail({
 
         {driveNotice ? <Notice title={driveNotice.title} variant={driveNotice.variant}><p>{driveNotice.body} <a className="mos-link" href={STORAGE_SETTINGS_PATH} onClick={openStorageSettings}>{driveNotice.linkLabel}</a>.</p></Notice> : null}
 
-        <ProgressSteps error={failureOnRecord ? '' : installError} errorTitle="Install needs attention" steps={installSteps} />
+        <ProgressSteps error={failureOnRecord ? '' : installError} errorTitle="Install needs attention" onActive={setInstallStepsActive} steps={installing || installStepsActive || installError ? installSteps : []} />
         {app.installJob?.status === 'succeeded' && app.installJob.notice ? <Notice title="Its web address is not open yet" variant="warning">
           <p>{app.installJob.notice.message}</p>
           <AdvancedPanel facts={[{ label: 'Address check', value: app.installJob.notice.detail }]} reveal="technical-mode" />
         </Notice> : null}
         {/* An update left running when its dialog closed, or begun before a reload. */}
-        {!comparison && updateRunning ? <ProgressSteps error="" errorTitle="" steps={updateJobSteps(app.updateJob)} /> : null}
+        {!comparison && (updateRunning || updateStepsActive) ? <ProgressSteps error="" errorTitle="" onActive={setUpdateStepsActive} steps={updateJobSteps(app.updateJob)} /> : null}
 
         {!app.validation.valid ? <Notice title="This package cannot be installed yet" variant="warning"><ul>{app.validation.errors.map((item) => <li key={item}>{item}</li>)}</ul></Notice> : null}
         {app.packageErrors?.length ? <Notice title="This package cannot be installed" variant="warning">
@@ -772,7 +775,7 @@ export function AppDetail({
         {updateStorage ? <DriveChoice appName={app.name} backupsKnown={updateDrive.backupsKnown} busy={updating} drive={updateDrive.drive} entries={updateDrive.entries} names={updateDrive.names} onChange={updateDrive.setDrive} onReload={updateDrive.reload} storage={updateStorage} /> : null}
         {applyError ? <Notice title="The update did not finish" variant="warning"><p>{applyError}</p></Notice> : null}
         {dialogJob ? <>
-          <ProgressSteps error={dialogJob.error?.message || (dialogJob.status === 'failed' ? `Unable to update ${app.name}.` : '')} errorTitle="The update did not finish" steps={updateJobSteps(dialogJob)} />
+          <ProgressSteps error={dialogJob.error?.message || (dialogJob.status === 'failed' ? `Unable to update ${app.name}.` : '')} errorTitle="The update did not finish" onActive={setUpdateStepsActive} steps={updateJobSteps(dialogJob)} />
           {dialogJob.status === 'running' ? <p className="suite-meta">You can close this window. The update carries on, and its progress stays on this page.</p> : null}
         </> : null}
         <AdvancedPanel output={JSON.stringify(comparison, null, 2)} reveal="technical-mode" />

@@ -12,7 +12,7 @@ import { AppRow } from './AppCard';
 import { AppDetail } from './AppDetail';
 import { ExternalAppDetail, ExternalAppRow } from './ExternalApp';
 import { useStorage, useStorageChanges } from '../storage/model';
-import { catalogFacts, categoryLabel, hasHomepageContribution, installJobError, installJobSteps, isCompanionApp, primaryCategory, repoUrlFromQuery, withMinimumInstallStep } from './model';
+import { catalogFacts, categoryLabel, hasHomepageContribution, installJobError, installJobSteps, isCompanionApp, primaryCategory, repoUrlFromQuery } from './model';
 import type { AppPackageSummary, CatalogStatus, ExternalCard, ExternalResolveResponse, ExternalSourceCoordinates, InstallStep } from './types';
 
 export function AppsScreen({ owner }: { owner: Owner }) {
@@ -273,11 +273,9 @@ export function AppsScreen({ owner }: { owner: Owner }) {
       { detail: `${labels[action]} ${app.name}.`, id: 'runtime', label: labels[action], reason: 'apps', status: 'running' },
     ]);
     try {
-      await withMinimumInstallStep(async () =>
-        jsonResponse<{ instance: AppPackageSummary['instance'] }>(
-          await fetch(`/suite-manager/api/apps/packages/${encodeURIComponent(app.id)}/${action}`, { method: 'POST' }),
-          `Unable to ${labels[action].toLowerCase()} ${app.name}.`,
-        ),
+      await jsonResponse<{ instance: AppPackageSummary['instance'] }>(
+        await fetch(`/suite-manager/api/apps/packages/${encodeURIComponent(app.id)}/${action}`, { method: 'POST' }),
+        `Unable to ${labels[action].toLowerCase()} ${app.name}.`,
       );
       setInstallSteps((steps) => setStep(steps, 'runtime', 'complete'));
       await load();
@@ -300,14 +298,12 @@ export function AppsScreen({ owner }: { owner: Owner }) {
       { detail: `Connecting ${connection.provider.name}.`, id: 'runtime', label: 'Connecting apps', reason: 'apps', status: 'running' },
     ]);
     try {
-      await withMinimumInstallStep(async () =>
-        postJson<{ instance: AppPackageSummary['instance'] }>('/suite-manager/api/apps/integrations/connect', {
-          consumerPackageId: connection.consumerPackageId,
-          providerCapabilityId: connection.capabilityId,
-          providerPackageId: connection.provider.id,
-          slotId: connection.slotId,
-        }, 'Unable to connect these apps.'),
-      );
+      await postJson<{ instance: AppPackageSummary['instance'] }>('/suite-manager/api/apps/integrations/connect', {
+        consumerPackageId: connection.consumerPackageId,
+        providerCapabilityId: connection.capabilityId,
+        providerPackageId: connection.provider.id,
+        slotId: connection.slotId,
+      }, 'Unable to connect these apps.');
       setInstallSteps((steps) => setStep(steps, 'runtime', 'complete'));
       await load();
     } catch (caught) {
@@ -425,7 +421,7 @@ export function AppsScreen({ owner }: { owner: Owner }) {
       source={externalResolved.source}
     /> : null}
 
-    {selected ? <AppDetail app={selected} connectingId={connectingId} guideUpdating={guideUpdatingId === selected.id} installing={installingId === selected.id || connectingId.startsWith(`${selected.id}:`) || selected.installJob?.status === 'running'} installError={installError || installJobError(selected)} installSteps={installJobSteps(selected).length ? installJobSteps(selected) : installingId === selected.id || connectingId.startsWith(`${selected.id}:`) || installError ? installSteps : []} onClose={() => { setSelectedId(''); setInstallError(''); setInstallSteps([]); }} onConnect={(connection) => void connectPackages(connection)} onGuideStatus={(target, status) => void updateGuideStatus(target, status)} onInstall={(target, options) => void performInstall(target, options)} onLifecycle={(target, action) => void performLifecycle(target, action)} onSelect={(target) => { setSelectedId(target.id); setInstallError(''); setInstallSteps([]); }} onUpdated={() => load()} owner={owner} packages={packages} /> : null}
+    {selected ? <AppDetail app={selected} connectingId={connectingId} guideUpdating={guideUpdatingId === selected.id} installing={installingId === selected.id || connectingId.startsWith(`${selected.id}:`) || selected.installJob?.status === 'running'} installError={installError || installJobError(selected)} installSteps={installSteps.length ? installSteps : installJobSteps(selected)} onClose={() => { setSelectedId(''); setInstallError(''); setInstallSteps([]); }} onConnect={(connection) => void connectPackages(connection)} onGuideStatus={(target, status) => void updateGuideStatus(target, status)} onInstall={(target, options) => void performInstall(target, options)} onLifecycle={(target, action) => void performLifecycle(target, action)} onSelect={(target) => { setSelectedId(target.id); setInstallError(''); setInstallSteps([]); }} onUpdated={() => load()} owner={owner} packages={packages} /> : null}
   </section>;
 }
 

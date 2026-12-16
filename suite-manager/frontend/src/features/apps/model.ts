@@ -14,7 +14,6 @@ export function updateJobSteps(job: AppJob<UpdateStep> | null | undefined): Upda
   return job ? job.steps.map((step) => ({ ...UPDATE_STEPS.find((template) => template.id === step.id)!, seconds: step.seconds, status: step.status })) : [];
 }
 
-const INSTALL_STEP_MIN_MS = 1000;
 
 const CATEGORY_LABELS: Record<string, string> = {
   files: 'Files',
@@ -313,29 +312,13 @@ function defaultInstallSteps(showOnHomepage = true): InstallStep[] {
 // progress. A finished job has nothing left to show; a failed one keeps its steps.
 export function installJobSteps(app: AppPackageSummary): InstallStep[] {
   const job = app.installJob;
-  if (!job || job.status === 'succeeded') return [];
+  if (!job) return [];
   const templates = defaultInstallSteps(true);
   return job.steps.map((step) => ({ ...templates.find((template) => template.id === step.id)!, seconds: step.seconds, status: step.status }));
 }
 
 export function installJobError(app: AppPackageSummary) {
   return app.installJob?.status === 'failed' ? app.installJob.error?.message || `Unable to install ${app.name}.` : '';
-}
-
-function sleep(ms: number) {
-  return new Promise<void>((resolve) => {
-    window.setTimeout(resolve, ms);
-  });
-}
-
-export async function withMinimumInstallStep<T>(work: () => Promise<T>): Promise<T> {
-  const startedAt = Date.now();
-  try {
-    return await work();
-  } finally {
-    const remaining = INSTALL_STEP_MIN_MS - (Date.now() - startedAt);
-    if (remaining > 0) await sleep(remaining);
-  }
 }
 
 export function resolveGuideValue(app: AppPackageSummary, value: string) {
