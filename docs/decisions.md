@@ -4,6 +4,17 @@ This file records architectural decisions that should survive beyond a single is
 
 For documentation ownership rules, see [docs/README.md](./README.md).
 
+## 2026-12-16: Every App Container Is Stopped With A 30-Second Grace, Never Killed
+
+Decision: the app agent creates every container with `--stop-timeout 30` and removes a container only after `docker stop`, so each service gets SIGTERM (or its image's own stop signal) and 30 seconds to close its files on every apply, update, uninstall, drive eject and server shutdown. The grace is one platform value, not a manifest field.
+
+Reason: removal used `docker rm -f`, which kills at once, so every re-apply after a platform update cut off each app's database mid-write and left it to crash recovery. A per-package grace would be a manifest contract amendment for a need no package has shown; one generous value serves every app, and an app that ignores the signal costs only those seconds.
+
+Consequences:
+
+- **Stopping or re-applying an app that ignores its stop signal takes up to 30 seconds longer.** It is still killed then.
+- **Containers created by an earlier release keep Docker's 10 seconds** until their app is next applied, which the re-apply after this update does.
+
 ## 2026-12-16: A Drive Is One Filesystem ID, And Two Devices Sharing One Open Neither
 
 Decision: MOS keeps a drive by its filesystem ID, so Storage and every picker list one entry per ID. When two plugged-in devices share an ID, as a drive and a copy of it do, the device MOS already has open stays the drive; with neither open, MOS opens neither and the entry says to unplug the one it should not use. A loop device whose image file was replaced counts as pulled: its medium is gone, as a pulled USB disk's is when the kernel deletes the device.
