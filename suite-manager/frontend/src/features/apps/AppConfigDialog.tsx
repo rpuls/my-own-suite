@@ -27,7 +27,6 @@ import { DriveChoice, driveChoiceLabel, folderList, useDriveChoice } from './Dri
 import { rowLine } from '../storage/model';
 import { ProgressSteps, setStep, type ProgressStep } from '../../components/ProgressSteps';
 import { accountProblem, type AccountRules } from './model';
-import { AppSignIn } from './AppSignIn';
 import { SetAppPasswordDialog } from './SetAppPasswordDialog';
 import type { AppStorage } from './types';
 import type { Owner } from '../setup/types';
@@ -236,6 +235,7 @@ export function AppConfigDialog({
   packageId,
   running,
   service,
+  signsInWithSuite,
   storage,
   webAddress,
   webAddressKind,
@@ -265,6 +265,7 @@ export function AppConfigDialog({
   packageId: string;
   running: boolean;
   service: string;
+  signsInWithSuite: boolean;
   storage: AppStorage | null;
   webAddress: string;
   webAddressKind: 'web' | 'api';
@@ -600,7 +601,13 @@ export function AppConfigDialog({
       </Rows>
     </div> : null}
 
-    {running ? <AppSignIn appName={appName} busy={busy} packageId={packageId} /> : null}
+    {signsInWithSuite ? <div className="suite-app-config-group">
+      <Rows>
+        <Row help="Its own password keeps working, for its phone and TV apps." label="Sign in with My Own Suite">
+          {`You can sign in to ${appName} with your My Own Suite account.`}
+        </Row>
+      </Rows>
+    </div> : null}
 
     {choosesDrive && storage ? <div className="suite-app-config-group">
       <DriveChoice appName={appName} backupsKnown={backupsKnown} busy={busy} drive={drive} entries={storageEntries} names={names} onChange={setDrive} onReload={reloadStorage} storage={storage} />

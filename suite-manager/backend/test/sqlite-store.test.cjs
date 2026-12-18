@@ -66,7 +66,6 @@ test('fresh state creates the SQLite schema and records every migration', async 
     'app_instances',
     'app_integrations',
     'app_operations',
-    'app_sign_in',
     'app_sources',
     'homepage_checkpoints',
     'homepage_operations',
@@ -329,7 +328,29 @@ test('an existing version-one database receives the named HTTPS migration', asyn
     'app-applied-runtime',
     'ai-app-clients',
     'connection-values-derived',
+    'app-sign-in-derived',
   ]);
+  upgraded.close();
+});
+
+test('an owner\'s choice to turn an app\'s sign-in off or on is dropped, since the package now decides', async () => {
+  const stateDir = await tempStateDir();
+  const database = new DatabaseSync(path.join(stateDir, DATABASE_FILENAME));
+  database.exec('CREATE TABLE schema_migrations (version INTEGER PRIMARY KEY, name TEXT NOT NULL, applied_at TEXT NOT NULL) STRICT;');
+  for (const migration of MIGRATIONS.filter(({ version }) => version <= 32)) {
+    database.exec(migration.sql);
+    database.prepare('INSERT INTO schema_migrations (version, name, applied_at) VALUES (?, ?, ?)').run(migration.version, migration.name, '2026-12-01T00:00:00.000Z');
+  }
+  database.prepare(`
+    INSERT INTO app_instances (id, package_id, package_version, display_name_snapshot, category_snapshot, manifest_digest, status, enabled, created_at, updated_at)
+    VALUES ('instance-one', 'example-app', '0.1.0', 'Example App', 'tools', 'sha256:manifest', 'installed', 1, '2026-12-01T00:00:00.000Z', '2026-12-01T00:00:00.000Z')
+  `).run();
+  database.prepare("INSERT INTO app_sign_in (instance_id, enabled, updated_at) VALUES ('instance-one', 0, '2026-12-02T00:00:00.000Z')").run();
+  database.close();
+
+  const upgraded = new SuiteManagerStore(stateDir);
+  assert.equal(upgraded.database.prepare("SELECT 1 FROM sqlite_master WHERE name = 'app_sign_in'").get(), undefined);
+  assert.equal(upgraded.getAppInstanceByPackageId('example-app').id, 'instance-one');
   upgraded.close();
 });
 

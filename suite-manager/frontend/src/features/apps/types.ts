@@ -186,6 +186,7 @@ export type AppPackageSummary = {
   // Present when MOS creates the app's first administrator; the install form asks for its password.
   account?: { maxBytes: number | null; minLength: number; reset: boolean; usernameField: string | null; usernamePattern: string | null } | null;
   setup: { fieldCount: number; fields: SetupField[] };
+  signsInWithSuite?: boolean;
   storage: AppStorage | null;
   summary: string;
   // What this server lacks that the app needs, each with the reason to show.

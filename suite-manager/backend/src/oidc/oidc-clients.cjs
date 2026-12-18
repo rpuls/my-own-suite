@@ -1,10 +1,8 @@
 const crypto = require('node:crypto');
 const fs = require('node:fs');
 
-const { CodedError } = require('../../../../shared/coded-error.cjs');
 const { baseHostOf } = require('../../../../shared/suite-address.cjs');
 const { readSecretValue, secretFilePath, writeSecretFile } = require('../apps/app-package-internals.cjs');
-const { parseNamespacedPackageId } = require('../apps/package-contracts.cjs');
 
 const OIDC_PATH = '/oidc';
 const CLIENT_SECRET_KEY = 'oidc-client-secret';
@@ -40,7 +38,7 @@ function clientMetadata({ clientId, clientName, clientSecret, oidc, origins }) {
 }
 
 // One sign-in client per installed app whose package declares `oidc`, derived on
-// every lookup so an install, a toggle or a move of the address needs no restart.
+// every lookup so an install or a move of the address needs no restart.
 class OidcClients {
   constructor({ appPackages, easyDoorBase = () => null, forgetClient = () => {}, secretDir, store, subject, suiteAddress }) {
     this.appPackages = appPackages;
@@ -72,12 +70,9 @@ class OidcClients {
     }
   }
 
-  // External packages never gain the owner's identity by declaring it: the owner turns it on.
-  // A stopped app keeps the choice, so starting it renders its sign-in again; find() refuses it meanwhile.
+  // Whatever its source: the app learns only that the owner is its owner, and keeps its own password.
   enabled(instance, manifest = null) {
-    if (!instance || !this.declaredOidc(instance, manifest)) return false;
-    const chosen = this.store.getAppSignIn(instance.id);
-    return chosen === null ? !parseNamespacedPackageId(instance.packageId).namespaced : chosen;
+    return Boolean(instance && this.declaredOidc(instance, manifest));
   }
 
   clientSecretOf(instance) {
@@ -86,7 +81,7 @@ class OidcClients {
     return readSecretValue(this.secretDir, target);
   }
 
-  // An app whose sign-in is off, or that is stopped or gone, keeps no way back in:
+  // An app that is stopped or gone keeps no way back in:
   // no live grant or token, and a new secret next time. A reinstall reuses the client id.
   revoke(packageId) {
     this.forgetClient(packageId);
@@ -124,21 +119,6 @@ class OidcClients {
       ['issuer', issuer],
       ['subject', this.subject],
     ]);
-  }
-
-  statusOf(packageId) {
-    const instance = this.store.getAppInstanceByPackageId(packageId);
-    if (!instance || !this.declaredOidc(instance)) return { available: false, enabled: false, external: false };
-    return { available: true, enabled: this.enabled(instance), external: parseNamespacedPackageId(instance.packageId).namespaced };
-  }
-
-  choose(packageId, enabled, at = new Date().toISOString()) {
-    const instance = this.store.getAppInstanceByPackageId(packageId);
-    if (!instance || !this.declaredOidc(instance)) {
-      throw new CodedError('APP_SIGN_IN_UNSUPPORTED', 'This app cannot sign you in with My Own Suite.', { statusCode: 409 });
-    }
-    this.store.setAppSignIn({ at, enabled, instanceId: instance.id });
-    return this.statusOf(packageId);
   }
 }
 

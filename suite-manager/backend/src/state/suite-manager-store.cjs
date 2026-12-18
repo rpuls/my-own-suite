@@ -713,6 +713,12 @@ const MIGRATIONS = [
     sql: `DELETE FROM app_instance_config WHERE source = 'system' AND key LIKE 'integration%';`,
     version: 32,
   },
+  {
+    // Sign-in with MOS follows the package's oidc declaration; the owner's choice is gone.
+    name: 'app-sign-in-derived',
+    sql: 'DROP TABLE app_sign_in;',
+    version: 33,
+  },
 ];
 
 function assertNoForeignKeyViolations(database, migration) {
@@ -1354,19 +1360,6 @@ class SuiteManagerStore {
       value: row.valueJson === null || row.valueJson === undefined ? undefined : JSON.parse(row.valueJson),
       valueJson: undefined,
     }));
-  }
-
-  // null when the owner never chose, so the caller applies the package's default.
-  getAppSignIn(instanceId) {
-    const row = this.database.prepare('SELECT enabled FROM app_sign_in WHERE instance_id = ?').get(instanceId);
-    return row ? row.enabled === 1 : null;
-  }
-
-  setAppSignIn({ at, enabled, instanceId }) {
-    this.database.prepare(`
-      INSERT INTO app_sign_in (instance_id, enabled, updated_at) VALUES (?, ?, ?)
-      ON CONFLICT (instance_id) DO UPDATE SET enabled = excluded.enabled, updated_at = excluded.updated_at
-    `).run(instanceId, enabled ? 1 : 0, at);
   }
 
   // Owner-set environment for one instance, ordered so a stored set renders in

@@ -639,6 +639,7 @@ export function AppDetail({
       packageId={app.id}
       running={ready && !app.instance?.awaitingAccount}
       service={app.routes[0]?.service || app.services[0]?.id || app.id}
+      signsInWithSuite={Boolean(app.signsInWithSuite)}
       storage={app.storage}
       webAddress={appAddress(app)}
       webAddressKind={app.routes[0]?.kind || 'web'}

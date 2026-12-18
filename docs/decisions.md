@@ -4,6 +4,20 @@ This file records architectural decisions that should survive beyond a single is
 
 For documentation ownership rules, see [docs/README.md](./README.md).
 
+## 2026-12-18: Sign-In With My Own Suite Follows The Package's Declaration, With No Owner Switch
+
+Decision: every installed app whose package declares `oidc` is a client of MOS's sign-in and receives `${oidc.*}`, whatever its source. There is no owner switch and no per-source default; the `app_sign_in` table is dropped by migration 33. Every app still gets an owner username and password at install through the `account` verb, and sign-in with MOS comes in addition to that password, never instead of it. MOS signs in only the owner.
+
+Reason: the switch protected against nothing. The app learns only that the owner is its owner, inside that app; its token is bound to its client id and carries no MOS power, and it already receives the owner's email through `${owner.email}`. Lockout cannot happen because the password stays. An app whose sign-in proves unsafe is fixed by a package update, which an owner does not have to know to look for, while the switch cost every owner a setting the install form never offered.
+
+Consequences:
+
+- **An app whose sign-in the owner had turned off is signed in again** at its next apply, which the re-apply after the platform update performs.
+- **A package with `oidc` keeps password sign-in first-class**: it never redirects to MOS by itself and never turns password login off, so phone and TV apps, watches and scripts keep working.
+- **Household members use the app's own accounts.** Signing anyone but the owner in through MOS is a separate change of position.
+- **Containment is a package update plus revocation**: a stopped or uninstalled app's client is revoked, and a stopped app is refused until it starts again.
+- **An http suite address is not handled by this decision**; an app that refuses an http issuer is a state MOS should detect and explain, decided separately.
+
 ## 2026-12-16: MOS Tells An Assistant When Its Tools Change, Through MCP's Own Notification
 
 Decision: the AI gateway declares `tools.listChanged` and accepts Streamable HTTP's GET, an event stream each assistant may hold open. When the owner changes what an assistant may use (a level, its default, its switch, an exception, an accepted tool, an app's token), MOS sends `notifications/tools/list_changed` on that assistant's streams, or on every stream when an app's own tools change. The streams live in memory only.

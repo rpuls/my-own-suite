@@ -207,26 +207,9 @@ test('connecting two apps passes the slot field by field, and a guide takes only
   ]);
 });
 
-
-test('an app sign-in change whose restart fails is put back, and turning off forgets what the app holds', async () => {
-  const chosen = [];
-  const revoked = [];
-  let restartFails = true;
-  const oidcClients = {
-    choose: (id, enabled) => { chosen.push(enabled); return { available: true, enabled, external: false }; },
-    revoke: (id) => revoked.push(id),
-    statusOf: () => ({ available: true, enabled: true, external: false }),
-  };
-  const appPackages = {
-    installProgressOf: () => ({ runtimeApplied: true }),
-    restartPackageRuntime: async () => { if (restartFails) throw new Error('restart failed'); },
-  };
-  await withRoutes({ appPackages, appUrls, oidcClients }, async (request) => {
-    assert.equal((await request('POST', '/apps/packages/notes/sign-in', { body: { enabled: false } })).status, 500);
-    assert.deepEqual(chosen, [false, true]);
-    assert.deepEqual(revoked, []);
-    restartFails = false;
-    assert.equal((await request('POST', '/apps/packages/notes/sign-in', { body: { enabled: false } })).status, 200);
-    assert.deepEqual(revoked, ['notes']);
+test('there is no sign-in switch to read or flip', async () => {
+  await withRoutes({ appPackages: {}, appUrls, oidcClients: {} }, async (request) => {
+    assert.equal((await request('GET', '/apps/packages/notes/sign-in')).status, 404);
+    assert.equal((await request('POST', '/apps/packages/notes/sign-in', { body: { enabled: false } })).status, 404);
   });
 });

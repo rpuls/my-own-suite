@@ -12,12 +12,9 @@ const OIDC = { redirectPaths: ['/auth/login'], tokenEndpointAuthMethod: 'client_
 function fixture(t, { address = { host: 'home.example.test', scheme: 'https' }, easyDoorBase = null, instances = [], oidc = OIDC } = {}) {
   const secretDir = fs.mkdtempSync(path.join(os.tmpdir(), 'mos-oidc-clients-'));
   t.after(() => fs.rmSync(secretDir, { force: true, recursive: true }));
-  const choices = new Map();
   const store = {
     getAppInstanceByPackageId: (id) => instances.find((instance) => instance.packageId === id) || null,
     getAppInstances: () => instances,
-    getAppSignIn: (id) => (choices.has(id) ? choices.get(id) : null),
-    setAppSignIn: ({ enabled, instanceId }) => choices.set(instanceId, enabled),
   };
   const forgotten = [];
   const clients = new OidcClients({
@@ -35,34 +32,28 @@ function fixture(t, { address = { host: 'home.example.test', scheme: 'https' }, 
 const official = { id: 'inst-1', packageDigest: 'd1', packageId: 'photos', status: 'installed' };
 const external = { id: 'inst-2', packageDigest: 'd2', packageId: 'x-0123abcd-photos', status: 'installed' };
 
-test('an official app that declares oidc may sign the owner in until the owner says no', (t) => {
+test('an official app that declares oidc signs the owner in with no choice to make', (t) => {
   const { clients } = fixture(t, { instances: [official] });
-  assert.equal(clients.statusOf('photos').enabled, true);
-  clients.choose('photos', false);
-  assert.equal(clients.find('photos'), null);
-  assert.equal(clients.templateValues('photos').size, 0);
+  assert.equal(clients.find('photos').client_id, 'photos');
+  assert.equal(clients.templateValues('photos').get('clientId'), 'photos');
 });
 
-test('an external app never signs the owner in until the owner turns it on', (t) => {
+test('an app from an added source that declares oidc signs the owner in the same way', (t) => {
   const { clients } = fixture(t, { instances: [external] });
-  assert.deepEqual(clients.statusOf(external.packageId), { available: true, enabled: false, external: true });
-  assert.equal(clients.find(external.packageId), null);
-  clients.choose(external.packageId, true);
   assert.equal(clients.find(external.packageId).client_id, external.packageId);
+  assert.equal(clients.templateValues(external.packageId).get('issuer'), 'https://home.example.test/oidc');
 });
 
-test('a package that does not declare oidc gets no client and cannot be turned on', (t) => {
-  const { clients } = fixture(t, { instances: [official], oidc: null });
-  assert.equal(clients.find('photos'), null);
-  assert.equal(clients.statusOf('photos').available, false);
-  assert.throws(() => clients.choose('photos', true), { code: 'APP_SIGN_IN_UNSUPPORTED' });
+test('a package that does not declare oidc gets no client and no oidc values', (t) => {
+  const { clients } = fixture(t, { instances: [external], oidc: null });
+  assert.equal(clients.find(external.packageId), null);
+  assert.equal(clients.templateValues(external.packageId).size, 0);
 });
 
 test('a disabled app has no client, yet keeps its sign-in values for the start that brings it back', (t) => {
   const { clients } = fixture(t, { instances: [{ ...official, status: 'disabled' }] });
   assert.equal(clients.find('photos'), null);
   assert.equal(clients.templateValues('photos').get('clientId'), 'photos');
-  assert.equal(clients.statusOf('photos').enabled, true);
 });
 
 test('the client may return to the app under the recorded address and the Easy Door', (t) => {
@@ -99,13 +90,11 @@ test('an app MOS may not sign in sees none of its oidc variables, not empty ones
   assert.equal(on.services[0].environment.ISSUER, 'https://home.example.test/oidc');
 });
 
-test('turning an app off forgets what it holds and gives it a new secret next time', (t) => {
+test('a stopped app forgets what it holds and gets a new secret when it starts again', (t) => {
   const { clients, forgotten } = fixture(t, { instances: [official] });
   const first = clients.find('photos').client_secret;
-  clients.choose('photos', false);
   clients.revoke('photos');
   assert.deepEqual(forgotten, ['photos']);
-  clients.choose('photos', true);
   assert.notEqual(clients.find('photos').client_secret, first);
 });
 

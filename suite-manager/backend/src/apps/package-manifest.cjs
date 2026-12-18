@@ -211,6 +211,7 @@ function publicPackageSummary(manifest, validationErrors = []) {
     services,
     storage: publicStorage(manifest.storage),
     account: publicAccount(manifest),
+    signsInWithSuite: isRecord(manifest.oidc),
     setup: {
       fieldCount: Array.isArray(manifest.setup?.fields) ? manifest.setup.fields.length : 0,
       fields: Array.isArray(manifest.setup?.fields)

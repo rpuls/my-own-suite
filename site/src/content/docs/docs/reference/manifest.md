@@ -36,7 +36,7 @@ The **baseline** is generation 1 as locked in MOS 0.17.0: every package must set
 | [`storage.folders[].access`](#folders-on-the-owners-drive-storage) | 0.25.0 | `write` lets the app create, change and delete files in its folder on the drive. |
 | [`storage.folders[].additionalMounts`](#folders-on-the-owners-drive-storage) | 0.25.0 | The same folder mounted into more services of the package, each at its own path and access. |
 | [`oidc`](#sign-in-with-my-own-suite-oidc) | 0.25.0 | The app can sign the owner in with their My Own Suite account over OpenID Connect. |
-| [`${oidc.*}`](#the-sign-in-namespace) | 0.25.0 | The app's sign-in client, projected into it while the owner allows it. |
+| [`${oidc.*}`](#the-sign-in-namespace) | 0.25.0 | The app's sign-in client, projected into it while the app is installed and running. |
 | [`assistant`](#acts-as-an-ai-assistant-assistant) | 0.25.0 | The app is one of the owner's AI assistants and may use the suite's tools. |
 | [`${mcp.*}`](#the-tool-server-namespace) | 0.25.0 | The suite's MCP address and the app's own token for it. |
 | [`setup.fields[].ownerKey`](#setup-fields-setupfields) | 0.25.0 | A generated secret the owner copies at install and can replace with a new one in the app's settings. |
@@ -186,7 +186,7 @@ The command reads one JSON line, `{"username": "...", "email": "...", "password"
 
 ## Sign in with My Own Suite (`oidc`)
 
-Present when the app can sign the owner in with their My Own Suite account over OpenID Connect. MOS is the identity provider: it registers the app as a client, and while the owner allows it, fills `${oidc.*}` in the app's environment so the app offers "Sign in with My Own Suite" beside its own sign-in. The app keeps its own accounts, sessions and passwords: phone and TV apps that need a password keep working, and household members keep the accounts the app gave them.
+Present when the app can sign the owner in with their My Own Suite account over OpenID Connect. MOS is the identity provider: it registers the app as a client, and while the app is installed and running, fills `${oidc.*}` in the app's environment so the app offers "Sign in with My Own Suite" beside its own sign-in. The app keeps its own accounts, sessions and passwords: phone and TV apps that need a password keep working, and household members keep the accounts the app gave them.
 
 ```json
 "oidc": {
@@ -203,7 +203,9 @@ Present when the app can sign the owner in with their My Own Suite account over 
 
 The owner is the only person MOS signs in. The ID token and userinfo carry `sub` (a stable identifier for the owner on this suite, never their email), `email` with `email_verified: false` (MOS never confirmed the address), `name`, `preferred_username` and `groups` (`["mos-owner"]`). Configure the app so that the owner's sign-in lands on the administrator account the [`account`](#the-first-administrator-account) command made, by linking `${oidc.subject}` to that account: in that command, and once at start for an install made before the app declared `oidc`. Do not rely on matching by email, which another account in the app may claim. Never let the app create a new account from a sign-in it does not recognise.
 
-An official app may sign the owner in as soon as it is installed, and the owner can turn it off for that app. An app from an added source never can until the owner turns it on, because declaring `oidc` must not by itself hand a package the owner's identity. Flipping the switch restarts the app.
+Every package that declares `oidc` signs the owner in as soon as it is installed, whatever its source, and there is no switch. The app learns only that the owner is its owner, and the client MOS registers for it gives it no other power in the suite.
+
+Sign-in with My Own Suite comes in addition to the app's own password, never instead of it. A package that declares `oidc` must keep the app's password sign-in working as a first-class way in: never redirect the app's sign-in page to MOS by itself, and never turn password sign-in off when `${oidc.*}` is present. The package still implements the [`account`](#the-first-administrator-account) command, because phone and TV apps, watches and scripts sign in with that password.
 
 ## Acts as an AI assistant (`assistant`)
 
@@ -410,7 +412,7 @@ Say what the app does with the service in `catalog.aiFeatures`: one plain senten
 }
 ```
 
-While the owner does not allow the app to sign them in, every variable that reads the namespace is left out of the container, so the app runs with its own sign-in only. The issuer follows the suite's address: moving to a domain re-applies the app with the new one. `${oidc.clientSecret}` is secret-grade, like `${smtp.password}`. The namespace was added in MOS 0.25.0; a package that references it must set `minimumMosVersion` to `0.25.0`.
+While the app is stopped, MOS does not sign it in, and a stopped or uninstalled app's client is revoked, so it gets a new secret when it starts again. The issuer follows the suite's address: moving to a domain re-applies the app with the new one. `${oidc.clientSecret}` is secret-grade, like `${smtp.password}`. The namespace was added in MOS 0.25.0; a package that references it must set `minimumMosVersion` to `0.25.0`.
 
 ### The tool server namespace
 

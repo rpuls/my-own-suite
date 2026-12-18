@@ -386,8 +386,8 @@ the update or install path requires SSH.
   currently means sharing the owner password, which is also the credential that installs and runs code
   as root, so a dashboard-only role looks like an obvious fix. It is not meaningful on its own: every
   app carries its own login, so a household member who reaches the dashboard still cannot open
-  anything on it. The role is theatre until MOS has a unified sign-in story, and the SSO and LDAP
-  forms of that are declined below. Blocked on that question being reopened, not on any work here.
+  anything on it. MOS signs in only the owner (decision of 2026-12-18), and signing household members
+  in through it is declined below. Blocked on that question being reopened, not on any work here.
   *(Medium — blocked)*
 - **L11 — Move files between drives.** The files screen's Move dialog shows "Another drive" as
   *Later*: it needs the app agent's first long-running copy job, with progress, crash sweeps and
@@ -517,12 +517,13 @@ Owner decisions. Future agents and reviews should not resurface these.
 - **Headlines never name third-party companies** — provider examples belong in body text only.
 - **Do not chase a mail server** — a decade-deep moat at the nearest comparable platform and a
   tarpit. **L1** is a relay, not a mail server.
-- **Do not chase multi-user, LDAP, or SSO.** Single-owner is a position, not a gap: the platform has
-  one owner, apps have their own users, families live inside their Immich and Seafile accounts. The
-  carve-out this used to name — view-only dashboard access at alpha — is now **L10** and post-alpha,
-  because it depends on the very thing declined here: a household member who reaches the dashboard
-  still meets a separate login at every tile on it, so the role buys nothing until sign-in is unified.
-  Reopening that is a deliberate change of position, not a small access fix.
+- **Do not chase multi-user, LDAP, or signing in anyone but the owner.** Single-owner is a position,
+  not a gap: the platform has one owner, apps have their own users, families live inside their Immich
+  and Seafile accounts. Single sign-on for the owner exists (decision of 2026-12-18); MOS signs in no
+  one else. The carve-out this used to name — view-only dashboard access at alpha — is now **L10** and
+  post-alpha, because a household member who reaches the dashboard still meets a separate login at
+  every tile on it. Signing household members in through MOS is a deliberate change of position, not
+  a small access fix.
 - **Do not chase app-count parity, a DNS-provider matrix, or monitoring graphs.**
 - **Re-editable setup fields after install** — declined, with a named condition. Package setup fields
   are seed values most apps read once at first boot; the manifest cannot say which, and some feed two

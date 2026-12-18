@@ -172,9 +172,6 @@ async function main() {
   }
 
   const at = new Date().toISOString();
-  for (const packageId of loadOidcState ? packageIds.filter((id) => manifests[id].oidc) : []) {
-    store.setAppSignIn({ at, enabled: true, instanceId: store.getAppInstanceByPackageId(packageId).id });
-  }
 
   const plain = packageIds.filter((id) => !keepsFolders(id));
   const [envApp, disabledApp] = [plain[0], plain.at(-1)];
