@@ -10,7 +10,7 @@ async function signIn(page, env, state) {
   if (/\/accounts\/login/iu.test(page.url())) {
     await page.getByRole('textbox', { name: 'Username' }).fill(adminUsername(env));
     await page.getByRole('textbox', { name: 'Password' }).fill(adminPassword(state));
-    await page.getByRole('button', { name: 'Sign in' }).click();
+    await page.getByRole('button', { exact: true, name: 'Sign in' }).click();
   }
   await expect(page.getByRole('link', { exact: true, name: 'Documents' }), 'Paperless should open its dashboard once signed in').toBeVisible({ timeout: 60000 });
 }

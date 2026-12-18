@@ -20,7 +20,7 @@ async function signIn(page, env, state) {
   await expect(email).toBeVisible({ timeout: 30000 });
   await email.fill(adminEmail(env));
   await password.fill(adminPassword(state));
-  await page.getByRole('button', { name: /log in|sign in/iu }).click();
+  await page.getByRole('button', { name: /^(log in|sign in)$/iu }).click();
   await expect(body).toContainText(/Libraries|My Libraries|Files/iu, { timeout: 90000 });
   await closeWelcome(page);
 }
