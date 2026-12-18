@@ -16,7 +16,8 @@ import { catalogFacts, categoryLabel, hasHomepageContribution, installJobError, 
 import type { AppPackageSummary, CatalogStatus, ExternalCard, ExternalResolveResponse, ExternalSourceCoordinates, InstallStep } from './types';
 
 export function AppsScreen({ owner }: { owner: Owner }) {
-  const [packages, setPackages] = useState<AppPackageSummary[]>([]);
+  const [loadedPackages, setPackages] = useState<AppPackageSummary[]>([]);
+  const [startingId, setStartingId] = useState('');
   const [catalogStatus, setCatalogStatus] = useState<CatalogStatus | null>(null);
   const [sources, setSources] = useState<AppSource[]>([]);
   const [connectingId, setConnectingId] = useState('');
@@ -92,6 +93,11 @@ export function AppsScreen({ owner }: { owner: Owner }) {
     }, 60_000);
     return () => window.clearInterval(timer);
   }, []);
+
+  // An app the owner just restarted is Starting at once: the list learns it only when the call returns.
+  const packages = useMemo(() => (startingId
+    ? loadedPackages.map((app) => (app.id === startingId ? { ...app, containersDown: false, starting: true } : app))
+    : loadedPackages), [loadedPackages, startingId]);
 
   const jobRunning = packages.some((app) => app.installJob?.status === 'running' || app.updateJob?.status === 'running');
   useEffect(() => {
@@ -268,6 +274,7 @@ export function AppsScreen({ owner }: { owner: Owner }) {
     const labels = { enable: 'Start', restart: 'Restart', stop: 'Stop', uninstall: 'Uninstall' };
     setSelectedId(app.id);
     setInstallingId(app.id);
+    if (action === 'restart') setStartingId(app.id);
     setInstallError('');
     setInstallSteps([
       { detail: `${labels[action]} ${app.name}.`, id: 'runtime', label: labels[action], reason: 'apps', status: 'running' },
@@ -285,6 +292,7 @@ export function AppsScreen({ owner }: { owner: Owner }) {
       await load();
     } finally {
       setInstallingId('');
+      setStartingId('');
     }
   }
 
