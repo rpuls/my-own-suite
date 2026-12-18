@@ -105,6 +105,7 @@ function createAgent(apps) {
     },
     async buildPackageUpdate(input) { assertRuntimeRequest(input, { allowExpectedInstalledDigest: true }); return { status: 'built' }; },
     async checkHealth() { return { status: 'healthy' }; },
+    async waitForAddress() { return { seconds: 0, status: 'ready' }; },
     async connectNetwork() { return { status: 'connected' }; },
     async containerStates() { return { packages: {} }; },
     async promotePackageUpdate(input) {
