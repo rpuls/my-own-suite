@@ -1,9 +1,10 @@
 import { useEffect, useMemo, useState } from 'react';
 
-import { Avatar, FilterChips, Icon, Notice, Spinner } from '../../components/ui';
+import { FilterChips, Icon, Notice, Spinner } from '../../components/ui';
 import { aiActivity, aiRequest, type AiActivityEntry, type AiClient } from '../settings/ai/model';
+import { AssistantAvatar } from './AssistantAvatar';
 import { SourceIcon } from './SourceIcon';
-import { avatarOf, plural, timelineOf, type TimelineRequest, type TimelineStep } from './timeline';
+import { plural, timelineOf, type TimelineRequest, type TimelineStep } from './timeline';
 
 const AI_SETTINGS_PATH = '/suite-manager/settings#set-ai';
 const DASHBOARD_HISTORY_PATH = '/suite-manager/customize#history';
@@ -16,10 +17,6 @@ function clock(at: string) {
   return new Date(at).toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit' });
 }
 
-function AiAvatar({ name }: { name: string }) {
-  return <Avatar {...avatarOf(name)} />;
-}
-
 function Step({ step }: { step: TimelineStep }) {
   const details = [step.count > 1 ? `${step.count} times` : null, step.detail].filter(Boolean).join(' · ');
   return <li className={`suite-ai-step suite-ai-step-${step.tone}`}>
@@ -30,11 +27,11 @@ function Step({ step }: { step: TimelineStep }) {
   </li>;
 }
 
-function Request({ request }: { request: TimelineRequest }) {
+function Request({ client, request }: { client: AiClient | undefined; request: TimelineRequest }) {
   const notable = request.steps.some((step) => step.tone !== 'read');
   return <div className={`suite-ai-entry${request.clientRemoved ? ' is-removed' : ''}`}>
     <time className="suite-ai-entry-time" dateTime={request.at}>{clock(request.at)}</time>
-    <AiAvatar name={request.clientName} />
+    <AssistantAvatar assistant={client ?? { name: request.clientName }} />
     <article className="suite-ai-card">
       <header className="suite-ai-card-who">
         <span>{request.clientName}{request.clientRemoved ? <span className="suite-ai-card-removed"> · since removed</span> : null}</span>
@@ -91,7 +88,7 @@ export function AiActivityScreen() {
       {clients.length > 1 || clientId ? <FilterChips
         label="Show activity for"
         onChange={setClientId}
-        options={[{ label: 'Every assistant', value: '' }, ...clients.map((client) => ({ label: client.name, lead: <AiAvatar name={client.name} />, value: client.id }))]}
+        options={[{ label: 'Every assistant', value: '' }, ...clients.map((client) => ({ label: client.name, lead: <AssistantAvatar assistant={client} />, value: client.id }))]}
         value={clientId}
       /> : null}
       {error ? <Notice title="Something went wrong" variant="error"><p>{error}</p></Notice> : null}
@@ -101,7 +98,7 @@ export function AiActivityScreen() {
           <span>{day.title}</span>
           <span className="suite-ai-day-sum">{[plural(day.actions, 'action'), day.changes ? plural(day.changes, 'change') : null].filter(Boolean).join(' · ')}</span>
         </h2>
-        {day.requests.map((request) => <Request key={request.key} request={request} />)}
+        {day.requests.map((request) => <Request client={clients.find((client) => client.id === request.clientId)} key={request.key} request={request} />)}
       </section>)}
       {nextBefore ? <div className="suite-ai-more">
         <button className="mos-btn mos-btn-ghost" disabled={loading} onClick={() => void load(nextBefore)} type="button">{loading ? <><Spinner />Loading</> : 'Show earlier'}</button>

@@ -1,14 +1,14 @@
 import { useEffect, useState, type ReactNode } from 'react';
 
 import { BetaNotice } from '../../components/disclaimers';
-import { Avatar, Icon, PendingLine, type IconName } from '../../components/ui';
+import { Icon, PendingLine, type IconName } from '../../components/ui';
 import { formatBytes } from '../../lib/bytes';
 import { lowerFirst, whenWords } from '../../lib/dates';
 import { CONTRIBUTING_URL, DISCORD_INVITE_URL, GITHUB_REPO_URL } from '../../lib/links';
 import { BACKUPS_PATH, navigateOnClick, STORAGE_SETTINGS_PATH } from '../../lib/navigation';
 import { issuesOf, useOverview, type AttentionIssue, type Overview, type OverviewTile as TileKey } from '../../lib/overview';
 import { SourceIcon } from '../ai-activity/SourceIcon';
-import { avatarOf } from '../ai-activity/timeline';
+import { AssistantAvatar } from '../ai-activity/AssistantAvatar';
 import { formatInZone } from '../backups/model';
 import type { Owner } from '../setup/types';
 
@@ -74,7 +74,7 @@ function FirstSteps({ onNavigate }: Pick<DashboardScreenProps, 'onNavigate'>) {
 // The picture beside a problem: the app's own icon with a status dot, the
 // assistant's avatar, or a warning sign for anything that is neither.
 function IssueLead({ issue }: { issue: AttentionIssue }) {
-  if (issue.assistant) return <Avatar {...avatarOf(issue.assistant)} small />;
+  if (issue.assistant) return <AssistantAvatar assistant={{ name: issue.assistant }} small />;
   if (issue.app) {
     return <span className="suite-overview-issue-app">
       <SourceIcon id={issue.app} size={24} />

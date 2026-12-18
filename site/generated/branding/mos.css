@@ -664,8 +664,8 @@ label:hover > .mos-switch-input:enabled + .mos-switch-track {
   outline-offset: 2px;
 }
 
-/* Avatar: a round monogram standing for something that has no picture of its
-   own, such as an AI the owner named. The product sets the background. */
+/* Avatar: a round picture of something, or a monogram for something that has no
+   picture of its own, such as an AI the owner named. The product sets the background. */
 .mos-avatar {
   display: inline-flex;
   flex: none;
@@ -678,6 +678,13 @@ label:hover > .mos-switch-input:enabled + .mos-switch-track {
   font-size: 0.75rem;
   font-weight: var(--mos-weight-black);
   letter-spacing: 0.02em;
+}
+
+.mos-avatar > img {
+  width: 100%;
+  height: 100%;
+  border-radius: inherit;
+  object-fit: cover;
 }
 
 /* Range: a continuous setting that is chosen by eye rather than typed — a size

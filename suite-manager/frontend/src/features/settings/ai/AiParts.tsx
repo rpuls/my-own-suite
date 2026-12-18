@@ -1,9 +1,9 @@
 import { useState, type FormEvent, type ReactNode } from 'react';
 
-import { ActionMenu, AdvancedPanel, Avatar, DestinationLine, Dialog, DisclosureRow, Icon, Notice, PanelItem, Row, RowSwitch, RowTrailing, Rows, Segmented, Spinner, TextInput, type AdvancedFact } from '../../../components/ui';
+import { ActionMenu, AdvancedPanel, DestinationLine, Dialog, DisclosureRow, Icon, Notice, PanelItem, Row, RowSwitch, RowTrailing, Rows, Segmented, Spinner, TextInput, type AdvancedFact } from '../../../components/ui';
 import { navigateOnClick } from '../../../lib/navigation';
 import { SourceIcon } from '../../ai-activity/SourceIcon';
-import { avatarOf } from '../../ai-activity/timeline';
+import { AssistantAvatar } from '../../ai-activity/AssistantAvatar';
 import { AddressField, AssistantDestination, ChatGptSteps, ConnectDetails, TunnelStatus } from './AddAssistantDialog';
 import { appHelp, clientMeta, contactWhen, holdsOldAddress, levelLabel, needsToken, oldAddressHelp, reloadHint, rotateWarning, tokenHelp, tunnelBroken } from './assistant-words';
 import {
@@ -232,7 +232,7 @@ export function ClientItem({ actions, busy, changed, client, expanded, failures,
   const turnOnTunnel = tunnel?.state === 'off' ? <button className="mos-btn mos-btn-secondary" disabled={busy} onClick={actions.onStartTunnel} type="button">Turn on the tunnel</button> : undefined;
 
   return <PanelItem flush quiet={!client.enabled}>
-    <DisclosureRow aside={rowPills(client, sources, tunnel, mcpUrl)} expanded={expanded} lead={isApp && client.appPackageId ? <SourceIcon id={client.appPackageId} size={36} /> : <Avatar {...avatarOf(client.name)} />} onToggle={onToggle} trailing={menu}>
+    <DisclosureRow aside={rowPills(client, sources, tunnel, mcpUrl)} expanded={expanded} lead={<AssistantAvatar assistant={client} />} onToggle={onToggle} trailing={menu}>
       <strong>{client.name}</strong>
       <span className="suite-meta">{clientMeta(client, sources, tunnel)}</span>
       {oldAddress ? <span className="suite-meta">{oldAddressHelp(client)}</span> : null}

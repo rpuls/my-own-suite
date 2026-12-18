@@ -31,6 +31,8 @@ Suite Manager shows these entries on its update screen, and `npm run release:che
 
 - **The Apps screen is one calm list, grouped by where each app comes from.** The MOS catalog comes first, with companion apps such as ONLYOFFICE in the same panel, then a section per source you added, in alphabetical order. An app installed from a source now stays under that source instead of moving up among the MOS apps. Each app is a single row with its name and a line about it; only installed apps carry a status, and only when an update is ready does it say so. The search box says it also takes a GitHub link to add a source.
 
+- **Suite Manager is built with newer tools.** Vite 8.4.2, `@vitejs/plugin-react` 6.3.1 and CodeMirror's editor view 6.44.3. Nothing you see changes.
+
 ### Removed
 
 - **MOS no longer repairs an NTFS drive itself.** Check drive is gone: the quick repair it ran could lose files that were already saved when a drive was pulled while being written. A drive pulled while in use now opens as normal, and its row says so until you eject it. One that needs a check, such as a drive Windows left in fast startup or one pulled from Windows without ejecting it, still opens read-only so its apps can read it, and **How to fix** on its row shows how to check it on a Windows computer.

@@ -358,8 +358,12 @@ export function FilterChips<T extends string>({ label, onChange, options, value 
   </div>;
 }
 
-export function Avatar({ background, initials, ink = '#ffffff', small = false }: { background: string; initials: string; ink?: string; small?: boolean }) {
-  return <span aria-hidden="true" className={`mos-avatar${small ? ' mos-avatar-small' : ''}`} style={{ background, color: ink }}>{initials}</span>;
+type AvatarLook = { background: string; initials: string; ink?: string; picture?: never } | { background?: never; initials?: never; ink?: never; picture: string };
+
+export function Avatar({ background, initials, ink = '#ffffff', picture, small = false }: AvatarLook & { small?: boolean }) {
+  return <span aria-hidden="true" className={`mos-avatar${small ? ' mos-avatar-small' : ''}`} style={picture ? undefined : { background, color: ink }}>
+    {picture ? <img alt="" src={picture} /> : initials}
+  </span>;
 }
 
 // The settings row: label left, value right, hairline between neighbours. One
