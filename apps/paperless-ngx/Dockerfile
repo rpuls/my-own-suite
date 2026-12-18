@@ -17,3 +17,9 @@ RUN sed -i 's/\r$//' /usr/local/bin/mos-account /usr/local/bin/mos-ai-token && c
 # Link the owner to "Sign in with My Own Suite" on installs made before it existed.
 COPY mos-oidc-link /custom-cont-init.d/50-mos-oidc-link
 RUN sed -i 's/\r$//' /custom-cont-init.d/50-mos-oidc-link && chmod 0755 /custom-cont-init.d/50-mos-oidc-link
+
+# Paperless labels a sign-on button with the provider's bare name under "or sign in via"; MOS's reads as in every MOS app.
+RUN login=/usr/src/paperless/src/documents/templates/account/login.html \
+  && sed -i -e '/{% translate "or sign in via" %}/d' \
+    -e 's|<button type="submit" class="btn btn-secondary">{{ provider.name }}</button>|<button type="submit" class="btn btn-secondary">Sign in with {{ provider.name }}</button>|' "$login" \
+  && ! grep -q 'or sign in via' "$login" && grep -q '>Sign in with {{ provider.name }}</button>' "$login"

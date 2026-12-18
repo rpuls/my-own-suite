@@ -2,7 +2,7 @@
   "manifestVersion": 1,
   "id": "seafile",
   "name": "Seafile",
-  "version": "0.5.0",
+  "version": "0.5.1",
   "appVersion": "13.0.28",
   "minimumMosVersion": "0.25.0",
   "packageFiles": [

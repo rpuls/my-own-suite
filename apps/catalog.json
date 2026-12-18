@@ -35,9 +35,9 @@
     },
     "memos": {
       "appVersion": "26.11.0",
-      "minimumMosVersion": "0.24.0",
-      "packageDigest": "sha256:0b50b96e68157005a94520f21ec4415d1e626db99f8b9a33dc2d0ce8d40840fb",
-      "packageVersion": "0.2.2",
+      "minimumMosVersion": "0.25.0",
+      "packageDigest": "sha256:1a6eafd213ae3fe8c79c0288fd7224280ec8de28e2dca1104719e6b4c3e079c0",
+      "packageVersion": "0.3.0",
       "path": "apps/memos",
       "privacy": {
         "posture": "external-dependency",
@@ -69,8 +69,8 @@
     "paperless-ngx": {
       "appVersion": "3.5.1",
       "minimumMosVersion": "0.25.0",
-      "packageDigest": "sha256:54b004c2d43d67fc94e21e4625a5d30ba3a19a6dd3390e0e0c3bc89748d97096",
-      "packageVersion": "0.5.0",
+      "packageDigest": "sha256:c2ca42595a79d86899b798974bc3d051710879342afea8323a01dc491e768b83",
+      "packageVersion": "0.5.1",
       "path": "apps/paperless-ngx",
       "privacy": {
         "posture": "private-by-default",
@@ -91,8 +91,8 @@
     "seafile": {
       "appVersion": "13.0.28",
       "minimumMosVersion": "0.25.0",
-      "packageDigest": "sha256:697b217ef36ace4e4047bf4ae37bb2621770e24ab6d8eabb16e9669accf84119",
-      "packageVersion": "0.5.0",
+      "packageDigest": "sha256:eee2dff0c0057b9eb3363c653091aef39ecc5a9939c5d8c57f1c9a9fd663f1b0",
+      "packageVersion": "0.5.1",
       "path": "apps/seafile",
       "privacy": {
         "posture": "private-by-default",

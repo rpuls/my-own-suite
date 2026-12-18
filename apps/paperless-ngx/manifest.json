@@ -2,7 +2,7 @@
   "manifestVersion": 1,
   "id": "paperless-ngx",
   "name": "Paperless-ngx",
-  "version": "0.5.0",
+  "version": "0.5.1",
   "appVersion": "3.5.1",
   "minimumMosVersion": "0.25.0",
   "summary": "A searchable archive of every letter, invoice and contract you own.",

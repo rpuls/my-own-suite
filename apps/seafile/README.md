@@ -41,7 +41,7 @@ The entrypoint enables Seafile's WebDAV extension (seafdav) in `/shared/seafile/
 
 ## Sign In With My Own Suite
 
-The manifest declares `oidc` (redirect path `/oauth/callback/`, `client_secret_basic`, `pkce: false` because Seahub's OAuth client sends no PKCE). While the owner allows it, `seafile` gets `MOS_OIDC_CLIENT_ID`, `MOS_OIDC_CLIENT_SECRET`, `MOS_OIDC_SUBJECT` and the authorization, token and userinfo endpoints, and [entrypoint.sh](./entrypoint.sh) keeps a managed `MOS OAUTH` block in `seahub_settings.py`: `ENABLE_OAUTH`, `CREATE_UNKNOWN_USER = False`, provider `mos`, and the attribute map `sub` to `uid` and `name` to `name`. Email is left out of the map, so Seahub never matches a sign-in by email.
+The manifest declares `oidc` (redirect path `/oauth/callback/`, `client_secret_basic`, `pkce: false` because Seahub's OAuth client sends no PKCE). While the owner allows it, `seafile` gets `MOS_OIDC_CLIENT_ID`, `MOS_OIDC_CLIENT_SECRET`, `MOS_OIDC_SUBJECT` and the authorization, token and userinfo endpoints, and [entrypoint.sh](./entrypoint.sh) keeps a managed `MOS OAUTH` block in `seahub_settings.py`: `ENABLE_OAUTH`, `CREATE_UNKNOWN_USER = False`, provider `mos`, and the attribute map `sub` to `uid` and `name` to `name`. Email is left out of the map, so Seahub never matches a sign-in by email. Seahub hardcodes its button label as "Single Sign-On"; the `Dockerfile` rewrites it in the login template to "Sign in with My Own Suite".
 
 Instead, once Seahub answers, `link_owner` in the entrypoint links the subject to the staff account named by `INIT_SEAFILE_ADMIN_EMAIL` (a `SocialAuthUser` row with provider `mos`), then records it in `/shared/seafile/.mos-oidc-linked` so an unlink inside Seafile is respected. With the switch off the block is removed.
 

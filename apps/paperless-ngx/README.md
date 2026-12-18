@@ -43,7 +43,7 @@ Setting `PAPERLESS_OCR_LANGUAGE` to a code with no installed data leaves documen
 
 ## Sign In With My Own Suite
 
-The manifest declares `oidc` (redirect path `/accounts/oidc/mos/login/callback/`, `client_secret_basic`). `PAPERLESS_APPS` always loads allauth's OpenID Connect provider; while the owner allows it, `PAPERLESS_SOCIALACCOUNT_PROVIDERS` names provider `mos` ("My Own Suite") with PKCE, and `MOS_OIDC_SUBJECT` carries the owner's subject. `PAPERLESS_SOCIALACCOUNT_ALLOW_SIGNUPS=false`, so a sign-in never creates a user.
+The manifest declares `oidc` (redirect path `/accounts/oidc/mos/login/callback/`, `client_secret_basic`). `PAPERLESS_APPS` always loads allauth's OpenID Connect provider; while the owner allows it, `PAPERLESS_SOCIALACCOUNT_PROVIDERS` names provider `mos` ("My Own Suite") with PKCE, and `MOS_OIDC_SUBJECT` carries the owner's subject. `PAPERLESS_SOCIALACCOUNT_ALLOW_SIGNUPS=false`, so a sign-in never creates a user. The `Dockerfile` edits the login template so the button reads "Sign in with My Own Suite" instead of the bare provider name under "or sign in via".
 
 allauth matches a sign-in only by subject, so the owner's superuser is linked ahead of time: [mos-account](./mos-account) links the account it sets, and [mos-oidc-link](./mos-oidc-link) runs from `/custom-cont-init.d` at every start and links the oldest active superuser when no link exists, which covers installs made before the feature. It records the link in `/usr/src/paperless/data/.mos-oidc-linked`, so an unlink inside Paperless is respected.
 

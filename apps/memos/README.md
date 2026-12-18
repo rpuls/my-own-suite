@@ -9,6 +9,7 @@ There is no database or cache service. Memos keeps everything in SQLite under it
 ## Environment Variables
 
 - `MEMOS_INSTANCE_URL` = `${app.publicUrl}`: the canonical external address, used for absolute links such as shared-memo links, webhooks and SSO callbacks.
+- `MOS_ADMIN_USERNAME` = `${config.adminUsername}`, and `MOS_OIDC_*` from `${oidc.*}` while the owner allows Sign in with My Own Suite: see below.
 
 The image already sets `MEMOS_PORT=5230`, which matches `internalPort`. Every other upstream default is correct for the way MOS runs the container. Two worth knowing:
 
@@ -24,6 +25,14 @@ With sign-up closed, `POST /api/users` from a signed-out client returns `user re
 The first-run screen ("Create the administrator account") is not affected: while Memos has no user, the first `CreateUser` call makes its administrator. So MOS makes it. The install form asks for a username (`adminUsername`; letters, digits and inner hyphens, up to 36, which is what Memos accepts) and a password, and the app's address shows MOS's "being set up" page until [mos-account](./mos-account) has run. The app agent runs it inside the container once it is healthy, with the sign-in as one JSON line on stdin. It is not seeded through the declarative configuration, because that would put the password in a file.
 
 The command creates the administrator, signs in, and keeps a personal access token named `MOS` in `/var/opt/memos/.mos-api-key` (mode 0600), visible to the owner under **Settings → Access Tokens**. Run again with a new password, it resets it through that token (`UpdateUser` with `updateMask: password`). The image has no curl and busybox `wget` takes headers only as arguments, so [mos-api.sh](./mos-api.sh) speaks HTTP through busybox `nc`, holding its input open through a FIFO until the reply is read: Memos cancels a request whose client stops sending, and the password and token never reach a command line.
+
+## Sign In With My Own Suite
+
+The manifest declares `oidc` (redirect path `/auth/callback`, `client_secret_basic`, PKCE). [mos-start](./mos-start) runs [mos-sign-in](./mos-sign-in) before Memos starts, which writes `mos-sign-in.json` beside `registration.json`. While the owner allows it, the file declares the OAuth2 identity provider `mos` ("My Own Suite"; identifier `sub`, with an `identifierFilter` that admits only `MOS_OIDC_SUBJECT`) and, once the administrator exists, the user `MOS_ADMIN_USERNAME` (username and role) with its linked identity `mos` whose `externalUid` is the subject. Memos signs in only by provider and subject, so the owner lands on that administrator and a sign-in Memos does not recognise is refused rather than given an account. With the switch off, the file holds `removed` entries: the provider and the link are destroyed and the user is released, never deleted.
+
+The administrator exists once [mos-account](./mos-account) has kept its access key, so on a fresh install the start-time file declares only the provider; the account command then runs `mos-sign-in apply` (`memos config apply` as UID 10001) to link the administrator it just made. An install made before the feature is linked at its next start.
+
+Memos's web client is inside its binary and labels the button "Continue with My Own Suite"; the `Dockerfile` swaps the English string for the equal-length "Sign in with My Own Suite" and fails the build if it no longer finds it.
 
 ## Volumes And Persistence
 

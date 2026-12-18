@@ -121,4 +121,17 @@ export default {
     await expect(saved.getByRole('checkbox'), 'the ticked item should still be ticked').toBeChecked();
     await shot('timeline', { page });
   },
+
+  async suiteSignIn({ env, freshPage, signInToSuite, state, step, url }) {
+    if (!state.note) throw new Error('Memos suiteSignIn needs the note its journey made (run app:memos first, or carry it in with --continue).');
+    const page = await freshPage();
+    await page.goto(new URL('/auth', url).toString());
+    await step('sign in with My Own Suite', async () => {
+      await page.getByRole('button', { exact: true, name: 'Sign in with My Own Suite' }).click({ timeout: 60000 });
+      await signInToSuite(page);
+    });
+    await expect(savedNote(page, state.note), "the administrator's note should be on the timeline").toBeVisible({ timeout: 60000 });
+    await page.goto(new URL('/setting', url).toString());
+    await expect(page.getByText(username(env), { exact: true }).first(), 'signed in as the administrator MOS created').toBeVisible({ timeout: 30000 });
+  },
 };

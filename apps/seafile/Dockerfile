@@ -7,6 +7,10 @@ COPY entrypoint.sh /opt/seafile/entrypoint.sh
 # the AI tools' token; Suite Manager runs them in the running container.
 COPY mos-account mos-ai-token /usr/local/bin/
 COPY mos-seahub /usr/local/lib/mos/mos-seahub
+# Seahub hardcodes its sign-on button label; MOS is its only sign-on, so name it the way every app does.
+RUN login=$(ls /opt/seafile/seafile-server-*/seahub/seahub/templates/registration/login.html) \
+  && sed -i 's|<button id="sso" class="btn btn-secondary btn-block">{% trans "Single Sign-On" %}</button>|<button id="sso" class="btn btn-secondary btn-block">Sign in with My Own Suite</button>|' "$login" \
+  && grep -q '<button id="sso" class="btn btn-secondary btn-block">Sign in with My Own Suite</button>' "$login"
 RUN sed -i 's/\r$//' /opt/seafile/entrypoint.sh /usr/local/bin/mos-account /usr/local/bin/mos-ai-token /usr/local/lib/mos/mos-seahub \
   && chmod +x /opt/seafile/entrypoint.sh \
   && chmod 0755 /usr/local/bin/mos-account /usr/local/bin/mos-ai-token /usr/local/lib/mos/mos-seahub
