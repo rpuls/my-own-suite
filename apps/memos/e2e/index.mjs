@@ -132,6 +132,7 @@ export default {
     });
     await expect(savedNote(page, state.note), "the administrator's note should be on the timeline").toBeVisible({ timeout: 60000 });
     await page.goto(new URL('/setting', url).toString());
-    await expect(page.getByText(username(env), { exact: true }).first(), 'signed in as the administrator MOS created').toBeVisible({ timeout: 30000 });
+    const shownName = new RegExp(`^@?${username(env).replace(/[.*+?^${}()|[\]\\]/gu, '\\$&')}$`, 'u');
+    await expect(page.getByText(shownName).first(), 'signed in as the administrator MOS created').toBeVisible({ timeout: 30000 });
   },
 };
