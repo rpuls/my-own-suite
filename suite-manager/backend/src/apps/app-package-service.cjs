@@ -164,6 +164,8 @@ class AppPackageService {
     // Every poll of the Apps page lands here, and a drive count only changes when
     // a drive is plugged in, so an answer this fresh is good enough.
     const drives = this.lastDrives && this.now().getTime() - this.lastDrives.at < DRIVE_FACTS_TTL_MS ? this.lastDrives.drives : await this.storageDrives();
+    // Every catalog refresh asks too; this covers a server whose first refresh could not reach the update agent.
+    if (this.catalogService && !this.catalogService.trackRef) await this.catalogService.resolveTrack?.();
     // On the Easy Door over HTTP the certificate is on its way and the switch is automatic.
     return {
       architecture: this.hostArchitecture,

@@ -92,6 +92,7 @@ class OfficialCatalogService {
     this.timer = null;
     this.nextCheckAt = null;
     this.refreshing = null;
+    this.trackRef = null;
     this.cache = this.readCache();
     this.failures = this.cache?.error?.failures || 0;
     this.lastAttemptedAt = this.cache?.attemptedAt || null;
@@ -350,7 +351,7 @@ class OfficialCatalogService {
       // it. Nothing here names a branch: a track answers with its own ref and a
       // release tag answers with `main`, which is ahead of it by construction
       // and is what lets an app update without a platform update.
-      const catalogRef = await this.resolveCatalogRef().catch(() => null);
+      const catalogRef = await this.resolveTrack();
       if (!catalogRef) {
         throw new OfficialCatalogError('CATALOG_REF_UNRESOLVED', 'MOS could not establish which update track this server follows, so it did not fetch the app catalog.');
       }
@@ -461,10 +462,18 @@ class OfficialCatalogService {
     }
   }
 
-  // A server on a branch reads that branch's catalog, written for the code it runs, so
-  // there a minimum MOS version names the release that will first carry a package.
+  // Asked of the update agent, never read off the catalog cache: a fresh server has
+  // no cache, and a failed download must not change which rule a package is held to.
+  async resolveTrack() {
+    const ref = await this.resolveCatalogRef().catch(() => null);
+    if (ref) this.trackRef = ref;
+    return ref;
+  }
+
+  // A server on a branch runs code ahead of its VERSION, so there a minimum MOS version
+  // names the release that will first carry a package. An unknown track is held to the release rule.
   meetsMinimumMos(minimum) {
-    return Boolean(this.cache?.ref && this.cache.ref !== 'main') || compareSemver(this.platformVersion, minimum || '0.0.0') >= 0;
+    return Boolean(this.trackRef && this.trackRef !== 'main') || compareSemver(this.platformVersion, minimum || '0.0.0') >= 0;
   }
 
   updateFor(packageId, instance) {
