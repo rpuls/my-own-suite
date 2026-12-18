@@ -1,11 +1,11 @@
 {
   "schemaVersion": 1,
   "appId": "immich",
-  "reviewedAt": "2026-11-15T20:00:00.000Z",
-  "expiresAt": "2027-02-11T00:00:00.000Z",
+  "reviewedAt": "2026-12-16T20:00:00.000Z",
+  "expiresAt": "2027-03-14T00:00:00.000Z",
   "scope": {
-    "packageVersion": "0.10.0",
-    "packageDigest": "sha256:cdda6a38254ea3bdf5a7a4c639a22ff01e31d5b4f186474ada0b387f22b2a6b4",
+    "packageVersion": "0.10.1",
+    "packageDigest": "sha256:1f51ab55a8827b994f716dfe13dc3013f217d4ffe299aaf0bd4afff44d5a12a4",
     "source": {
       "kind": "official-git",
       "repository": "https://github.com/rpuls/my-own-suite",
@@ -16,15 +16,15 @@
     "components": [
       {
         "name": "Immich Server",
-        "version": "3.4.1",
+        "version": "3.4.3",
         "artifact": "ghcr.io/immich-app/immich-server",
-        "digest": "sha256:4351dd621899ecc8ed317ae87cdcaeb968ec8ba4f9d8053d913a73eb6f6dd7c2"
+        "digest": "sha256:ddf4f32a1ad225879015f9889ea86efe2aebc165fa81c8061fce6e31ddbe5d49"
       },
       {
         "name": "Immich Machine Learning",
-        "version": "3.4.1",
+        "version": "3.4.3",
         "artifact": "ghcr.io/immich-app/immich-machine-learning",
-        "digest": "sha256:0fd58356ac250e2fc306f89a56a431181d708677d63ba2867c8b205484856652"
+        "digest": "sha256:340428a7909778420429471f16ad6e0004065b2024f3e971e5069bb2cf3523af"
       },
       {
         "name": "Immich PostgreSQL (VectorChord / pgvecto.rs)",
@@ -55,6 +55,38 @@
     "confidence": "verified"
   },
   "evidence": [
+    {
+      "type": "observed",
+      "claim": "Immich 3.4.3 changes three files in the server build against 3.4.1: metadata.repository.js passes \"-api IgnoreGroups=JSON\" to exiftool for every read, which is the fix for the critical remote code execution through exiftool on upload; telemetry.repository.js binds the Prometheus metrics exporter to IMMICH_HOST instead of 0.0.0.0, and it still starts only when IMMICH_TELEMETRY_INCLUDE asks for metrics, which this package does not set; utils/media.js drops out_range=pc from VAAPI scaling. The https:// hosts embedded in the server build, the web client and the FUTO packages are the same 59 in both versions, so 3.4.3 adds no outside host.",
+      "source": "diff of /usr/src/app/server/dist, /build/www and the @futo-org packages in immich-server v3.4.1 (sha256:4351dd621899ecc8ed317ae87cdcaeb968ec8ba4f9d8053d913a73eb6f6dd7c2) and v3.4.3 (sha256:ddf4f32a1ad225879015f9889ea86efe2aebc165fa81c8061fce6e31ddbe5d49), with the v3.4.1...v3.4.3 compare on GitHub",
+      "url": "https://github.com/immich-app/immich/compare/v3.4.1...v3.4.3",
+      "retrievedAt": "2026-12-16"
+    },
+    {
+      "type": "observed",
+      "claim": "The only dependency changes in the 3.4.3 server are FUTO Backups: @futo-org/backups-orchestrator-api and backups-api-client 1.16.0 to 1.18.1, still under the Source First License 1.1 with a byte-identical LICENSE file, restic-wrapper 1.7.0 to 1.9.0 (MIT), and the bundled restic binary to 0.19.1-futo.2. The orchestrator adds three database migrations to its own futo_backups_* tables: an installation-id config key, a name column on repositories, and a rename of default schedules. The installation id is a random UUID used only to spread default backup times across the hour; no code sends it anywhere. The one new call to FUTO, a cloud feature flag lookup, runs only when a FUTO cloud backend is connected. With backup.beta off, as this package ships it, the drill found futo_backups_config empty after the update, so no installation id was created.",
+      "source": "node_modules/@futo-org/backups-orchestrator-api/dist (schema/migrations, repositories/config.repository.js, services/schedule.service.js, services/backend.service.js, services/integrations.service.js) in immich-server v3.4.3 against v3.4.1, and the 2026-12-16 drill",
+      "retrievedAt": "2026-12-16"
+    },
+    {
+      "type": "observed",
+      "claim": "Upgrade drill. A stack built from package 0.10.0 (Immich 3.4.1) with a test relay was given an administrator through mos-account and one uploaded photo, then restarted on this candidate. The 3.4.3 server ran its migrations and the three FUTO Backups migrations, reused the stored API key, and reported newVersionCheck.enabled=false, backup.beta=false and the MOS-written relay in /api/system-config, with backups=false in /api/server/features. A further upload was accepted and its metadata extracted. The 3.4.3 machine-learning container answered /ping with ORT_DISABLE_TELEMETRY=1 set. A tcpdump in the server network namespace, started before the server, covered a 3.4.3 boot, an upload and about 90 seconds of idle jobs. It recorded no packet to any address outside the Docker bridge. The machine-learning models were not downloaded in this drill, and the lab E2E network step for this candidate remains the capture of record.",
+      "source": "Local upgrade drill of apps/immich 0.10.0 (Immich v3.4.1) to this candidate (Immich v3.4.3), 2026-12-16",
+      "retrievedAt": "2026-12-16"
+    },
+    {
+      "type": "observed",
+      "claim": "The 3.4.3 machine-learning image still ships onnxruntime 1.31.0 and still defaults ORT_DISABLE_TELEMETRY to 1 in immich_ml/__init__.py. Upstream changed only its version string between 3.4.1 and 3.4.3.",
+      "source": "onnxruntime.__version__ and /usr/src/immich_ml/__init__.py in immich-machine-learning v3.4.3 (sha256:340428a7909778420429471f16ad6e0004065b2024f3e971e5069bb2cf3523af), and machine-learning/pyproject.toml in the v3.4.1...v3.4.3 compare",
+      "retrievedAt": "2026-12-16"
+    },
+    {
+      "type": "documented",
+      "claim": "Immich is still AGPL-3.0: LICENSE is byte-identical at v3.4.1 and v3.4.3. The privacy policy still reads \"Last updated: April 6, 2026\".",
+      "source": "LICENSE at v3.4.1 and v3.4.3, and https://immich.app/privacy-policy/",
+      "url": "https://immich.app/privacy-policy/",
+      "retrievedAt": "2026-12-16"
+    },
     {
       "type": "observed",
       "claim": "Immich 3.4.1 adds no outside host that the server or web client contacts on its own. Against 3.2.4, the https:// hosts embedded in the built web client and server add docs.futo.cloud (two help links on the FUTO Backups screens), simplewebauthn.dev (inside a developer error message of the passkey library) and two .invalid placeholders. None is requested in normal use. The map style URLs (tiles.immich.cloud, static.immich.cloud) and the version-check endpoints (version.immich.cloud, version.dev.immich.cloud) are unchanged.",
@@ -280,20 +312,20 @@
     {
       "kind": "privacy",
       "url": "https://immich.app/privacy-policy/",
-      "retrievedAt": "2026-11-15",
+      "retrievedAt": "2026-12-16",
       "publisher": "Immich project (FUTO)",
       "effectiveDate": "2026-04-06"
     },
     {
       "kind": "license",
-      "url": "https://github.com/immich-app/immich/blob/v3.4.1/LICENSE",
-      "retrievedAt": "2026-11-15",
+      "url": "https://github.com/immich-app/immich/blob/v3.4.3/LICENSE",
+      "retrievedAt": "2026-12-16",
       "publisher": "Immich project"
     },
     {
       "kind": "license",
       "url": "https://github.com/futo-org/backups",
-      "retrievedAt": "2026-11-15",
+      "retrievedAt": "2026-12-16",
       "publisher": "FUTO Holdings, Inc. (Source First License 1.1, bundled FUTO Backups orchestrator)"
     }
   ],
@@ -303,8 +335,8 @@
     "model": "claude-opus-5-5",
     "modelIdentifierSource": "runtime-reported",
     "skill": "assess-app-privacy",
-    "skillRevision": "0d400e7e0ff08cb409d03ae8e54bdcf0646eb095",
-    "repositoryCommit": "0d400e7e0ff08cb409d03ae8e54bdcf0646eb095"
+    "skillRevision": "cc5e5a6ae9722d7ec2cf8415b5ff52eed645c6a1",
+    "repositoryCommit": "cc5e5a6ae9722d7ec2cf8415b5ff52eed645c6a1"
   },
   "lastHumanReview": {
     "reviewer": "Rasmus Puls",
@@ -312,7 +344,7 @@
     "appVersion": "3.1.0"
   },
   "openQuestions": [
-    "The runtime captures behind this review's outbound list were taken on Immich 3.1.0 (lab) and in a local 3.2.4 to 3.4.1 drill (2026-11-15). The drill's capture saw no new host, but it ran outside a MOS lab and did not drive the web client. The lab E2E network step for this candidate is the capture of record.",
+    "The runtime captures behind this review's outbound list were taken on Immich 3.1.0 (lab), in a local 3.2.4 to 3.4.1 drill (2026-11-15) and a local 3.4.1 to 3.4.3 drill (2026-12-16). Neither drill saw a new host, but both ran outside a MOS lab and did not drive the web client. The lab E2E network step for this candidate is the capture of record.",
     "MOS's use of IMMICH_CONFIG_FILE to disable the version check has a wider effect than the privacy control it was chosen for: while that variable is set Immich rejects every system-configuration change, so storage templates, transcoding, machine-learning options, job concurrency, the backup schedule and the map are all frozen for the owner as well. Whether MOS should keep that trade, expose the settings it freezes, or disable the version check by another means is a packaging decision outside the scope of this review.",
     "Requests to the tile service carry a Referer header identifying the origin the Immich web client is served from. The capture was taken over loopback, so only http://127.0.0.1:2283/ was sent; a MOS deployment reached through a public domain would send that domain to Cloudflare alongside the tile coordinates under the browser default referrer policy. This is an inference from the observed header rather than a measured result, and has not been confirmed against a domain-based deployment.",
     "The /photos document returned no Content-Security-Policy and no Referrer-Policy header, and still carried X-Powered-By: Express, which suggests the helmet configuration shipped at server/helmet.json is not enforced on that response. The captured session contacted no host outside that policy, so nothing was observed escaping it, but the policy should be treated as a declaration of intent rather than an enforced control. Only one document response was examined. On 3.4.1 the document response still carries no Content-Security-Policy: upstream applies server/helmet.json only when IMMICH_HELMET_FILE is set, which this package does not do, so 3.4.0's stricter CSP (no unsafe-inline) does not reach MOS as packaged.",

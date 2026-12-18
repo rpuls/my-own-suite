@@ -61,8 +61,8 @@ Endpoint: `GET /api/server/ping` (returns `{"res":"pong"}`; the same path the up
 
 ## Notes
 
-- The server and machine-learning images are pinned to the amd64 manifests for Immich v3.4.1. The database and Valkey images follow the amd64 manifests of the digests pinned by the official Immich v3.4.1 Docker Compose file (Valkey 9.1.2) rather than their moving tags, so the package runs the combination upstream tests.
-- Immich database migrations are forward-only. Once a v3.4.1 instance has started and migrated, repinning the images to an earlier Immich version is not supported by upstream.
+- The server and machine-learning images are pinned to the amd64 manifests for Immich v3.4.3. The database and Valkey images follow the amd64 manifests of the digests pinned by the official Immich v3.4.3 Docker Compose file (Valkey 9.1.2) rather than their moving tags, so the package runs the combination upstream tests.
+- Immich database migrations are forward-only. Once a v3.4.3 instance has started and migrated, repinning the images to an earlier Immich version is not supported by upstream.
 - `immich-config.json` sets `backup.beta` to `false`, so the FUTO Backups screens stay hidden. The server still loads the FUTO Backups module, adds its empty `futo_backups_*` tables to the database and logs a harmless warning that both `/data` and `/usr/src/app/upload` exist. Media stays in `/usr/src/app/upload`.
 - Machine learning requires CPU with AVX2 support for optimal performance
 - All services are internal except the main Immich server port

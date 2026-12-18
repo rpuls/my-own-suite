@@ -12,10 +12,10 @@
       }
     },
     "immich": {
-      "appVersion": "3.4.1",
+      "appVersion": "3.4.3",
       "minimumMosVersion": "0.25.0",
-      "packageDigest": "sha256:cdda6a38254ea3bdf5a7a4c639a22ff01e31d5b4f186474ada0b387f22b2a6b4",
-      "packageVersion": "0.10.0",
+      "packageDigest": "sha256:1f51ab55a8827b994f716dfe13dc3013f217d4ffe299aaf0bd4afff44d5a12a4",
+      "packageVersion": "0.10.1",
       "path": "apps/immich",
       "privacy": {
         "posture": "external-dependency",
