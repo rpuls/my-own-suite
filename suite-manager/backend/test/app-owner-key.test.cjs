@@ -52,7 +52,7 @@ function recordingAgent(fatalKey = null) {
   };
 }
 
-async function installed(t, { fatalKey = null } = {}) {
+async function installed(t, { fatalKey = null, key = FIRST_KEY } = {}) {
   const root = await fsp.mkdtemp(path.join(os.tmpdir(), 'mos-owner-key-'));
   const appsDir = path.join(root, 'apps');
   await fsp.cp(path.join(repoApps, 'paperless-ngx'), path.join(appsDir, 'paperless-ngx'), { recursive: true });
@@ -66,7 +66,7 @@ async function installed(t, { fatalKey = null } = {}) {
   let tick = 0;
   const now = () => new Date(Date.UTC(2026, 11, 16) + (tick++ * 60_000));
   const service = new AppPackageService({ agent, appsDir, now, secretDir: path.join(root, 'secrets'), store });
-  await service.installPackage('paperless-ngx', { adminUsername: 'owner', ocrLanguage: 'eng', shortcutKey: FIRST_KEY, timeZone: 'Europe/Amsterdam' });
+  await service.installPackage('paperless-ngx', { adminUsername: 'owner', ocrLanguage: 'eng', ...(key ? { shortcutKey: key } : {}), timeZone: 'Europe/Amsterdam' });
   await service.applyPackageRuntime('paperless-ngx', context());
   return { agent, service, store };
 }
@@ -93,8 +93,47 @@ test('the key shown at install is the one the app runs with, and a weaker one is
   const secretDir = await fsp.mkdtemp(path.join(os.tmpdir(), 'mos-owner-key-rows-'));
   const manifest = withShortcutKey(paperlessManifest());
   assert.throws(() => createConfigRows({ input: { adminUsername: 'owner', shortcutKey: 'short' }, instanceId: 'x', manifest, secretDir }), { code: 'APP_SETUP_INVALID' });
-  const rows = createConfigRows({ input: { adminUsername: 'owner' }, instanceId: 'y', manifest, secretDir });
+  const rows = createConfigRows({ input: { adminUsername: 'owner', shortcutKey: FIRST_KEY }, instanceId: 'y', manifest, secretDir });
   assert.equal(rows.find((row) => row.key === 'shortcutKey').source, 'generated');
+});
+
+test('an app has no owner key until the owner makes one, even when the field is required', async (t) => {
+  const secretDir = await fsp.mkdtemp(path.join(os.tmpdir(), 'mos-owner-key-none-'));
+  const manifest = withShortcutKey(paperlessManifest(), { ...KEY_FIELD, required: true });
+  const rows = createConfigRows({ input: { adminUsername: 'owner' }, instanceId: 'z', manifest, secretDir });
+  assert.equal(rows.some((row) => row.key === 'shortcutKey'), false);
+
+  const { agent } = await installed(t, { key: null });
+  assert.equal(appliedKey(agent), undefined);
+});
+
+test('a key made later reaches the app, and one that stops it leaves the app without a key again', async (t) => {
+  const { agent, service, store } = await installed(t, { fatalKey: SECOND_KEY, key: null });
+  const keyRow = () => store.getAppConfig(store.getAppInstanceByPackageId('paperless-ngx').id).find((row) => row.key === 'shortcutKey');
+
+  assert.equal((await service.savePackageEnvironment('paperless-ngx', { entries: [], keys: { shortcutKey: FIRST_KEY } }, context())).status, 'applied');
+  assert.equal(appliedKey(agent), FIRST_KEY);
+  assert.ok(keyRow().fingerprint);
+
+  assert.equal((await service.savePackageEnvironment('paperless-ngx', { entries: [], keys: { shortcutKey: null } }, context())).status, 'applied');
+  assert.equal(appliedKey(agent), undefined);
+  assert.equal(keyRow(), undefined);
+
+  assert.equal((await service.savePackageEnvironment('paperless-ngx', { entries: [], keys: { shortcutKey: SECOND_KEY } }, context())).status, 'rolled-back');
+  assert.equal(appliedKey(agent), undefined);
+  assert.equal(keyRow(), undefined);
+});
+
+test('removing a key that the app cannot start without puts the key back', async (t) => {
+  const { agent, service } = await installed(t, { fatalKey: undefined });
+  agent.checkHealth = async () => {
+    const env = agent.state.compose?.services.find((item) => item.id === 'paperless')?.environment || {};
+    if (!env.SHORTCUT_KEY) throw new Error('container exited');
+    return { status: 'healthy' };
+  };
+  const saved = await service.savePackageEnvironment('paperless-ngx', { entries: [], keys: { shortcutKey: null } }, context());
+  assert.equal(saved.status, 'rolled-back');
+  assert.equal(appliedKey(agent), FIRST_KEY);
 });
 
 test('a new key replaces the old one in the running app, and only its fingerprint is kept', async (t) => {

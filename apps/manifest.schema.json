@@ -224,7 +224,7 @@
               },
               "ownerKey": {
                 "type": "boolean",
-                "description": "A generated secret that is the owner's to hold, such as an API key for a phone shortcut. MOS shows it once when it is made, and lets the owner replace it with a new one in the app's settings. Only for a value the app reads on every start, never one it stores on first start. Requires secret and generated. Added in MOS 0.25.0."
+                "description": "A generated secret that is the owner's to hold, such as an API key. MOS makes it only when the owner asks, at install or in the app's settings, shows it once, and lets the owner replace or remove it; until then the app runs without it, so the variable that reads it is unset. Only for a value the app reads on every start, never one it stores on first start. Requires secret and generated. Added in MOS 0.25.0."
               }
             }
           }

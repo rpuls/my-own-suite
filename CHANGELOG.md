@@ -21,7 +21,7 @@ Suite Manager shows these entries on its update screen, and `npm run release:che
 - **An app you install can be one of your AI assistants.** An app that acts as an AI assistant now appears under Settings → AI assistants the moment it is installed, with every app at Off, and you choose what it may do exactly as for Claude or ChatGPT. Nothing to paste at install. Uninstalling the app removes it.
   - **Compatibility:** a package declares `assistant` and reads `${mcp.url}`, `${mcp.token}` and `${mcp.enabled}` in a service environment, and must set `minimumMosVersion` to `0.25.0`; the token is a machine secret MOS mints at install and keeps in Suite Manager's state, backed up with it; an update that adds `assistant` asks for your consent.
 
-- **An app can give you a key of your own, and a new one whenever you want.** When an app needs a key you use somewhere else, such as an API key for a phone shortcut, the install form shows it once to copy. In the app's settings you can make a new key at any time: saving it restarts the app with the new key, and the old one stops working. MOS never shows a saved key again.
+- **An app can give you a key of your own, only when you ask for one.** When an app offers a key you use somewhere else, such as an API key, it has none until you make one, at install or later in the app's settings, so no key exists that nothing needs. MOS shows a new key once to copy. In the app's settings you can make a new key or remove it at any time: saving restarts the app, and the old key stops working. MOS never shows a saved key again.
   - **Compatibility:** a package marks a generated secret setup field `"ownerKey": true` and must set `minimumMosVersion` to `0.25.0`.
 
 ### Changed

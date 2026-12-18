@@ -172,7 +172,6 @@ async function main() {
   }
 
   const at = new Date().toISOString();
-
   const plain = packageIds.filter((id) => !keepsFolders(id));
   const [envApp, disabledApp] = [plain[0], plain.at(-1)];
   await service.savePackageEnvironment(envApp, {

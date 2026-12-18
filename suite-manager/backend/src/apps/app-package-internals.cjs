@@ -453,7 +453,8 @@ function createConfigRows({ input = {}, instanceId, manifest, secretDir }) {
   try {
     for (const field of setupFields(manifest)) {
       const hasUserValue = Object.hasOwn(supplied, field.id) && supplied[field.id] !== undefined && supplied[field.id] !== null && supplied[field.id] !== '';
-      const generated = generateValue(field);
+      // An owner key exists only once the owner makes one: an unused key is a way in nobody needs.
+      const generated = field.ownerKey === true ? undefined : generateValue(field);
       // ${owner.*} defaults resolve in the setup form, which knows the owner
       // profile. A caller that skips the form must supply the value itself —
       // storing the unresolved reference would ship it into a container as
@@ -463,7 +464,7 @@ function createConfigRows({ input = {}, instanceId, manifest, secretDir }) {
       if (hasUserValue && field.ownerKey === true && !ownerKeyValid(field, supplied[field.id])) {
         throw new AppPackageServiceError('APP_SETUP_INVALID', `${field.label || field.id} is not a key MOS made.`, 400);
       }
-      if ((value === undefined || value === null || value === '') && field.required === true) {
+      if ((value === undefined || value === null || value === '') && field.required === true && field.ownerKey !== true) {
         throw new AppPackageServiceError('APP_SETUP_REQUIRED', `${field.label || field.id} is required.`, 400);
       }
       if (value === undefined || value === null || value === '') continue;

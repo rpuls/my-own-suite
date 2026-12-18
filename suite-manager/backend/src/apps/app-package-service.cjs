@@ -1047,12 +1047,14 @@ class AppPackageService {
     });
 
     const at = this.now().toISOString();
-    for (const id of heldKeys.keys()) writeSecretFile(this.secretDir, instance.id, id, input.keys[id]);
+    const madeKeys = new Map([...heldKeys].filter(([, held]) => held.next !== null)
+      .map(([id, held]) => [id, writeSecretFile(this.secretDir, instance.id, id, held.next)]));
     this.store.transaction(() => {
       this.store.replaceAppEnvRows({ at, instanceId: instance.id, rows });
       this.store.insertAppInstanceFolders(instance.id, addedFolders, at);
-      for (const id of heldKeys.keys()) {
-        this.store.setAppConfigSecretFingerprint({ at, fingerprint: fingerprintFor(input.keys[id]), instanceId: instance.id, key: id });
+      for (const [id, held] of heldKeys) {
+        if (held.next === null) this.store.deleteAppConfigRows({ instanceId: instance.id, keys: [id] });
+        else this.store.putAppConfigSecret({ at, fingerprint: fingerprintFor(held.next), instanceId: instance.id, key: id, redactedLabel: held.label, secretRef: madeKeys.get(id), source: 'generated' });
       }
     });
 
@@ -1093,6 +1095,9 @@ class AppPackageService {
     for (const key of heldSecrets.keys()) {
       if (!keptKeys.has(key)) fs.rmSync(secretFilePath(this.secretDir, instance.id, key), { force: true });
     }
+    for (const [id, held] of heldKeys) {
+      if (held.next === null) fs.rmSync(secretFilePath(this.secretDir, instance.id, id), { force: true });
+    }
 
     return {
       instance: this.publicView(this.store.getAppInstanceByPackageId(packageId)),
@@ -1110,7 +1115,10 @@ class AppPackageService {
   // "your change was refused" from "and the app is in neither state".
   async rollbackPackageEnvironment({ addedFolders, heldKeys, heldSecrets, instance, packageId, previousRows, requestContext, rows }) {
     try {
-      for (const [id, held] of heldKeys) writeSecretFile(this.secretDir, instance.id, id, held.value);
+      for (const [id, held] of heldKeys) {
+        if (held.row) writeSecretFile(this.secretDir, instance.id, id, held.value);
+        else fs.rmSync(secretFilePath(this.secretDir, instance.id, id), { force: true });
+      }
       for (const row of rows) {
         if (!row.secret) continue;
         const key = ownerEnvSecretKey(row.service, row.name);
@@ -1122,7 +1130,8 @@ class AppPackageService {
         this.store.replaceAppEnvRows({ at, instanceId: instance.id, rows: previousRows });
         this.store.removeAppInstanceFolders(instance.id, addedFolders.map((folder) => folder.name));
         for (const [id, held] of heldKeys) {
-          this.store.setAppConfigSecretFingerprint({ at, fingerprint: held.fingerprint, instanceId: instance.id, key: id });
+          if (held.row) this.store.putAppConfigSecret({ ...held.row, at, instanceId: instance.id });
+          else this.store.deleteAppConfigRows({ instanceId: instance.id, keys: [id] });
         }
       });
       await this.applyPackageRuntime(packageId, requestContext);
@@ -1133,24 +1142,29 @@ class AppPackageService {
     }
   }
 
-  // The current value of every owner key the save replaces, read before any is
-  // overwritten so a rollback can put it back. Only a field the installed
-  // package marks ownerKey can be replaced, and only by a key of its declared strength.
+  // Each owner key the save makes, replaces or removes (`null`), with the row it
+  // had read before anything is written, so a rollback can put it back or take it away.
+  // Only a field the installed package marks ownerKey qualifies, and only a key of its declared strength.
   heldOwnerKeys(instance, manifest, keys) {
     const held = new Map();
     if (keys === undefined || keys === null) return held;
     if (!isRecord(keys)) throw new AppPackageServiceError('APP_KEY_INVALID', 'New keys must be sent as an object.', 400);
     const stored = this.store.getAppConfig(instance.id);
-    for (const [id, value] of Object.entries(keys)) {
+    for (const [id, next] of Object.entries(keys)) {
       const field = setupFields(manifest).find((candidate) => candidate.id === id);
-      const row = stored.find((candidate) => candidate.key === id);
-      if (!field || field.ownerKey !== true || !row?.secretRef) {
-        throw new AppPackageServiceError('APP_KEY_INVALID', `${manifest.name} has no key named ${id} that you can replace.`, 400);
+      if (!field || field.ownerKey !== true) {
+        throw new AppPackageServiceError('APP_KEY_INVALID', `${manifest.name} has no key named ${id}.`, 400);
       }
-      if (!ownerKeyValid(field, value)) {
+      if (next !== null && !ownerKeyValid(field, next)) {
         throw new AppPackageServiceError('APP_KEY_INVALID', `${field.label || id} is not a key MOS made.`, 400);
       }
-      held.set(id, { fingerprint: row.fingerprint, value: readSecretValue(this.secretDir, row.secretRef) });
+      const row = stored.find((candidate) => candidate.key === id && candidate.secretRef) || null;
+      held.set(id, {
+        label: field.redactedLabel || field.label || id,
+        next,
+        row: row && { fingerprint: row.fingerprint, key: id, redactedLabel: row.redactedLabel, secretRef: row.secretRef, source: row.source },
+        value: row ? readSecretValue(this.secretDir, row.secretRef) : null,
+      });
     }
     return held;
   }

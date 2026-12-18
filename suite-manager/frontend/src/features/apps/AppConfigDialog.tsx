@@ -177,10 +177,6 @@ function makeOwnerKey({ bytes, encoding }: OwnerKeySpec) {
   return btoa(String.fromCharCode(...random)).replace(/\+/gu, '-').replace(/\//gu, '_').replace(/=+$/u, '');
 }
 
-function freshOwnerKeys(fields: SetupField[]): OwnerKeys {
-  return Object.fromEntries(fields.flatMap((field) => (field.ownerKey ? [[field.id, makeOwnerKey(field.ownerKey)]] : [])));
-}
-
 // People copy KEY=value blocks out of upstream documentation, so that is the
 // shape this accepts. Blank lines and # comments are ignored; everything after
 // the first = is the value, verbatim, quotes and all.
@@ -285,8 +281,8 @@ export function AppConfigDialog({
   const [copied, setCopied] = useState(false);
   // Shown keys are on screen for the owner to copy; pending ones are what the
   // next save sends. MOS never reads a key back, so once closed it is gone.
-  const [shownKeys, setShownKeys] = useState<OwnerKeys>(() => (installed ? {} : freshOwnerKeys(fields)));
-  const [pendingKeys, setPendingKeys] = useState<OwnerKeys>({});
+  const [shownKeys, setShownKeys] = useState<OwnerKeys>({});
+  const [pendingKeys, setPendingKeys] = useState<Record<string, string | null>>({});
   const [copiedKey, setCopiedKey] = useState('');
   // A drive the app needs is picked at install. One it can do without stays out
   // of the way until the owner adds it here, in the running app's settings.
@@ -378,11 +374,18 @@ export function AppConfigDialog({
     if (installed) setPendingKeys((current) => ({ ...current, [field.id]: value }));
   }
 
+  function removeKey(field: SetupField) {
+    setShownKeys(({ [field.id]: _dropped, ...rest }) => rest);
+    setPendingKeys(({ [field.id]: _dropped, ...rest }) => (installed && storedFor(field.id)?.fingerprint ? { ...rest, [field.id]: null } : rest));
+  }
+
   function keyHelp(field: SetupField) {
-    if (!installed) return `Copy it now. Later MOS can make you a new one, but never show this one again.`;
-    if (pendingKeys[field.id]) return `Save to switch to this key. The old one stops working.`;
+    const had = Boolean(storedFor(field.id)?.fingerprint);
+    if (pendingKeys[field.id] === null) return `Save to remove it. Anything using it stops working.`;
+    if (pendingKeys[field.id]) return had ? `Save to switch to this key. The old one stops working.` : `Save to start using this key. Copy it now: MOS will not show it again.`;
     if (shownKeys[field.id]) return `Copy it now. MOS will not show it again.`;
-    return `MOS does not show a key again. Make a new one if you need it.`;
+    if (had) return `MOS does not show a key again. Make a new one if you need it.`;
+    return `${appName} has no key until you make one, so nothing can use it by accident. Make one when something needs it.`;
   }
 
   async function save() {
@@ -534,24 +537,6 @@ export function AppConfigDialog({
       </Rows>
     </div> : null}
 
-    {keyFields.length ? <div className="suite-app-config-group">
-      <Rows lead={!ownerFields.length}>
-        {keyFields.map((field) => {
-          const shown = shownKeys[field.id];
-          const label = splitFieldLabel(field.label).label;
-          return <Row help={keyHelp(field)} helpTone={shown ? 'permanent' : 'muted'} key={field.id} label={label}>
-            <RowTrailing>
-              {shown ? <>
-                <RowInput aria-label={label} code onFocus={(event) => event.currentTarget.select()} readOnly spellCheck={false} value={shown} />
-                <RowAction icon={copiedKey === field.id ? 'check' : 'copy'} label={copiedKey === field.id ? 'Key copied' : `Copy ${label}`} onClick={() => void copyKey(field.id)} />
-              </> : <RowValue>{`Hidden · ${fingerprintTail(storedFor(field.id)?.fingerprint ?? null)}`}</RowValue>}
-              {installed && !running ? null : <RowAction disabled={busy} icon="refresh" label={`Make a new ${label}`} onClick={() => newKey(field)} />}
-            </RowTrailing>
-          </Row>;
-        })}
-      </Rows>
-    </div> : null}
-
     {account ? <div className="suite-app-config-group">
       <p className="suite-app-config-group-title">Your sign-in for {appName}</p>
       <Rows>
@@ -606,6 +591,28 @@ export function AppConfigDialog({
         <Row help="Its own password keeps working, for its phone and TV apps." label="Sign in with My Own Suite">
           {`You can sign in to ${appName} with your My Own Suite account.`}
         </Row>
+      </Rows>
+    </div> : null}
+
+    {keyFields.length ? <div className="suite-app-config-group">
+      <Rows>
+        {keyFields.map((field) => {
+          const shown = shownKeys[field.id];
+          const removing = pendingKeys[field.id] === null;
+          const stored = Boolean(storedFor(field.id)?.fingerprint) && !removing;
+          const label = splitFieldLabel(field.label).label;
+          const changeable = !installed || running;
+          return <Row help={keyHelp(field)} helpTone={shown ? 'permanent' : 'muted'} key={field.id} label={label}>
+            <RowTrailing>
+              {shown ? <>
+                <RowInput aria-label={label} code onFocus={(event) => event.currentTarget.select()} readOnly spellCheck={false} value={shown} />
+                <RowAction icon={copiedKey === field.id ? 'check' : 'copy'} label={copiedKey === field.id ? 'Key copied' : `Copy ${label}`} onClick={() => void copyKey(field.id)} />
+              </> : <RowValue>{stored ? `Hidden · ${fingerprintTail(storedFor(field.id)?.fingerprint ?? null)}` : 'No key'}</RowValue>}
+              {changeable ? <RowAction disabled={busy} icon={shown || stored ? 'refresh' : 'plus'} label={shown || stored ? `Make a new ${label}` : `Make ${label}`} onClick={() => newKey(field)} /> : null}
+              {changeable && (shown || stored) ? <RowAction danger disabled={busy} icon="x" label={`Remove ${label}`} onClick={() => removeKey(field)} /> : null}
+            </RowTrailing>
+          </Row>;
+        })}
       </Rows>
     </div> : null}
 

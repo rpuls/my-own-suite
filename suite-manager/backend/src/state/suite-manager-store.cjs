@@ -1543,10 +1543,14 @@ class SuiteManagerStore {
     return this.getAppSource(id);
   }
 
-  setAppConfigSecretFingerprint({ at, fingerprint, instanceId, key }) {
+  putAppConfigSecret({ at, fingerprint, instanceId, key, redactedLabel, secretRef, source }) {
     this.database.prepare(`
-      UPDATE app_instance_config SET fingerprint = ?, updated_at = ? WHERE instance_id = ? AND key = ? AND secret_ref IS NOT NULL
-    `).run(fingerprint, at, instanceId, key);
+      INSERT INTO app_instance_config (instance_id, key, value_json, source, secret_ref, redacted_label, fingerprint, updated_at)
+      VALUES (?, ?, NULL, ?, ?, ?, ?, ?)
+      ON CONFLICT (instance_id, key) DO UPDATE SET
+        source = excluded.source, secret_ref = excluded.secret_ref, redacted_label = excluded.redacted_label,
+        fingerprint = excluded.fingerprint, updated_at = excluded.updated_at
+    `).run(instanceId, key, source, secretRef, redactedLabel, fingerprint, at);
   }
 
   deleteAppConfigRows({ instanceId, keys }) {
