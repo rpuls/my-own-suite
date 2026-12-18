@@ -1160,6 +1160,7 @@ test('updating an integration consumer keeps its integration env and reconciles 
     async promotePackageUpdate(input) { calls.push(['promote', input]); return { snapshotPath: candidateDir, status: 'snapshot-promoted' }; },
     async rollbackPackageUpdate(input) { calls.push(['rollback', input]); return { status: 'installed-restored' }; },
     async snapshotPackage(input) { return snapshotResult(input); },
+    async waitForAddress(input) { calls.push(['address', input]); return { status: 'ready' }; },
     async stagePackageUpdate(input) { calls.push(['stage', input]); return { snapshotPath: '/state/candidate', status: 'staged' }; },
     async status() { return agentStatus(); },
   };
