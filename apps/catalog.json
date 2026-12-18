@@ -78,10 +78,10 @@
       }
     },
     "radicale": {
-      "appVersion": "3.9.2",
+      "appVersion": "3.9.3.1",
       "minimumMosVersion": "0.24.0",
-      "packageDigest": "sha256:18d95b784dcae07f3d8c011795289e8197d7f029848aab84224558e0ac698588",
-      "packageVersion": "0.6.2",
+      "packageDigest": "sha256:6637d20633a81833d7312daf5992ec46c6e28f2e5932d17cdec3a2086d661b84",
+      "packageVersion": "0.6.3",
       "path": "apps/radicale",
       "privacy": {
         "posture": "private-by-default",
