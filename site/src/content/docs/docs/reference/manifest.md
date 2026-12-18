@@ -40,6 +40,7 @@ The **baseline** is generation 1 as locked in MOS 0.17.0: every package must set
 | [`assistant`](#acts-as-an-ai-assistant-assistant) | 0.25.0 | The app is one of the owner's AI assistants and may use the suite's tools. |
 | [`${mcp.*}`](#the-tool-server-namespace) | 0.25.0 | The suite's MCP address and the app's own token for it. |
 | [`setup.fields[].ownerKey`](#setup-fields-setupfields) | 0.25.0 | A generated secret the owner makes when they need it, copies once, and can replace or remove in the app's settings. |
+| [`health.page`](#health) | 0.25.0 | The page an owner lands on; the app shows Running, and opens, only once it loads. |
 
 ## A complete minimal manifest
 
@@ -142,6 +143,14 @@ Each route publishes one HTTPS hostname (`<host>.<suite-domain>`), terminated by
 ```
 
 `type` is `http` in generation 1. The URL's hostname **must be a declared service id** — the probe runs on the package network. Future probe types (`tcp`, …) arrive as new `type` values gated by `minimumMosVersion`.
+
+Many apps answer their health URL before the page an owner uses can load. `page` closes that gap: the path, on the app's first web route, of the page the owner lands on.
+
+```json
+"health": { "type": "http", "url": "http://seafile:80/api2/ping/", "page": "/accounts/login/" }
+```
+
+With `page`, the app is ready only when the health URL answers **and** the page loads at the app's own address with a 2xx status. Redirects are followed while they stay on the app's host; a 4xx, a 5xx or a redirect elsewhere is not ready. Until then the app shows **Starting** and its **Open** button waits, after an install, a restart or a reboot, and an update does not finish. Without `page`, any answer below 500 at the address counts, as before. Pick a page that only answers 2xx once the app is really usable, and leave `page` out for an app whose first route is `api`. Added in MOS 0.25.0.
 
 ## Setup fields (`setup.fields`)
 

@@ -292,20 +292,15 @@ export function requirementsFor(app: AppPackageSummary) {
   };
 }
 
-function defaultInstallSteps(showOnHomepage = true): InstallStep[] {
+// The server decides which steps a job has; these are only their words.
+function installStepTemplates(appName: string): InstallStep[] {
   return [
     { detail: 'Saving the app choice and generating any safe defaults.', id: 'prepare', label: 'Preparing app', status: 'pending' },
     { detail: 'Building and starting the app. Its first start can take a few minutes.', id: 'runtime', label: 'Starting app', reason: 'apps', status: 'pending' },
-    { detail: 'Creating your sign-in inside the app. Its address stays closed until it exists.', id: 'account', label: 'Your sign-in', reason: 'network', status: 'pending' },
-    { detail: 'Waiting until its web address opens, certificate included.', id: 'address', label: 'Web address', reason: 'network', status: 'pending' },
-    ...(showOnHomepage ? [{
-      detail: showOnHomepage ? 'Adding a clean shortcut to your private Homepage.' : 'Leaving Homepage unchanged for now.',
-      id: 'homepage',
-      label: 'Homepage shortcut',
-      reason: 'network',
-      status: 'pending',
-    } satisfies InstallStep] : []),
-    { detail: 'The app is ready to open.', id: 'ready', label: 'Ready', status: 'pending' },
+    { detail: `Setting up the username and password you chose inside ${appName}.`, id: 'account', label: 'Creating your user', reason: 'network', status: 'pending' },
+    { detail: `Waiting until ${appName}'s own page loads at its address, certificate included.`, id: 'address', label: `Checking ${appName} is ready`, reason: 'network', status: 'pending' },
+    { detail: 'Adding a clean shortcut to your private Homepage.', id: 'homepage', label: 'Adding Homepage shortcut', reason: 'network', status: 'pending' },
+    { detail: `${appName} is installed.`, id: 'ready', label: 'Finished', status: 'pending' },
   ];
 }
 
@@ -314,7 +309,7 @@ function defaultInstallSteps(showOnHomepage = true): InstallStep[] {
 export function installJobSteps(app: AppPackageSummary): InstallStep[] {
   const job = app.installJob;
   if (!job) return [];
-  const templates = defaultInstallSteps(true);
+  const templates = installStepTemplates(app.name);
   return job.steps.map((step) => ({ ...templates.find((template) => template.id === step.id)!, seconds: step.seconds, status: step.status }));
 }
 

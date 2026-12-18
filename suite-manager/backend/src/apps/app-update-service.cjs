@@ -451,6 +451,16 @@ class AppUpdateService {
     } finally { candidate?.cleanup?.(); }
   }
 
+  // An updated app whose page never loads is a failed update. A certificate still on its
+  // way is not: the address is the one the previous version served on.
+  async waitForLandingPage(packageId, manifest, publicUrl) {
+    const page = this.apps.landingPageOf(packageId, manifest, publicUrl);
+    if (!page) return;
+    const address = await this.agent.waitForAddress({ page, publicUrl: `${new URL(page).origin}/` });
+    if (address.status === 'ready' || address.awaiting === 'certificate') return;
+    throw new AppPackageServiceError('APP_UPDATE_PAGE_NOT_READY', `The updated app did not load ${new URL(page).pathname}; the last attempt got: ${address.lastProbe}.`, 502);
+  }
+
   // The whole update transaction is held under the app's key, not just its
   // durable part: the download, build, and runtime swap all happen before the
   // store has a record it could refuse a second update against.
@@ -699,6 +709,7 @@ class AppUpdateService {
       onStage('switch');
       const activated = await this.agent.activatePackageUpdate({ candidate: candidateRuntime, installed: installedRuntime });
       activatedRuntimes = { candidate: candidateRuntime, installed: installedRuntime };
+      await this.waitForLandingPage(packageId, candidate.manifest, appUrl.publicUrl);
       operation = this.store.advanceAppUpdate({ instanceId: instance.id, operationId, stage: 'candidate-healthy' });
       lastDurableStage = 'candidate-healthy';
       onStage('finish');

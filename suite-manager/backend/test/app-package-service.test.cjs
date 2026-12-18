@@ -2181,6 +2181,40 @@ test('snapshot failure leaves no app configuration or install record', async () 
   store.close();
 });
 
+test('a package without health.page is checked by its health URL and address alone, as before', async () => {
+  const checks = [];
+  const appAgent = {
+    async snapshotPackage(input) { return snapshotResult(input); },
+    async checkHealth(input) { checks.push(input); return { status: 'healthy' }; },
+    async status() { return agentStatus(); },
+  };
+  const store = new SuiteManagerStore(await tempStateDir());
+  const service = new AppPackageService({ agent: appAgent, appsDir: v2AppsDir, store });
+  await service.installPackage('stirling-pdf', STIRLING_SETUP);
+
+  await service.probeHealth('stirling-pdf');
+  assert.deepEqual(Object.keys(checks[0]).sort(), ['health', 'packageId']);
+  assert.deepEqual(service.readinessAddressOf('stirling-pdf', 'https://stirling-pdf.example.test/'), { publicUrl: 'https://stirling-pdf.example.test/' });
+
+  store.close();
+});
+
+test('a package with health.page is ready only once that page loads at the app\'s own address', async () => {
+  const store = new SuiteManagerStore(await tempStateDir());
+  const address = { host: 'home.example.test', kind: 'domain', scheme: 'https' };
+  const suiteAddress = { read: () => address, readOrNull: () => address };
+  const service = new AppPackageService({ agent: { async snapshotPackage(input) { return snapshotResult(input); }, async status() { return agentStatus(); } }, appsDir: v2AppsDir, store, suiteAddress });
+  await service.installPackage('stirling-pdf', STIRLING_SETUP);
+  const instance = store.getAppInstanceByPackageId('stirling-pdf');
+  const installed = service.installedPackageFor(instance);
+  const withPage = { ...installed, manifest: { ...installed.manifest, health: { ...installed.manifest.health, page: '/login' } } };
+
+  assert.equal(service.readinessCheck(instance, withPage).page, 'https://stirling-pdf.example.test/login');
+  assert.equal(service.landingPageOf('stirling-pdf', withPage.manifest, 'http://pdf.mos.home/'), 'http://pdf.mos.home/login');
+
+  store.close();
+});
+
 test('public URL reconciliation reapplies installed app routes and Homepage app entries', async () => {
   const calls = [];
   const appAgent = {

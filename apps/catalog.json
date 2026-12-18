@@ -91,8 +91,8 @@
     "seafile": {
       "appVersion": "13.0.28",
       "minimumMosVersion": "0.25.0",
-      "packageDigest": "sha256:eee2dff0c0057b9eb3363c653091aef39ecc5a9939c5d8c57f1c9a9fd663f1b0",
-      "packageVersion": "0.5.1",
+      "packageDigest": "sha256:d47cc5ecc699e8114bc0377c08cdfe53fc0d8657dcaa38160e95cd1890936d82",
+      "packageVersion": "0.5.2",
       "path": "apps/seafile",
       "privacy": {
         "posture": "private-by-default",

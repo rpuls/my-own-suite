@@ -2,6 +2,8 @@ const assert = require('node:assert/strict');
 const test = require('node:test');
 
 const { AppReadiness } = require('../src/apps/app-readiness.cjs');
+const { AppAgentCore } = require('../../../system-agents/apps/agent-core.cjs');
+const { SystemAppAdapter, probePage } = require('../../../system-agents/apps/system-adapter.cjs');
 
 function readiness(answers) {
   const checks = [];
@@ -63,4 +65,29 @@ test('a failed check is not repeated on every poll', async () => {
 test('an app with no running containers is not starting, it is something else', async () => {
   const { service } = readiness(new Map());
   assert.equal((await service.startingOf({}))('memos'), false);
+});
+
+test('an app whose health URL answers stays starting until its page loads with a 200', async () => {
+  const pageStatuses = [502, 200];
+  const agent = new AppAgentCore(new SystemAppAdapter({
+    probePage: (page) => probePage(page, async () => ({ status: pageStatuses.shift() })),
+    waitForReady: async () => {},
+  }), { easyDoorBase: () => null });
+  let clock = 0;
+  const service = new AppReadiness({
+    check: (packageId) => agent.checkHealth({
+      health: { host: 'seafile', target: 'http://127.0.0.1:18123/api2/ping/', type: 'http' },
+      packageId,
+      page: 'https://seafile.example.org/accounts/login/',
+    }),
+    now: () => clock,
+    retryMs: 10_000,
+    settleMs: 50,
+  });
+  const started = { seafile: '2026-12-18T01:00:00.000Z' };
+
+  assert.equal((await service.startingOf(started))('seafile'), true);
+  clock += 10_000;
+  assert.equal((await service.startingOf(started))('seafile'), false);
+  assert.deepEqual(pageStatuses, []);
 });

@@ -451,6 +451,28 @@ test('an address check takes only an app address, which it probes through this m
   await assert.rejects(() => core.waitForAddress({ host: '10.0.0.1', publicUrl: 'https://paperless.example.org/' }), AppRuntimeError);
 });
 
+test('an address check may name the app\'s page, only on the app\'s own address', async () => {
+  const calls = [];
+  const core = new AppAgentCore({ async waitForAppAddress(input) { calls.push(input); return { seconds: 3, status: 'ready' }; } });
+  const publicUrl = 'https://seafile.example.org/';
+
+  await core.waitForAddress({ page: 'https://seafile.example.org/accounts/login/', publicUrl });
+  assert.deepEqual(calls, [{ page: 'https://seafile.example.org/accounts/login/', publicUrl }]);
+  for (const page of ['https://other.example.org/accounts/login/', 'http://seafile.example.org/accounts/login/', 'https://seafile.example.org/a b', 'file:///etc/passwd']) {
+    await assert.rejects(() => core.waitForAddress({ page, publicUrl }), AppRuntimeError, page);
+  }
+});
+
+test('a health check may name the app\'s page, which the adapter loads after the health URL', async () => {
+  const calls = [];
+  const core = new AppAgentCore({ async checkAppHealth(input) { calls.push(input); return { status: 'healthy' }; } });
+  const health = { host: 'seafile', target: 'http://127.0.0.1:18123/api2/ping/', type: 'http' };
+
+  await core.checkHealth({ health, packageId: 'seafile', page: 'https://seafile.example.org/accounts/login/' });
+  assert.deepEqual(calls, [{ healthHost: 'seafile', healthTarget: 'http://127.0.0.1:18123/api2/ping/', packageId: 'seafile', page: 'https://seafile.example.org/accounts/login/' }]);
+  await assert.rejects(() => core.checkHealth({ health, packageId: 'seafile', page: '/accounts/login/' }), AppRuntimeError);
+});
+
 test('app remove accepts only documented removal fields', async () => {
   const calls = [];
   const core = new AppAgentCore({

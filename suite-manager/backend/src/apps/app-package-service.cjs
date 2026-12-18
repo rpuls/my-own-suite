@@ -73,6 +73,7 @@ const {
 const { accountInputProblem, accountOf } = require('../../../../shared/app-account-contract.cjs');
 const { HOST_ALIAS_PATTERN } = require('../../../../shared/app-agent-contract.cjs');
 const { baseHostOf } = require('../../../../shared/suite-address.cjs');
+const { appPublicUrlFor } = require('../address/app-public-urls.cjs');
 const { buildOperationDiagnostics } = require('../diagnostics/operation-diagnostics.cjs');
 const { readStoredRelay, smtpTemplateValues } = require('../settings/smtp-relay.cjs');
 const { AiServiceStore } = require('../ai/ai-service-store.cjs');
@@ -192,13 +193,35 @@ class AppPackageService {
     return (packageId) => (down(packageId) ? 'down' : starting(packageId) ? 'starting' : 'running');
   }
 
-  // One look at the app's own health check, recording nothing: the Apps screen asks this
+  // One look at whether the app is ready, recording nothing: the Apps screen asks this
   // of every app its containers restarted, and only the owner's refresh is an operation.
   async probeHealth(packageId) {
     const instance = this.store.getAppInstanceByPackageId(packageId);
-    const installedPackage = this.installedPackageFor(instance);
-    const health = this.renderedProjections(instance, installedPackage).find((projection) => projection.kind === 'health');
-    await this.agent.checkHealth({ health: runtimeHealthFor(installedPackage.manifest, health), packageId });
+    await this.agent.checkHealth(this.readinessCheck(instance, this.installedPackageFor(instance)));
+  }
+
+  // Ready is the health URL answering and, when the package names one, the page an owner lands on loading.
+  readinessCheck(instance, installedPackage, healthProjection = this.healthProjectionOf(instance, installedPackage)) {
+    const page = this.landingPageOf(instance.packageId, installedPackage.manifest);
+    return { health: runtimeHealthFor(installedPackage.manifest, healthProjection), packageId: instance.packageId, ...(page ? { page } : {}) };
+  }
+
+  healthProjectionOf(instance, installedPackage) {
+    return this.renderedProjections(instance, installedPackage).find((projection) => projection.kind === 'health');
+  }
+
+  // The full URL of `health.page` on the app's own address, or null when the package names none.
+  landingPageOf(packageId, manifest, publicUrl = null) {
+    if (!manifest.health?.page) return null;
+    const base = publicUrl || appPublicUrlFor(this.suiteAddress.read(), packageId, (id) => this.publicRouteHostFor(id)).publicUrl;
+    return new URL(manifest.health.page, base).href;
+  }
+
+  // What an install's last step waits on: the address answering, or the page loading there.
+  readinessAddressOf(packageId, publicUrl) {
+    const { manifest } = this.installedPackageFor(this.store.getAppInstanceByPackageId(packageId));
+    const page = this.landingPageOf(packageId, manifest, publicUrl);
+    return { publicUrl, ...(page ? { page } : {}) };
   }
 
   // The drives the storage module knows, or null when the agent cannot say.
@@ -836,8 +859,7 @@ class AppPackageService {
     }
 
     const installedPackage = this.installedPackageFor(instance);
-    const { manifest } = installedPackage;
-    const healthProjection = this.renderedProjections(instance, installedPackage).find((projection) => projection.kind === 'health');
+    const healthProjection = this.healthProjectionOf(instance, installedPackage);
     const { platformRevision } = this;
     const at = this.now().toISOString();
     const operationId = crypto.randomUUID();
@@ -848,10 +870,7 @@ class AppPackageService {
     };
 
     try {
-      const result = await this.agent.checkHealth({
-        health: runtimeHealthFor(manifest, healthProjection),
-        packageId: instance.packageId,
-      });
+      const result = await this.agent.checkHealth(this.readinessCheck(instance, installedPackage, healthProjection));
       this.store.recordAppHealthCheck({
         at,
         digest: healthProjection.digest,

@@ -629,6 +629,21 @@ test('manifest validation requires the health probe to target a declared service
   ]);
 });
 
+test('health.page names a path on a web route, from MOS 0.25.0', () => {
+  const health = (page) => ({ page, type: 'http', url: 'http://example-app:8080/healthz' });
+  assert.deepEqual(validateAppPackageManifest(validManifest({ health: health('/accounts/login/'), minimumMosVersion: '0.25.0' })), []);
+  assert.deepEqual(validateAppPackageManifest(validManifest({ health: health('/accounts/login/') })), ['health.page requires minimumMosVersion 0.25.0 or later.']);
+  assert.deepEqual(validateAppPackageManifest(validManifest({
+    health: health('/'),
+    homepage: undefined,
+    minimumMosVersion: '0.25.0',
+    routes: [{ host: 'example-app', kind: 'api', service: 'example-app' }],
+  })), ['health.page needs a first route that is a web route; an app with no web page keeps just health.url.']);
+  for (const page of ['accounts/login/', '//elsewhere.example/', 'https://example-app/', '/a b']) {
+    assert.ok(validateAppPackageManifest(validManifest({ health: health(page), minimumMosVersion: '0.25.0' })).length > 0, page);
+  }
+});
+
 test('manifest validation requires named package volumes, never host paths', () => {
   const withVolumes = (volumes) => validManifest({
     resources: { services: { 'example-app': { dockerfile: 'Dockerfile', internalPort: 8080, volumes } } },

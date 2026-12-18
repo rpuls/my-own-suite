@@ -112,7 +112,7 @@ function createAppJobs({ appAgent, appPackages, appUrls, homepageConfig, logger,
     prepare: (packageId, input) => appPackages.installPackage(packageId, input),
     progressOf: (packageId) => appPackages.installProgressOf(packageId),
     start: (packageId) => appPackages.startPackageRuntime(packageId, { ...appUrls.publicUrlOf(packageId), publicUrlFor: appUrls.publicUrls() }),
-    waitForAddress: (packageId) => appAgent.waitForAddress({ publicUrl: appUrls.publicUrlOf(packageId).publicUrl }),
+    waitForAddress: (packageId) => appAgent.waitForAddress(appPackages.readinessAddressOf(packageId, appUrls.publicUrlOf(packageId).publicUrl)),
   });
   const updateJobs = new AppUpdateJobs({
     logger,

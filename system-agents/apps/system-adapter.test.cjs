@@ -8,7 +8,7 @@ const { digestAppPackage } = require('../../suite-manager/backend/src/apps/packa
 const { StorageError } = require('./storage.cjs');
 const { CommandFailure } = require('../lib/command-output.cjs');
 
-const { ADDRESS_TIMEOUT_MS, CRASH_LOOP_RESTARTS, DISPLACED_INSTALLED_DIR, HEALTH_REFRESH_TIMEOUT_MS, HEALTH_TIMEOUT_MS, SystemAppAdapter, removeAppRouteBlock, upsertAppRouteBlock, waitForHttp } = require('./system-adapter.cjs');
+const { ADDRESS_TIMEOUT_MS, CRASH_LOOP_RESTARTS, DISPLACED_INSTALLED_DIR, HEALTH_REFRESH_TIMEOUT_MS, HEALTH_TIMEOUT_MS, SystemAppAdapter, probePage, removeAppRouteBlock, upsertAppRouteBlock, waitForHttp } = require('./system-adapter.cjs');
 
 async function tempDir() {
   return fsp.mkdtemp(path.join(os.tmpdir(), 'mos-app-agent-'));
@@ -1481,6 +1481,47 @@ test('an address still without a certificate after five minutes is reported wait
 
   const unanswered = addressAdapter([{ ok: false, probe: 'HTTP 502' }]);
   assert.equal((await unanswered.adapter.waitForAppAddress({ publicUrl: 'https://paperless.example.org/' })).awaiting, 'answer');
+});
+
+test('an app that names its page is waited for until that page loads, not until its address answers', async () => {
+  let clock = 0;
+  const pages = [{ ok: false, probe: 'HTTP 502 from /accounts/login/' }, { ok: true }];
+  const adapter = new SystemAppAdapter({
+    now: () => clock,
+    pause: async (ms) => { clock += ms; },
+    probeAddress: async () => assert.fail('the address alone is not the check'),
+    probePage: async (page) => { assert.equal(page, 'https://seafile.example.org/accounts/login/'); return pages.shift(); },
+  });
+
+  assert.deepEqual(await adapter.waitForAppAddress({ page: 'https://seafile.example.org/accounts/login/', publicUrl: 'https://seafile.example.org/' }), { seconds: 2, status: 'ready' });
+});
+
+test('a page loads on a 2xx reached through redirects on its own host, and nothing else', async () => {
+  const site = (answers) => async (url) => answers[url.href] || assert.fail(`unexpected ${url.href}`);
+  const page = 'https://budget.example.org/';
+
+  assert.deepEqual(await probePage(page, site({ [page]: { location: '/login', status: 302 }, 'https://budget.example.org/login': { status: 200 } })), { ok: true });
+  assert.deepEqual(await probePage(page, site({ [page]: { status: 401 } })), { ok: false, probe: 'HTTP 401 from /' });
+  assert.deepEqual(await probePage(page, site({ [page]: { status: 502 } })), { ok: false, probe: 'HTTP 502 from /' });
+  assert.deepEqual(await probePage(page, site({ [page]: { location: 'https://id.example.org/login', status: 302 } })), { ok: false, probe: 'HTTP 302 to id.example.org' });
+  assert.deepEqual(await probePage(page, site({ [page]: { location: '/', status: 302 } })), { ok: false, probe: 'more than 5 redirects from /' });
+  assert.deepEqual(await probePage(page, site({ [page]: { probe: 'ECONNREFUSED' } })), { ok: false, probe: 'ECONNREFUSED' });
+});
+
+test('a health check with a page fails while the page does not load, though the health URL answers', async () => {
+  const pages = [{ ok: false, probe: 'HTTP 502 from /accounts/login/' }, { ok: true }];
+  const adapter = new SystemAppAdapter({ probePage: async () => pages.shift(), waitForReady: async () => {} });
+  const check = { healthHost: 'seafile', healthTarget: 'http://127.0.0.1:18123/api2/ping/', page: 'https://seafile.example.org/accounts/login/' };
+
+  const failure = await adapter.checkAppHealth(check).then(() => null, (error) => error);
+  assert.equal(failure.code, 'APP_HEALTH_FAILED');
+  assert.equal(failure.details[0], 'https://seafile.example.org/accounts/login/ did not load; the probe got: HTTP 502 from /accounts/login/.');
+  assert.deepEqual(await adapter.checkAppHealth(check), { status: 'healthy' });
+});
+
+test('a health check without a page never loads one', async () => {
+  const adapter = new SystemAppAdapter({ probePage: async () => assert.fail('no page was named'), waitForReady: async () => {} });
+  assert.deepEqual(await adapter.checkAppHealth({ healthHost: 'web:3000', healthTarget: 'http://127.0.0.1:18123/health' }), { status: 'healthy' });
 });
 
 test('a stale volume refuses the install under its own code instead of as a start failure', async () => {

@@ -37,4 +37,4 @@ function createAppPublicUrls({ appPackages, homepageConfig, suiteAddress }) {
   };
 }
 
-module.exports = { createAppPublicUrls };
+module.exports = { appPublicUrlFor, createAppPublicUrls };

@@ -93,7 +93,7 @@ function addressNotice({ awaiting, lastProbe, publicUrl }) {
   const host = new URL(publicUrl).host;
   const message = awaiting === 'certificate'
     ? `${host} does not open yet because its certificate has not arrived. The app is installed and running, and the address opens as soon as the certificate does; MOS keeps asking for it.`
-    : `${host} did not answer within five minutes, although the app itself is installed and running.`;
+    : `${host} did not load within five minutes, although the app itself is installed and running. MOS keeps checking.`;
   return { detail: `Last attempt on ${host}: ${lastProbe}`, message };
 }
 

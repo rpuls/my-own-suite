@@ -218,8 +218,11 @@ function assertRuntimeRequest(input, { allowExpectedInstalledDigest = false } = 
   return { routes: normalizedRoutes, services };
 }
 
+const PUBLIC_URL_PATTERN = /^https?:\/\/[a-z0-9](?:[a-z0-9.-]{0,251}[a-z0-9])?\/$/u;
+const PAGE_URL_PATTERN = /^https?:\/\/[a-z0-9](?:[a-z0-9.-]{0,251}[a-z0-9])?\/[A-Za-z0-9._~!$&'()*+,;=:@%/?-]{0,220}$/u;
+
 function assertHealthCheckRequest(input) {
-  if (!exactKeys(input, ['health', 'packageId'])) {
+  if (!allowedKeys(input, { optional: ['page'], required: ['health', 'packageId'] })) {
     throw new AppRuntimeError('INVALID_APP_RUNTIME_REQUEST', 'Only the documented app health fields are accepted.');
   }
   assertString(input.packageId, 'packageId', PACKAGE_ID_PATTERN);
@@ -236,16 +239,23 @@ function assertHealthCheckRequest(input) {
     throw new AppRuntimeError('INVALID_APP_RUNTIME_REQUEST', 'The health check must target a loopback app port.');
   }
   assertString(input.health.host, 'health.host', HEALTH_HOST_PATTERN);
-  return input.health;
+  if (input.page !== undefined) assertString(input.page, 'page', PAGE_URL_PATTERN);
+  return { ...input.health, page: input.page ?? null };
 }
 
-// Only ever probed through Caddy on this machine, so the URL picks a site, not a destination.
+// Only ever probed through Caddy on this machine, so a URL picks a site, not a destination.
 function assertAddressRequest(input) {
-  if (!exactKeys(input, ['publicUrl'])) {
+  if (!allowedKeys(input, { optional: ['page'], required: ['publicUrl'] })) {
     throw new AppRuntimeError('INVALID_APP_RUNTIME_REQUEST', 'Only the documented app address fields are accepted.');
   }
-  assertString(input.publicUrl, 'publicUrl', /^https?:\/\/[a-z0-9](?:[a-z0-9.-]{0,251}[a-z0-9])?\/$/u);
-  return input;
+  assertString(input.publicUrl, 'publicUrl', PUBLIC_URL_PATTERN);
+  if (input.page !== undefined) {
+    assertString(input.page, 'page', PAGE_URL_PATTERN);
+    if (new URL(input.page).origin !== new URL(input.publicUrl).origin) {
+      throw new AppRuntimeError('INVALID_APP_RUNTIME_REQUEST', 'The page must be on the app\'s own address.');
+    }
+  }
+  return { page: input.page ?? null, publicUrl: input.publicUrl };
 }
 
 // `allowInstance` is what separates an uninstall from a stop: only an uninstall
@@ -717,6 +727,7 @@ class AppAgentCore {
       healthHost: health.host,
       healthTarget: health.target,
       packageId: input.packageId,
+      ...(health.page ? { page: health.page } : {}),
     });
     return {
       ...result,
@@ -726,8 +737,8 @@ class AppAgentCore {
   }
 
   async waitForAddress(input) {
-    const { publicUrl } = assertAddressRequest(input);
-    return { ...await this.adapter.waitForAppAddress({ publicUrl }), publicUrl };
+    const { page, publicUrl } = assertAddressRequest(input);
+    return { ...await this.adapter.waitForAppAddress({ ...(page ? { page } : {}), publicUrl }), publicUrl };
   }
 
   async remove(input) {

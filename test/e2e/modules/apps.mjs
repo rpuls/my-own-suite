@@ -145,7 +145,7 @@ async function installViaUi(ctx, app) {
     await dialog.getByRole('button', { name: /^Install$/iu }).click();
     await expect(dialog).toBeHidden({ timeout: 30000 });
 
-    await expect(details.getByText(/Preparing app|Starting app|Homepage shortcut|Ready to open|Install complete/iu).first()).toBeVisible({ timeout: 30000 });
+    await expect(details.getByText(/Preparing app|Starting app|Creating your user|Checking .+ is ready|Adding Homepage shortcut|Finished/iu).first()).toBeVisible({ timeout: 30000 });
     if (!capturedOnce.has('app-install-progress')) {
       capturedOnce.add('app-install-progress');
       await capturePageShot(page, 'app-install-progress');

@@ -70,6 +70,7 @@ const CRASH_CHECK_INTERVAL_MS = 5_000;
 const ADDRESS_TIMEOUT_MS = 5 * 60_000;
 const ADDRESS_RETRY_MS = 2_000;
 const HEALTH_REFRESH_TIMEOUT_MS = 5_000;
+const PAGE_REDIRECT_LIMIT = 5;
 // What a failure report quotes from each container's own log. A crash loop
 // prints its reason in its last few lines; the full log stays in the
 // diagnostics bundle.
@@ -374,26 +375,46 @@ function waitForHttp(url, { crashCheckMs = CRASH_CHECK_INTERVAL_MS, crashed = as
 }
 
 // One request through this machine's Caddy, checking the certificate as a browser would.
-function probeAddress(publicUrl) {
-  const url = new URL(publicUrl);
+function requestThroughCaddy(url) {
   const secure = url.protocol === 'https:';
   return new Promise((resolve) => {
     const request = (secure ? https : http).request({
       agent: false,
       headers: { Host: url.host },
       host: '127.0.0.1',
-      path: url.pathname,
+      path: `${url.pathname}${url.search}`,
       port: secure ? 443 : 80,
       ...(secure ? { servername: url.hostname } : {}),
       timeout: 5000,
     }, (response) => {
       response.resume();
-      resolve(response.statusCode < 500 ? { ok: true } : { ok: false, probe: `HTTP ${response.statusCode}` });
+      resolve({ location: response.headers.location, status: response.statusCode });
     });
     request.on('timeout', () => request.destroy(new Error('TIMEOUT')));
-    request.on('error', (error) => resolve({ ok: false, probe: describeConnectionError(error) }));
+    request.on('error', (error) => resolve({ probe: describeConnectionError(error) }));
     request.end();
   });
+}
+
+async function probeAddress(publicUrl) {
+  const { probe, status } = await requestThroughCaddy(new URL(publicUrl));
+  if (probe) return { ok: false, probe };
+  return status < 500 ? { ok: true } : { ok: false, probe: `HTTP ${status}` };
+}
+
+// The page an owner lands on loads: a 2xx, reached only through redirects on its own host.
+async function probePage(pageUrl, request = requestThroughCaddy) {
+  let url = new URL(pageUrl);
+  for (let redirects = 0; ; redirects += 1) {
+    const { location, probe, status } = await request(url);
+    if (probe) return { ok: false, probe };
+    if (status >= 200 && status < 300) return { ok: true };
+    if (status < 300 || status >= 400 || !location) return { ok: false, probe: `HTTP ${status} from ${url.pathname}` };
+    const next = new URL(location, url);
+    if (next.hostname !== url.hostname) return { ok: false, probe: `HTTP ${status} to ${next.host}` };
+    if (redirects >= PAGE_REDIRECT_LIMIT) return { ok: false, probe: `more than ${PAGE_REDIRECT_LIMIT} redirects from ${new URL(pageUrl).pathname}` };
+    url = next;
+  }
 }
 
 // A refused handshake arrives as a bare EPROTO; OpenSSL's reason is inside the message.
@@ -426,6 +447,7 @@ class SystemAppAdapter {
     pause = (ms) => new Promise((resolve) => { setTimeout(resolve, ms); }),
     pausedPages,
     probeAddress: probe = probeAddress,
+    probePage: pageProbe = probePage,
     routesPath = APP_ROUTES_PATH,
     runtimeDir,
     storage,
@@ -451,6 +473,7 @@ class SystemAppAdapter {
     });
     this.pause = pause;
     this.probeAddress = probe;
+    this.probePage = pageProbe;
     this.routesPath = routesPath;
     this.pausedPages = pausedPages || new PausedPages({ appNameOf: (packageId) => this.installedAppName(packageId), routesPath });
     this.reopening = Promise.resolve();
@@ -722,10 +745,10 @@ class SystemAppAdapter {
     return null;
   }
 
-  async waitForAppAddress({ publicUrl }) {
+  async waitForAppAddress({ page = null, publicUrl }) {
     const started = this.now();
     for (;;) {
-      const result = await this.probeAddress(publicUrl);
+      const result = page ? await this.probePage(page) : await this.probeAddress(publicUrl);
       const seconds = Math.round((this.now() - started) / 1000);
       if (result.ok) return { seconds, status: 'ready' };
       if (this.now() - started >= ADDRESS_TIMEOUT_MS) {
@@ -1459,13 +1482,15 @@ class SystemAppAdapter {
     return true;
   }
 
-  async checkAppHealth({ healthHost, healthTarget }) {
+  async checkAppHealth({ healthHost, healthTarget, page = null }) {
     try {
       await this.waitForReady(healthTarget, { deadlineMs: HEALTH_REFRESH_TIMEOUT_MS, host: healthHost });
-      return { status: 'healthy' };
     } catch (error) {
       throw new AppApplyError('health', [describeProbe(error, healthTarget)]);
     }
+    const loaded = page ? await this.probePage(page) : { ok: true };
+    if (!loaded.ok) throw new AppApplyError('health', [`${page} did not load; the probe got: ${loaded.probe}.`]);
+    return { status: 'healthy' };
   }
 
   // The container names attached to a network, empty when there is no such network.
@@ -1668,6 +1693,7 @@ module.exports = {
   SystemAppAdapter,
   atomicWrite,
   probeAddress,
+  probePage,
   removeAppRouteBlock,
   upsertAppRouteBlock,
   waitForHttp,

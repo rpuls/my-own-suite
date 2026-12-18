@@ -2,7 +2,7 @@
   "manifestVersion": 1,
   "id": "seafile",
   "name": "Seafile",
-  "version": "0.5.1",
+  "version": "0.5.2",
   "appVersion": "13.0.28",
   "minimumMosVersion": "0.25.0",
   "packageFiles": [
@@ -256,7 +256,8 @@
   },
   "health": {
     "type": "http",
-    "url": "http://seafile:80/api2/ping/"
+    "url": "http://seafile:80/api2/ping/",
+    "page": "/accounts/login/"
   },
   "exports": {
     "filePlatform": {

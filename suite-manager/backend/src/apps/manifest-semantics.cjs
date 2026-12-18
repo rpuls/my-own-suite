@@ -310,6 +310,8 @@ function validateRouteSemantics(manifest, errors) {
   }
 }
 
+const HEALTH_PAGE_MINIMUM_MOS_VERSION = '0.25.0';
+
 function validateHealthSemantics(manifest, errors) {
   const url = manifest.health?.url;
   if (!hasText(url)) return;
@@ -322,6 +324,14 @@ function validateHealthSemantics(manifest, errors) {
   }
   if (!serviceIdsOf(manifest).has(parsed.hostname)) {
     errors.push(`health.url hostname must be a declared service id, got "${parsed.hostname}".`);
+  }
+  if (manifest.health.page === undefined) return;
+  const firstRoute = Array.isArray(manifest.routes) ? manifest.routes[0] : null;
+  if (!isRecord(firstRoute) || firstRoute.kind === 'api') {
+    errors.push('health.page needs a first route that is a web route; an app with no web page keeps just health.url.');
+  }
+  if (typeof manifest.minimumMosVersion === 'string' && compareSemver(manifest.minimumMosVersion, HEALTH_PAGE_MINIMUM_MOS_VERSION) < 0) {
+    errors.push(`health.page requires minimumMosVersion ${HEALTH_PAGE_MINIMUM_MOS_VERSION} or later.`);
   }
 }
 

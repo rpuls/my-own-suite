@@ -395,6 +395,11 @@ the update or install path requires SSH.
   machine running only that app is a provider at another address. The worker holds no owner data, so
   it is the one node that can join before backups, updates and health span machines; the rest of
   clustering waits for those. Post-alpha. *(Large)*
+- **L14 — One wildcard certificate per suite address.** Each app address gets its own certificate
+  today, so every install spends Let's Encrypt rate limit per app and writes every app name into the
+  public certificate logs, which tells anyone what a server runs. Where MOS can answer DNS challenges
+  (the dns01 route), one wildcard certificate for the suite address covers every app, present and
+  future. *(Medium)*
 
 ---
 

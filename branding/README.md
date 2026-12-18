@@ -50,8 +50,8 @@ A job with steps shows each running step's own spinner, not one for the whole jo
 | | Finishing | Default |
 | App install | Preparing app | Default |
 | | Starting app | Apps |
-| | Your sign-in, Web address, Homepage shortcut | Network |
-| | Ready | Default |
+| | Creating your user, Checking {app} is ready, Adding Homepage shortcut | Network |
+| | Finished | Default |
 | MOS update | Backing up your suite | Apps |
 | | Downloading, Building the new version of MOS | Default |
 | | Restarting MOS on the new version | Restart |
