@@ -51,9 +51,9 @@ Immich then starts on the network, and a background job uses the key: if `/media
 
 ## Sign In With My Own Suite
 
-The manifest declares `oidc` (redirect paths `/auth/login` and `/user-settings`, `client_secret_post`). While the owner allows it, `immich-server` gets `MOS_OIDC_ISSUER`, `MOS_OIDC_CLIENT_ID`, `MOS_OIDC_CLIENT_SECRET` and `MOS_OIDC_SUBJECT`, and [entrypoint.sh](./entrypoint.sh) writes an `oauth` block into the config file: button "Sign in with My Own Suite", `autoRegister` and `autoLaunch` off, scope `openid email profile`. Password login stays on.
+The manifest declares `oidc` (redirect paths `/auth/login` and `/user-settings`, `client_secret_post`). `immich-server` gets `MOS_OIDC_ISSUER`, `MOS_OIDC_CLIENT_ID`, `MOS_OIDC_CLIENT_SECRET` and `MOS_OIDC_SUBJECT`, and [entrypoint.sh](./entrypoint.sh) writes an `oauth` block into the config file: button "Sign in with My Own Suite", `autoRegister` and `autoLaunch` off, scope `openid profile`. Password login stays on.
 
-Immich falls back to matching a sign-in by email, so at start `link_owner` sets the oldest administrator's `oauthId` to the subject once Immich answers, then records it in `/usr/src/app/upload/.mos-oidc-linked` so an unlink inside Immich is respected. `mobileOverrideEnabled` stays off: the provider approves the owner without a question, and Immich's `/api/oauth/mobile-redirect` relay would forward the code to any phone app that claims `app.immich://`. The phone app keeps the password. With the switch off the variables are absent, the block is left out, and Immich keeps OAuth off.
+Immich matches a sign-in by `oauthId`, and by email when the token carries one, so the scope leaves `email` out: otherwise, once the owner unlinked, an Immich account with the owner's email would receive the owner's sign-in. At start `link_owner` sets the oldest administrator's `oauthId` to the subject once Immich answers, then records it in `/usr/src/app/upload/.mos-oidc-linked` so an unlink inside Immich is respected; the owner links again from Immich's account settings. `mobileOverrideEnabled` stays off: the provider approves the owner without a question, and Immich's `/api/oauth/mobile-redirect` relay would forward the code to any phone app that claims `app.immich://`. The phone app keeps the password.
 
 ## Health Check
 

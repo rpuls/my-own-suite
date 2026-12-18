@@ -2,7 +2,7 @@
   "manifestVersion": 1,
   "id": "immich",
   "name": "Immich",
-  "version": "0.10.1",
+  "version": "0.10.2",
   "appVersion": "3.4.3",
   "minimumMosVersion": "0.25.0",
   "architectures": [

@@ -47,8 +47,8 @@ if (host) {
     },
   };
 }
-// "Sign in with My Own Suite", while the owner allows it. link_owner ties the owner's
-// MOS identity to the administrator, and auto-register stays off so only that account can use it.
+// "Sign in with My Own Suite". link_owner ties the owner's MOS identity to the administrator;
+// without the email scope Immich cannot match any other account, and auto-register stays off.
 const issuer = (e.MOS_OIDC_ISSUER || '').trim();
 if (issuer) {
   config.oauth = {
@@ -62,7 +62,7 @@ if (issuer) {
     issuerUrl: issuer,
     // Phone apps keep the password: Immich's relay would hand the code to any app claiming app.immich://.
     mobileOverrideEnabled: false,
-    scope: 'openid email profile',
+    scope: 'openid profile',
     tokenEndpointAuthMethod: 'client_secret_post',
   };
 }
@@ -130,8 +130,8 @@ async function serverAnswers() {
 JS
 }
 
-# Ties the owner's MOS identity to the oldest administrator once, so Immich never
-# falls back to matching by email. A later unlink inside Immich is respected.
+# Ties the owner's MOS identity to the oldest administrator once. A later unlink inside
+# Immich is respected: the owner links again from Immich's account settings.
 link_owner() {
   MOS_SERVER_PID=$1 node <<'JS'
 const fs = require('fs');
