@@ -1528,6 +1528,11 @@ a.suite-files-name {
   font-size: 1rem;
 }
 
+/* The side inset matches the rows' top inset, so the icon sits square in its corner. */
+.suite-app-catalog-sections .mos-panel-flush {
+  --mos-panel-pad: var(--mos-space-3);
+}
+
 /* A summary can wrap to two lines; the icon stays with the name. */
 .suite-app-catalog-sections .mos-disclosure-lead {
   align-self: flex-start;
