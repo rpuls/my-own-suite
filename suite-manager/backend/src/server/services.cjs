@@ -166,7 +166,7 @@ function createServices({
   const vault = new VaultService({ agent: vaultAgent, logger, verifyOwnerPassword: (password) => setup.verifyOwnerPassword(password) });
 
   const homepage = createHomepageProxy({ upstream: homepageUpstream, upstreamHost: homeHost });
-  const dashboardIcons = new DashboardIconFiles({ cacheRoot: path.join(stateDir, 'dashboard-icons') });
+  const dashboardIcons = new DashboardIconFiles();
   const homepageConfig = new HomepageService({
     agent: homepageAgent,
     appHosts: () => appPackages.appRouteHosts(),

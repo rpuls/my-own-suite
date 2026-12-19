@@ -113,7 +113,7 @@ export function IconPicker({ helperText, label, onChange, search, value }: {
   const status = searchFailed
     ? 'The icon list could not be loaded. Type an icon name or an image path instead.'
     : artFailed
-      ? 'MOS could not fetch the icon pictures, so check that the server is online. A name you pick still works.'
+      ? 'The icon pictures are not installed on this server yet; the next platform update installs them. A name you pick still works.'
       : helperText;
 
   return <div className="suite-control mos-icon-picker">

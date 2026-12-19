@@ -112,7 +112,7 @@ test('the icon search answers names and suite addresses, and a known name is add
   const added = [];
   const agent = { async addLink(input) { added.push(input.entry.icon); return { changed: true, file: 'services.template.yaml', revision: 'r2' }; } };
   const svg = require('node:path').join(__dirname, '..', '..', '..', 'infrastructure', 'homepage', 'images', 'github.svg');
-  const dashboardIcons = { async file(id) { if (id !== 'firefox') throw Object.assign(new Error('There is no icon by that name.'), { code: 'DASHBOARD_ICON_NOT_FOUND', statusCode: 404 }); return svg; } };
+  const dashboardIcons = { file(id) { if (id !== 'firefox') throw Object.assign(new Error('There is no icon by that name.'), { code: 'DASHBOARD_ICON_NOT_FOUND', statusCode: 404 }); return svg; } };
   await withRoutes({ dashboardIcons, homepageConfig: homepageConfig(agent) }, async (call) => {
     const found = await call('GET', '/customize/icons?q=web%20browser');
     assert.equal(found.status, 200);

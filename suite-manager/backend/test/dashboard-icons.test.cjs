@@ -8,7 +8,6 @@ const { DashboardIconFiles, ICON_PATH_PREFIX, searchIcons, tileIconFor } = requi
 const INDEX = require('../src/homepage/dashboard-icons.json');
 
 const ids = (query, limit) => searchIcons(query, { limit }).map((icon) => icon.id);
-const SVG = Buffer.from('<svg xmlns="http://www.w3.org/2000/svg"></svg>');
 
 test('the committed index is names at one pinned commit, without who changed them', () => {
   assert.match(INDEX.commit, /^[0-9a-f]{40}$/u);
@@ -17,7 +16,8 @@ test('the committed index is names at one pinned commit, without who changed the
   assert.ok(entries.length > 1000);
   for (const [id, entry] of entries) {
     assert.match(id, /^[a-z0-9][a-z0-9._-]*$/u);
-    assert.ok(['png', 'svg'].includes(entry[0]) && entry.length === 3, id);
+    assert.match(entry[0], /^(?:svg\/[a-z0-9._-]+\.svg|webp\/[a-z0-9._-]+\.webp)$/u, id);
+    assert.equal(entry.length, 3, id);
   }
   assert.doesNotMatch(fs.readFileSync(require.resolve('../src/homepage/dashboard-icons.json'), 'utf8'), /@|"author"|"update"/u);
 });
@@ -43,27 +43,24 @@ test("a name the set knows becomes the suite's own copy, and anything else stays
   for (const typed of ['mdi-link', '/images/github.svg', 'https://example.com/a.png', 'no-such-icon-anywhere']) assert.equal(tileIconFor(typed), typed);
 });
 
-function iconFiles(t, fetchImpl) {
-  const cacheRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'mos-icons-'));
-  t.after(() => fs.rmSync(cacheRoot, { force: true, recursive: true }));
-  return { cacheRoot, files: new DashboardIconFiles({ cacheRoot, fetchImpl }) };
+function installed(t, files) {
+  const installRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'mos-icons-'));
+  t.after(() => fs.rmSync(installRoot, { force: true, recursive: true }));
+  const directory = path.join(installRoot, INDEX.commit);
+  fs.mkdirSync(path.join(directory, 'svg'), { recursive: true });
+  for (const [file, content] of Object.entries(files)) fs.writeFileSync(path.join(directory, file), content);
+  return new DashboardIconFiles({ installRoot });
 }
 
-test('an icon is fetched once from the pinned commit and served from the cache after', async (t) => {
-  const asked = [];
-  const { cacheRoot, files } = iconFiles(t, async (url) => { asked.push(url); return new Response(SVG); });
-  fs.mkdirSync(path.join(cacheRoot, 'an-older-pin'), { recursive: true });
-  const [first, second] = await Promise.all([files.file('firefox'), files.file('firefox')]);
-  assert.equal(first, second);
-  assert.equal(await files.file('firefox'), first);
-  assert.deepEqual(asked, [`https://raw.githubusercontent.com/homarr-labs/dashboard-icons/${INDEX.commit}/svg/firefox.svg`]);
-  assert.deepEqual(fs.readdirSync(cacheRoot), [INDEX.commit], 'icons from an earlier pin are dropped');
+test('an icon is served from the set installed with MOS, and nothing is fetched', (t) => {
+  const icons = installed(t, { '.staged': INDEX.commit, 'svg/firefox.svg': '<svg/>', 'svg/dagster-light.svg': '<svg/>' });
+  assert.match(icons.file('firefox'), /svg[\\/]firefox\.svg$/u);
+  assert.match(icons.file('dagster'), /dagster-light\.svg$/u, 'an icon published only as variants is served as its light one');
+  assert.throws(() => icons.file('no-such-icon-anywhere'), { code: 'DASHBOARD_ICON_NOT_FOUND', statusCode: 404 });
+  assert.throws(() => icons.file('github'), { code: 'DASHBOARD_ICON_NOT_INSTALLED', statusCode: 404 });
 });
 
-test('an unknown name, an unreachable host and a file that is not an image are refused', async (t) => {
-  const offline = iconFiles(t, async () => { throw new TypeError('fetch failed'); }).files;
-  await assert.rejects(offline.file('no-such-icon-anywhere'), { code: 'DASHBOARD_ICON_NOT_FOUND', statusCode: 404 });
-  await assert.rejects(offline.file('firefox'), { code: 'DASHBOARD_ICON_UNAVAILABLE', statusCode: 502 });
-  const page = iconFiles(t, async () => new Response('<html>not an icon</html>')).files;
-  await assert.rejects(page.file('firefox'), { code: 'DASHBOARD_ICON_UNAVAILABLE' });
+test('a set whose install did not finish serves nothing', (t) => {
+  const icons = installed(t, { 'svg/firefox.svg': '<svg/>' });
+  assert.throws(() => icons.file('firefox'), { code: 'DASHBOARD_ICON_NOT_INSTALLED' });
 });

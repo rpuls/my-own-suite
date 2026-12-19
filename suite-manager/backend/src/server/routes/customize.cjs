@@ -48,7 +48,7 @@ function customizeRoutes({ dashboardIcons, homepageConfig }) {
       pattern: /^\/customize\/icons\/([^/]+)$/u,
       signIn: CUSTOMIZE,
       handler: async ({ params: [id], response }) => {
-        fileResponse(response, await dashboardIcons.file(id), ICON_HEADERS);
+        fileResponse(response, dashboardIcons.file(id), ICON_HEADERS);
       },
     },
     {
