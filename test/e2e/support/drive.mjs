@@ -50,7 +50,7 @@ node="$(readlink -f "/sys/class/block/$(basename "$dev")")"
 # ntfs3 marks a drive dirty at the first write since it was flushed: a write in
 # flight when the cable goes, as from a writer app, after the journey's files are safe.
 sync
-date > "${STORAGE_MOUNT_ROOT}/$uuid/MOS-lab-unplugged.txt"
+date > "${STORAGE_MOUNT_ROOT}/$uuid/MOS-lab-unplugged.txt" 2>/dev/null || true # a read-only drive takes no write
 sleep 1
 if [ -e "$node/device/delete" ]; then
   echo scsi > "$record"
