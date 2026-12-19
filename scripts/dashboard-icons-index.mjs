@@ -37,12 +37,16 @@ function servedFile(id, entry) {
 
 // The planner's takedown list, so a rights holder's request removes a logo everywhere MOS shows one.
 const denylist = new Set(JSON.parse(fs.readFileSync(path.join(repoRoot, 'site', 'planner', 'icon-denylist.json'), 'utf8')).icons);
+const excluded = JSON.parse(fs.readFileSync(path.join(repoRoot, 'scripts', 'dashboard-icons-excluded.json'), 'utf8'));
+const excludedIds = new Set(Object.values(excluded.icons).flat());
+const excludedCategories = new Set(excluded.categories);
+const isOffTopic = (id, entry) => excludedIds.has(id) || (entry.categories || []).some((category) => excludedCategories.has(String(category).toLowerCase()));
 
 // Upstream also records who last changed each icon; only what search needs is kept.
 const icons = {};
 for (const id of Object.keys(metadata).sort()) {
   const entry = metadata[id];
-  if (denylist.has(id) || !/^[a-z0-9][a-z0-9._-]*$/u.test(id) || !['png', 'svg'].includes(entry?.base)) continue;
+  if (denylist.has(id) || isOffTopic(id, entry) || !/^[a-z0-9][a-z0-9._-]*$/u.test(id) || !['png', 'svg'].includes(entry?.base)) continue;
   const words = (list) => (Array.isArray(list) ? list.filter((item) => typeof item === 'string' && item.trim()).map((item) => item.trim()) : []);
   const file = servedFile(id, entry);
   if (file) icons[id] = [file, words(entry.aliases), words(entry.categories).map((item) => item.toLowerCase())];

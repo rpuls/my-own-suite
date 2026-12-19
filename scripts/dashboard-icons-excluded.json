@@ -1,0 +1,10 @@
+{
+  "$comment": "Dashboard Icons that MOS does not install or offer in the icon picker, because they are not apps or services an owner puts on a home dashboard. scripts/dashboard-icons-index.mjs applies this list; rerun it after a change.",
+  "categories": ["anime"],
+  "icons": {
+    "aircraft makers": ["boeing", "cessna", "diamond-aircraft", "embraer", "honda-jet", "lockheed-martin"],
+    "dental and industrial suppliers": ["dentsply-sirona", "dunkermotoren", "durr-dental", "orangedental", "sargent-greenleaf", "sew-eurodrive", "symmetricom", "t2med"],
+    "single universities": ["gitam-university", "university-applied-sciences-brandenburg", "university-of-malta"],
+    "upstream test entries": ["randomtest"]
+  }
+}

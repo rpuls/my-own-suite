@@ -22,6 +22,14 @@ test('the committed index is names at one pinned commit, without who changed the
   assert.doesNotMatch(fs.readFileSync(require.resolve('../src/homepage/dashboard-icons.json'), 'utf8'), /@|"author"|"update"/u);
 });
 
+test('icons that are not dashboard apps or services are left out of the index', () => {
+  const excluded = JSON.parse(fs.readFileSync(path.join(__dirname, '..', '..', '..', 'scripts', 'dashboard-icons-excluded.json'), 'utf8'));
+  for (const id of Object.values(excluded.icons).flat()) assert.equal(INDEX.icons[id], undefined, id);
+  for (const [id, entry] of Object.entries(INDEX.icons)) {
+    assert.ok(!entry[2].some((category) => excluded.categories.includes(category)), id);
+  }
+});
+
 test('every term must match, in the name, an alias or a category', () => {
   assert.equal(ids('home assistant', 1)[0], 'home-assistant', 'terms split on spaces and the exact name comes first');
   assert.equal(ids('web browser', 1)[0], 'firefox', 'an alias finds the icon, and a common app leads');
