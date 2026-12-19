@@ -51,6 +51,27 @@ test('the app list carries each app its public URL and jobs, and checks sources 
   assert.deepEqual(order, ['sweep', 'answered']);
 });
 
+test('an installed app waiting only for its certificate is starting and says what it waits on', async () => {
+  const services = {
+    appPackages: {
+      runtimeStates: async () => (id) => (id === 'notes' ? 'certificate' : 'starting'),
+      hostFacts: async () => ({}),
+      listPackages: () => [{ id: 'notes', instance: { status: 'installed' } }, { id: 'memos', instance: { status: 'installed' } }],
+    },
+    appUrls,
+    catalogService: { status: () => ({ state: 'fresh' }) },
+    externalSourceService: { listSources: () => [], sweep: () => {} },
+    installJobs: { get: () => null },
+    updateJobs: { get: () => null },
+  };
+
+  await withRoutes(services, async (call) => {
+    const [notes, memos] = (await call('GET', '/apps/packages')).json().packages;
+    assert.deepEqual([notes.starting, notes.awaiting], [true, 'certificate']);
+    assert.deepEqual([memos.starting, memos.awaiting], [true, undefined]);
+  });
+});
+
 test('a catalog that cannot refresh answers 502 with the catalog state, and anything else is internal', async () => {
   let failure = null;
   const catalogService = {

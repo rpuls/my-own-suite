@@ -13,7 +13,7 @@ import type { Owner } from '../setup/types';
 import { jsonResponse, postJson } from '../../lib/api';
 import { appSourceLabel, sourceCheckedLabel } from '../../lib/app-sources';
 import { AppHealthIndicator, AppIcon } from './AppCard';
-import { appAddress, appAdvancedFacts, appIconSrc, capabilityLabel, categoryLabel, descriptionFor, failureCopy, formatCores, formatMemory, guideStatusLabel, hasGuide, hasHomepageContribution, hasPrimaryAppDestination, installIncomplete, isCompanionApp, permissionLabel, primaryCategory, requirementsFor, resolveGuideValue, resourceLabel, runtimeApplied, runtimeRouteApplied, serviceExposed, serviceRoleLabel, shortReplaces, summaryFor, updateHeadline, updateJobSteps, updateNoticeTitle } from './model';
+import { appAddress, appAdvancedFacts, appIconSrc, awaitsCertificate, capabilityLabel, categoryLabel, certificateWaitMessage, descriptionFor, failureCopy, formatCores, formatMemory, guideStatusLabel, hasGuide, hasHomepageContribution, hasPrimaryAppDestination, installIncomplete, isCompanionApp, permissionLabel, primaryCategory, requirementsFor, resolveGuideValue, resourceLabel, runtimeApplied, runtimeRouteApplied, serviceExposed, serviceRoleLabel, shortReplaces, summaryFor, updateHeadline, updateJobSteps, updateNoticeTitle } from './model';
 import type { AppJob, AppPackageSummary, InstallStep, UnmetRequirement, UpdateComparison, UpdateStep } from './types';
 
 // The pasted-external install keeps its own boxed setup form: that flow is
@@ -452,6 +452,8 @@ export function AppDetail({
         {app.installJob?.status === 'succeeded' && app.installJob.notice ? <Notice title="Its web address is not open yet" variant="warning">
           <p>{app.installJob.notice.message}</p>
           <AdvancedPanel facts={[{ label: 'Address check', value: app.installJob.notice.detail }]} reveal="technical-mode" />
+        </Notice> : ready && awaitsCertificate(app) ? <Notice title="Its web address is not open yet" variant="warning">
+          <p>{certificateWaitMessage(app)}</p>
         </Notice> : null}
         {/* An update left running when its dialog closed, or begun before a reload. */}
         {!comparison && (updateRunning || updateStepsActive) ? <ProgressSteps error="" errorTitle="" onActive={setUpdateStepsActive} steps={updateJobSteps(app.updateJob)} /> : null}

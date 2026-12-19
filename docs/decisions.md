@@ -4,6 +4,18 @@ This file records architectural decisions that should survive beyond a single is
 
 For documentation ownership rules, see [docs/README.md](./README.md).
 
+## 2026-12-19: A Home Server On An Owned Domain Holds One Wildcard Certificate
+
+Decision: a home server on an owned domain orders one certificate, `*.<domain>`, through Cloudflare DNS-01, and every host MOS serves under the domain uses it: `home.`, every app and every Homepage route. `renderCaddyfile` names it in the global `tls_automate_names` option (Caddy 2.11.6 or later), which manages the certificate without adding a site, and Caddy skips any name a managed wildcard covers. App and Homepage route blocks stay in their own files, rendered by their agents, with no `tls` of their own. The apex is not a host MOS serves. The Easy Door keeps its own wildcard, and a public server keeps one certificate per host over HTTP-01, because the authority cannot check a wildcard there without a DNS credential.
+
+Reason: one certificate per host meant a move between domains ordered about twelve certificates, and the lab's address moves hit Let's Encrypt's fifty certificates per registered domain per week on 2026-12-18. Each certificate also wrote an app name into the public Certificate Transparency logs, so anyone could read which apps an owner runs.
+
+Consequences:
+
+- **A move orders one certificate.** A domain-to-domain move renders only the new domain's wildcard; the old name closes at the move, as decided on 2026-12-15. Every check that waits for a certificate is a verified handshake for a name, which a covering wildcard answers, so the apply's wait for `home.<domain>`, the address probe and the app readiness probe are unchanged.
+- **Certificates per host already in Caddy's store are left unused** and expire. On the first render after the update, the hosts wait for the wildcard, which normally comes within a minute.
+- **The logs show only `*.<domain>`**, so they still show that the domain has a server, but not what it runs.
+
 ## 2026-12-18: Sign-In With My Own Suite Follows The Package's Declaration, With No Owner Switch
 
 Decision: every installed app whose package declares `oidc` is a client of MOS's sign-in and receives `${oidc.*}`, whatever its source. There is no owner switch and no per-source default; the `app_sign_in` table is dropped by migration 33. Every app still gets an owner username and password at install through the `account` verb, and sign-in with MOS comes in addition to that password, never instead of it. MOS signs in only the owner.

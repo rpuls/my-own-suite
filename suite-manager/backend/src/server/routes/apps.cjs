@@ -24,13 +24,17 @@ function catalogRoutes({ appPackages, appUrls, catalogService, externalSourceSer
         const [host, runtime] = await Promise.all([appPackages.hostFacts(), appPackages.runtimeStates()]);
         jsonResponse(response, 200, {
           catalog: catalogService.status(),
-          packages: appPackages.listPackages(host).map((app) => ({
-            ...withPublicUrl(app),
-            containersDown: Boolean(runtime && app.instance?.status === 'installed' && runtime(app.id) === 'down'),
-            starting: Boolean(runtime && app.instance?.status === 'installed' && runtime(app.id) === 'starting'),
-            installJob: installJobs.get(app.id),
-            updateJob: updateJobs.get(app.id),
-          })),
+          packages: appPackages.listPackages(host).map((app) => {
+            const state = runtime && app.instance?.status === 'installed' ? runtime(app.id) : null;
+            return {
+              ...withPublicUrl(app),
+              containersDown: state === 'down',
+              starting: state === 'starting' || state === 'certificate',
+              ...(state === 'certificate' ? { awaiting: 'certificate' } : {}),
+              installJob: installJobs.get(app.id),
+              updateJob: updateJobs.get(app.id),
+            };
+          }),
           sources: externalSourceService.listSources(),
         });
         // After the answer, on purpose: the Apps page never waits on a git host,

@@ -90,6 +90,8 @@ export type AppPackageSummary = {
   containersDown?: boolean;
   // Its containers are up, but it has not answered its health check since they started.
   starting?: boolean;
+  // Why it is still starting, when the only thing missing is its address's certificate.
+  awaiting?: 'certificate';
   installJob?: AppJob<InstallStep> | null;
   updateJob?: AppJob<UpdateStep> | null;
   capabilities: {

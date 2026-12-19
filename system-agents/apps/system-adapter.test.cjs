@@ -8,7 +8,7 @@ const { digestAppPackage } = require('../../suite-manager/backend/src/apps/packa
 const { StorageError } = require('./storage.cjs');
 const { CommandFailure } = require('../lib/command-output.cjs');
 
-const { ADDRESS_TIMEOUT_MS, CRASH_LOOP_RESTARTS, DISPLACED_INSTALLED_DIR, HEALTH_REFRESH_TIMEOUT_MS, HEALTH_TIMEOUT_MS, SystemAppAdapter, probePage, removeAppRouteBlock, upsertAppRouteBlock, waitForHttp } = require('./system-adapter.cjs');
+const { ADDRESS_TIMEOUT_MS, CRASH_LOOP_RESTARTS, DISPLACED_INSTALLED_DIR, HEALTH_REFRESH_TIMEOUT_MS, HEALTH_TIMEOUT_MS, SystemAppAdapter, isCertificateFailure, packageSubnets, parseRouteTable, probePage, removeAppRouteBlock, upsertAppRouteBlock, waitForHttp } = require('./system-adapter.cjs');
 
 async function tempDir() {
   return fsp.mkdtemp(path.join(os.tmpdir(), 'mos-app-agent-'));
@@ -518,7 +518,7 @@ test('an uninstall removes the volumes its snapshot names, made before volumes c
   assert.deepEqual(removed, ['mos-app-notes-db-data']);
 });
 
-test('system adapter stops runtime without removing app routes or volumes', async () => {
+test('system adapter stops runtime without removing app routes, volumes or network', async () => {
   const root = await tempDir();
   const routesPath = path.join(root, 'routes.caddy');
   const commands = [];
@@ -545,8 +545,6 @@ http://second-app.mos.home {
     ['ps', '-aq', '--filter', 'label=mos.package=second-app'],
     ['stop', 'c1', 'c2'],
     ['rm', '-f', 'c1', 'c2'],
-    ['network', 'inspect', '--format', '{{range .Containers}}{{.Name}} {{end}}', 'mos-app-second-app'],
-    ['network', 'rm', 'mos-app-second-app'],
   ]);
   assert.equal(commands.some((command) => command.args.includes('volume') || command.args.includes('rmi')), false);
   assert.match(await fsp.readFile(routesPath, 'utf8'), /mos-app-route:start second-app/u);
@@ -615,6 +613,7 @@ test('system adapter runs multi-service packages on a private package network', 
 
   const dockerRuns = commands.filter((command) => command.file === 'docker' && command.args[0] === 'run');
   assert.equal(commands.some((command) => command.file === 'docker' && command.args[1] === 'create' && command.args.at(-1) === 'mos-app-seafile'), true);
+  assert.equal(commands.some((command) => command.args[0] === 'network' && command.args[1] === 'rm'), false);
   assert.equal(dockerRuns.length, 2);
   assert.ok(dockerRuns[0].args.includes('--network-alias'));
   assert.equal(dockerRuns[0].args.includes('--publish'), false);
@@ -1200,10 +1199,12 @@ test('system adapter attaches the main app when it is not on its own network yet
   ]);
 });
 
-function networkAdapter({ exists = false, refuse }) {
+function networkAdapter({ exists = false, interfaces = {}, refuse, routes = '' }) {
   const creates = [];
   const adapter = new SystemAppAdapter({
     dockerBinary: 'docker',
+    networkInterfaces: () => interfaces,
+    readRoutes: () => routes,
     async execute(file, args) {
       creates.push(args);
       const answer = refuse(args, creates.length);
@@ -1240,6 +1241,58 @@ test('an existing app network is kept as it is', async () => {
   await adapter.ensurePackageNetwork('mos-app-memos');
 
   assert.deepEqual(creates, []);
+});
+
+const ROUTE_HEADER = 'Iface\tDestination\tGateway \tFlags\tRefCnt\tUse\tMetric\tMask\t\tMTU\tWindow\tIRTT';
+
+test('the route table is read from the kernel\'s little-endian hex, without routes wider than /8', () => {
+  const ranges = parseRouteTable([
+    ROUTE_HEADER,
+    'eth0\t00000000\t011EA8C0\t0003\t0\t0\t100\t00000000\t0\t0\t0',
+    'tun0\t00000000\t0100080A\t0003\t0\t0\t0\t00000080\t0\t0\t0',
+    'eth0\t001EA8C0\t00000000\t0001\t0\t0\t100\t00FFFFFF\t0\t0\t0',
+    'eth0\t0014A8C0\t011EA8C0\t0003\t0\t0\t0\t00FFFFFF\t0\t0\t0',
+    'eth0\t0000000A\t011EA8C0\t0003\t0\t0\t0\t000000FF\t0\t0\t0',
+  ].join('\n'));
+
+  const toCidr = ({ end, start }) => `${[24, 16, 8, 0].map((shift) => Math.floor(start / 2 ** shift) % 256).join('.')}/${32 - Math.log2(end - start + 1)}`;
+  assert.deepEqual(ranges.map(toCidr), ['192.168.30.0/24', '192.168.20.0/24', '10.0.0.0/8']);
+});
+
+test('app networks are offered from 172.16/12 first, then 192.168/16, then 10/8', () => {
+  const offered = [];
+  for (const subnet of packageSubnets()) offered.push(subnet);
+
+  assert.equal(offered.length, 4096 + 256 + 65536);
+  assert.deepEqual(offered.slice(0, 2), ['172.16.0.0/24', '172.16.1.0/24']);
+  assert.equal(offered[4095], '172.31.255.0/24');
+  assert.equal(offered[4096], '192.168.0.0/24');
+  assert.equal(offered[4096 + 256], '10.0.0.0/24');
+  assert.equal(offered.at(-1), '10.255.255.0/24');
+});
+
+test('an app network skips the ranges of the server\'s interfaces and of the networks it routes to', async () => {
+  const { adapter, creates } = networkAdapter({
+    interfaces: { eth0: [{ address: '172.16.0.10', cidr: '172.16.0.10/23', family: 'IPv4', internal: false }] },
+    refuse: () => '',
+    routes: [ROUTE_HEADER, 'eth0\t000210AC\t010010AC\t0003\t0\t0\t0\t00FFFFFF\t0\t0\t0'].join('\n'),
+  });
+
+  await adapter.ensurePackageNetwork('mos-app-memos');
+
+  assert.deepEqual(creates.map((args) => args[3]), ['172.16.3.0/24']);
+});
+
+test('an app network moves on to 192.168/16 when the server\'s network covers all of 172.16/12', async () => {
+  const { adapter, creates } = networkAdapter({
+    interfaces: { eth0: [{ address: '172.20.0.5', cidr: '172.20.0.5/12', family: 'IPv4', internal: false }] },
+    refuse: () => '',
+    routes: [ROUTE_HEADER, 'eth0\t0000A8C0\t010010AC\t0003\t0\t0\t0\t00FFFFFF\t0\t0\t0'].join('\n'),
+  });
+
+  await adapter.ensurePackageNetwork('mos-app-memos');
+
+  assert.deepEqual(creates.map((args) => args[3]), ['192.168.1.0/24']);
 });
 
 // Ownership from birth: volumes are created explicitly with MOS labels before
@@ -1471,7 +1524,7 @@ test('an app address is waited for until it opens through Caddy', async () => {
 });
 
 test('an address still without a certificate after five minutes is reported waiting, not failed', async () => {
-  const { adapter } = addressAdapter([{ ok: false, probe: 'EPROTO: ssl/tls alert handshake failure' }]);
+  const { adapter } = addressAdapter([{ awaiting: 'certificate', ok: false, probe: 'EPROTO: ssl/tls alert handshake failure' }]);
   assert.deepEqual(await adapter.waitForAppAddress({ publicUrl: 'https://paperless.example.org/' }), {
     awaiting: 'certificate',
     lastProbe: 'EPROTO: ssl/tls alert handshake failure',
@@ -1506,6 +1559,22 @@ test('a page loads on a 2xx reached through redirects on its own host, and nothi
   assert.deepEqual(await probePage(page, site({ [page]: { location: 'https://id.example.org/login', status: 302 } })), { ok: false, probe: 'HTTP 302 to id.example.org' });
   assert.deepEqual(await probePage(page, site({ [page]: { location: '/', status: 302 } })), { ok: false, probe: 'more than 5 redirects from /' });
   assert.deepEqual(await probePage(page, site({ [page]: { probe: 'ECONNREFUSED' } })), { ok: false, probe: 'ECONNREFUSED' });
+  assert.deepEqual(await probePage(page, site({ [page]: { awaiting: 'certificate', probe: 'ERR_SSL_TLSV1_ALERT_INTERNAL_ERROR' } })), { awaiting: 'certificate', ok: false, probe: 'ERR_SSL_TLSV1_ALERT_INTERNAL_ERROR' });
+});
+
+test('a refused handshake or certificate is told apart from no answer at all', () => {
+  for (const code of ['ERR_SSL_TLSV1_ALERT_INTERNAL_ERROR', 'EPROTO', 'UNABLE_TO_VERIFY_LEAF_SIGNATURE', 'DEPTH_ZERO_SELF_SIGNED_CERT', 'ERR_TLS_CERT_ALTNAME_INVALID', 'CERT_HAS_EXPIRED']) {
+    assert.equal(isCertificateFailure(Object.assign(new Error('handshake'), { code })), true, code);
+  }
+  for (const code of ['ECONNREFUSED', 'ECONNRESET', 'ETIMEDOUT', undefined]) {
+    assert.equal(isCertificateFailure(Object.assign(new Error('TIMEOUT'), { code })), false, String(code));
+  }
+});
+
+test('a page refused for its certificate fails the health check as waiting for the certificate, not as unhealthy', async () => {
+  const adapter = new SystemAppAdapter({ probePage: async () => ({ awaiting: 'certificate', ok: false, probe: 'ERR_SSL_TLSV1_ALERT_INTERNAL_ERROR' }), waitForReady: async () => {} });
+  const failure = await adapter.checkAppHealth({ healthHost: 'seafile', healthTarget: 'http://127.0.0.1:18123/api2/ping/', page: 'https://seafile.example.org/accounts/login/' }).then(() => null, (error) => error);
+  assert.equal(failure.code, 'APP_CERTIFICATE_PENDING');
 });
 
 test('a health check with a page fails while the page does not load, though the health URL answers', async () => {

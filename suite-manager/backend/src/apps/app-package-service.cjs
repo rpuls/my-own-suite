@@ -182,8 +182,9 @@ class AppPackageService {
   }
 
   // Each installed app's runtime as it is now: 'down' unless all its containers are
-  // up, 'starting' until it has answered its health check since they last started,
-  // then 'running'. Null when the agent cannot say.
+  // up, 'starting' until it has answered its health check since they last started
+  // ('certificate' while only its certificate keeps its page from loading), then
+  // 'running'. Null when the agent cannot say.
   async runtimeStates() {
     const answer = await Promise.resolve(this.agent?.containerStates?.()).catch(() => null);
     const states = answer?.packages && typeof answer.packages === 'object' ? answer.packages : null;
@@ -191,7 +192,8 @@ class AppPackageService {
     const down = (packageId) => !(states[packageId]?.length && states[packageId].every((state) => state === 'running'));
     const startedAt = Object.fromEntries(Object.entries(answer.startedAt || {}).filter(([packageId]) => !down(packageId) && this.store.getAppInstanceByPackageId(packageId)?.status === 'installed'));
     const starting = await this.readiness.startingOf(startedAt);
-    return (packageId) => (down(packageId) ? 'down' : starting(packageId) ? 'starting' : 'running');
+    const startingState = (packageId) => (this.readiness.awaitsCertificate(packageId) ? 'certificate' : 'starting');
+    return (packageId) => (down(packageId) ? 'down' : starting(packageId) ? startingState(packageId) : 'running');
   }
 
   // One look at whether the app is ready, recording nothing: the Apps screen asks this

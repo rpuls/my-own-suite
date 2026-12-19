@@ -94,6 +94,7 @@ const FAILURE_COPY: Record<string, { detail: string; title: string }> = {
   APP_BUILD_FAILED: { detail: 'This is most often the server running out of disk space, or a download that failed part way.', title: 'This app could not be prepared' },
   APP_CADDY_RELOAD_FAILED: { detail: 'The app itself is running, and other apps are unaffected. Trying again usually publishes the address.', title: 'This app is running but has no web address' },
   APP_CADDY_VALIDATION_FAILED: { detail: 'The address came out wrong, so MOS left it unpublished rather than risk the addresses that already work.', title: 'This app is running but has no web address' },
+  APP_CERTIFICATE_PENDING: { detail: 'The app itself is running. Its address opens as soon as its certificate arrives; MOS keeps asking for it.', title: 'This app is running but waits for its certificate' },
   APP_HEALTH_FAILED: { detail: 'It started but never reported itself ready, which usually means it needs more memory than this server has free.', title: 'This app started but never became ready' },
   APP_NETWORK_CONNECT_FAILED: { detail: 'This app could not be connected to the app it depends on. Check that the other app is running.', title: 'This app could not reach the app it depends on' },
   APP_PACKAGE_SNAPSHOT_FAILED: { detail: 'The app package could not be saved to disk. Check that the server has free space.', title: 'This app could not be saved to disk' },
@@ -221,10 +222,19 @@ export function statusFor(app: AppPackageSummary, { paused = false } = {}) {
   if (app.instance?.awaitingAccount) return { className: 'is-attention', label: 'Choose your sign-in', tone: 'warning' };
   if (runtimeApplied(app) && paused) return { className: 'is-progress', label: 'Paused', tone: 'info' };
   if (runtimeApplied(app) && app.containersDown) return { className: 'is-attention', label: 'Not running', tone: 'error' };
-  if (runtimeApplied(app) && app.starting) return { className: 'is-progress', label: 'Starting', tone: 'info' };
+  if (runtimeApplied(app) && app.starting) return { className: 'is-progress', label: awaitsCertificate(app) ? 'Waiting for certificate' : 'Starting', tone: 'info' };
   if (runtimeApplied(app)) return { className: 'is-ready', label: 'Running', tone: 'success' };
   if (installIncomplete(app)) return { className: 'is-attention', label: 'Install incomplete', tone: 'warning' };
   return { className: 'is-available', label: 'Available', tone: 'info' };
+}
+
+export function awaitsCertificate(app: AppPackageSummary) {
+  return app.starting === true && app.awaiting === 'certificate';
+}
+
+// The same words an install uses when it finishes before the certificate has arrived.
+export function certificateWaitMessage(app: AppPackageSummary) {
+  return `${appAddress(app)} does not open yet because its certificate has not arrived. The app is installed and running, and the address opens as soon as the certificate does; MOS keeps asking for it.`;
 }
 
 export function resourceLabel(app: AppPackageSummary) {

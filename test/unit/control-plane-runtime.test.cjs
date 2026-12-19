@@ -84,7 +84,9 @@ test('Caddy build pins the builder digest, Caddy version, and both DNS modules b
   const [, builder, xcaddy] = /caddy:(2\.\d+\.\d+)-builder@sha256:[a-f0-9]{64}[\s\S]*xcaddy build v(2\.\d+\.\d+)/u.exec(dockerfile) || [];
   assert.equal(builder, xcaddy, 'the builder image and the built version are one version');
   // 2.10 let a domain's global acme_dns override the wildcard's own provider.
-  assert.ok(Number(builder.split('.')[1]) >= 11, `Caddy ${builder} is older than 2.11`);
+  // 2.11.6 added tls_automate_names, which a domain's wildcard is ordered through.
+  const [, minor, patch] = builder.split('.').map(Number);
+  assert.ok(minor > 11 || (minor === 11 && patch >= 6), `Caddy ${builder} is older than 2.11.6`);
   assert.match(dockerfile, /github\.com\/caddy-dns\/cloudflare@v\d+\.\d+\.\d+/u);
   assert.match(dockerfile, /github\.com\/caddy-dns\/acmedns@v\d+\.\d+\.\d+/u);
   assert.deepEqual(CADDY_REQUIRED_MODULES, ['dns.providers.cloudflare', 'dns.providers.acmedns']);
@@ -111,9 +113,29 @@ test('each Easy Door name renders once, and never on a public cloud install', ()
 
 test('a domain keeps its global Cloudflare challenge beside the Easy Door wildcard', () => {
   const caddyfile = renderCaddyfile({ domain: { acmeEmail: 'owner@example.com', baseDomain: 'example.com' }, easyDoorBases: ['1-5-kqmzrt.local.myownsuite.org'] });
-  assert.match(caddyfile, /^\{\n {2}email owner@example\.com\n {2}acme_dns cloudflare \{env\.CLOUDFLARE_API_TOKEN\}\n\}/u);
+  assert.match(caddyfile, /^\{\n {2}email owner@example\.com\n {2}acme_dns cloudflare \{env\.CLOUDFLARE_API_TOKEN\}\n {2}tls_automate_names \*\.example\.com\n\}/u);
   assert.match(caddyfile, /dns acmedns \{/u);
   assert.match(caddyfile, /^https:\/\/home\.example\.com \{/mu);
+});
+
+// Caddy 2.11 skips a name a managed wildcard covers, so home, every app and every
+// Homepage route under the domain share one certificate and no name reaches the CT logs.
+test('a home server on a domain orders one wildcard for the whole domain and serves nothing on it', () => {
+  const facts = { bootstrapHost: 'home.mos.home', easyDoorId: 'kqmzrt', frontDoor: 'usb-autoinstall', liveAddress: '192.168.1.9', suiteManagerPort: '3100' };
+  const caddyfile = renderMachineCaddyfile({ ...facts, recorded: { acmeEmail: 'owner@example.com', baseDomain: 'example.com', host: 'home.example.com', kind: 'domain', scheme: 'https' } });
+
+  assert.deepEqual(caddyfile.match(/tls_automate_names .*/gu), ['tls_automate_names *.example.com']);
+  assert.doesNotMatch(caddyfile, /^https?:\/\/\*\.example\.com/mu);
+  assert.doesNotMatch(caddyfile, /^https:\/\/home\.example\.com \{\n {2}tls/mu);
+  const applying = renderMachineCaddyfile({ ...facts, domain: { acmeEmail: 'owner@example.com', baseDomain: 'new.example' }, recorded: null });
+  assert.deepEqual(applying.match(/tls_automate_names .*/gu), ['tls_automate_names *.new.example']);
+});
+
+test('the Easy Door and a public server on a domain order no domain wildcard', () => {
+  assert.doesNotMatch(renderCaddyfile({ easyDoorBases: ['1-5-kqmzrt.local.myownsuite.org'] }), /tls_automate_names/u);
+  const publicServer = renderMachineCaddyfile({ bootstrapHost: 'home.203.0.113.5.sslip.io', frontDoor: 'public-vps', liveAddress: '203.0.113.5', recorded: { acmeEmail: 'owner@example.com', baseDomain: 'example.com', host: 'home.example.com', kind: 'domain', scheme: 'https' }, suiteManagerPort: '3100' });
+  assert.match(publicServer, /^\{\n {2}email owner@example\.com\n\}\n/u);
+  assert.doesNotMatch(publicServer, /tls_automate_names|\*\.example\.com/u);
 });
 
 test('a public server serves a domain without a DNS challenge, so the authority checks it directly', () => {

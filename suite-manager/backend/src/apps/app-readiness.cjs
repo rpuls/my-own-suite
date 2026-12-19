@@ -13,6 +13,7 @@ class AppReadiness {
     this.retryMs = retryMs;
     this.settleMs = settleMs;
     this.answered = new Map();
+    this.awaitingCertificate = new Set();
     this.checking = new Map();
     this.triedAt = new Map();
   }
@@ -28,12 +29,24 @@ class AppReadiness {
     return (packageId) => Boolean(startedAt[packageId]) && this.answered.get(packageId) !== startedAt[packageId];
   }
 
+  // Whether its last check failed only because its address has no trusted certificate yet.
+  awaitsCertificate(packageId) {
+    return this.awaitingCertificate.has(packageId);
+  }
+
   checkOnce(packageId, started) {
     if (this.checking.has(packageId)) return this.checking.get(packageId);
     if (this.now() - (this.triedAt.get(packageId) ?? -Infinity) < this.retryMs) return Promise.resolve();
     const checking = Promise.resolve()
       .then(() => this.check(packageId))
-      .then(() => { this.answered.set(packageId, started); }, () => { this.triedAt.set(packageId, this.now()); })
+      .then(() => {
+        this.answered.set(packageId, started);
+        this.awaitingCertificate.delete(packageId);
+      }, (error) => {
+        this.triedAt.set(packageId, this.now());
+        if (error?.code === 'APP_CERTIFICATE_PENDING') this.awaitingCertificate.add(packageId);
+        else this.awaitingCertificate.delete(packageId);
+      })
       .finally(() => { this.checking.delete(packageId); });
     this.checking.set(packageId, checking);
     return checking;

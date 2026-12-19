@@ -96,7 +96,7 @@ export function AppsScreen({ owner }: { owner: Owner }) {
 
   // An app the owner just restarted is Starting at once: the list learns it only when the call returns.
   const packages = useMemo(() => (startingId
-    ? loadedPackages.map((app) => (app.id === startingId ? { ...app, containersDown: false, starting: true } : app))
+    ? loadedPackages.map((app) => (app.id === startingId ? { ...app, awaiting: undefined, containersDown: false, starting: true } : app))
     : loadedPackages), [loadedPackages, startingId]);
 
   const jobRunning = packages.some((app) => app.installJob?.status === 'running' || app.updateJob?.status === 'running');

@@ -46,9 +46,9 @@ function hostAliasArgs(service) {
   return (service.hostAliases || []).flatMap((name) => ['--add-host', `${name}:host-gateway`]);
 }
 // Left to choose, Docker gives each network a /16 or /20 from a list of about 31,
-// so a server ran out at roughly thirty apps. A /24 from 172.16/16, which
-// Docker's default pools leave out, fits 256.
-const PACKAGE_SUBNETS = Array.from({ length: 256 }, (_, index) => `172.16.${index}.0/24`);
+// so a server ran out at roughly thirty apps. A /24 from private space fits
+// thousands; 172.16/12 comes first because home routers use it least.
+const PACKAGE_SUBNET_BLOCKS = ['172.16.0.0/12', '192.168.0.0/16', '10.0.0.0/8'];
 // A running app is waited for, because a first start or an update can run every database
 // migration it has (Paperless-ngx needed 99 s on a CI runner); only one that hangs waits it out.
 const HEALTH_TIMEOUT_MS = 15 * 60_000;
@@ -103,6 +103,7 @@ const FAILURE_MESSAGES = {
   build: ['APP_BUILD_FAILED', 'The app image could not be built.'],
   'caddy-reload': ['APP_CADDY_RELOAD_FAILED', 'Caddy could not reload the app route.'],
   'caddy-validation': ['APP_CADDY_VALIDATION_FAILED', 'The generated app route did not pass Caddy validation.'],
+  certificate: ['APP_CERTIFICATE_PENDING', 'The app is running, but its address has no certificate a browser would trust yet.'],
   health: ['APP_HEALTH_FAILED', 'The app container started but did not become healthy in time.'],
   network: ['APP_NETWORK_CONNECT_FAILED', 'The app integration network could not be connected.'],
   remove: ['APP_RUNTIME_REMOVE_FAILED', 'The app runtime could not be removed.'],
@@ -222,10 +223,43 @@ function rangesOverlap(left, right) {
   return left.start <= right.end && right.start <= left.end;
 }
 
-function hostIpv4Ranges() {
-  return Object.values(os.networkInterfaces()).flat()
+function formatIpv4(value) {
+  return [24, 16, 8, 0].map((shift) => Math.floor(value / 2 ** shift) % 256).join('.');
+}
+
+function* packageSubnets() {
+  for (const block of PACKAGE_SUBNET_BLOCKS) {
+    const { end, start } = parseCidr(block);
+    for (let value = start; value < end; value += 256) yield `${formatIpv4(value)}/24`;
+  }
+}
+
+function interfaceIpv4Ranges(interfaces) {
+  return Object.values(interfaces).flat()
     .filter((entry) => entry && entry.family === 'IPv4' && !entry.internal && entry.cidr)
     .map((entry) => parseCidr(entry.cidr));
+}
+
+const WIDEST_LOCAL_ROUTE_MASK = 0xff000000;
+
+// /proc/net/route writes addresses as little-endian hex. A route wider than /8, such as
+// the default or a VPN's 0.0.0.0/1 pair, stands for the internet and rules out no range.
+function parseRouteTable(text) {
+  const littleEndian = (hex) => Buffer.from(hex.padStart(8, '0'), 'hex').readUInt32LE(0);
+  return String(text || '').split('\n').slice(1)
+    .map((line) => line.trim().split(/\s+/u))
+    .filter((fields) => fields.length >= 8 && /^[0-9a-f]{8}$/iu.test(fields[1]) && /^[0-9a-f]{8}$/iu.test(fields[7]))
+    .map((fields) => ({ destination: littleEndian(fields[1]), mask: littleEndian(fields[7]) }))
+    .filter(({ mask }) => mask >= WIDEST_LOCAL_ROUTE_MASK)
+    .map(({ destination, mask }) => ({ end: destination + (2 ** 32 - mask) - 1, start: destination }));
+}
+
+function readRouteTable() {
+  try {
+    return fs.readFileSync('/proc/net/route', 'utf8');
+  } catch {
+    return '';
+  }
 }
 
 async function atomicWrite(target, content, mode = 0o644) {
@@ -391,14 +425,14 @@ function requestThroughCaddy(url) {
       resolve({ location: response.headers.location, status: response.statusCode });
     });
     request.on('timeout', () => request.destroy(new Error('TIMEOUT')));
-    request.on('error', (error) => resolve({ probe: describeConnectionError(error) }));
+    request.on('error', (error) => resolve({ ...(secure && isCertificateFailure(error) ? { awaiting: 'certificate' } : {}), probe: describeConnectionError(error) }));
     request.end();
   });
 }
 
 async function probeAddress(publicUrl) {
-  const { probe, status } = await requestThroughCaddy(new URL(publicUrl));
-  if (probe) return { ok: false, probe };
+  const { awaiting, probe, status } = await requestThroughCaddy(new URL(publicUrl));
+  if (probe) return { ...(awaiting ? { awaiting } : {}), ok: false, probe };
   return status < 500 ? { ok: true } : { ok: false, probe: `HTTP ${status}` };
 }
 
@@ -406,8 +440,8 @@ async function probeAddress(publicUrl) {
 async function probePage(pageUrl, request = requestThroughCaddy) {
   let url = new URL(pageUrl);
   for (let redirects = 0; ; redirects += 1) {
-    const { location, probe, status } = await request(url);
-    if (probe) return { ok: false, probe };
+    const { awaiting, location, probe, status } = await request(url);
+    if (probe) return { ...(awaiting ? { awaiting } : {}), ok: false, probe };
     if (status >= 200 && status < 300) return { ok: true };
     if (status < 300 || status >= 400 || !location) return { ok: false, probe: `HTTP ${status} from ${url.pathname}` };
     const next = new URL(location, url);
@@ -415,6 +449,12 @@ async function probePage(pageUrl, request = requestThroughCaddy) {
     if (redirects >= PAGE_REDIRECT_LIMIT) return { ok: false, probe: `more than ${PAGE_REDIRECT_LIMIT} redirects from ${new URL(pageUrl).pathname}` };
     url = next;
   }
+}
+
+// The handshake failed or the certificate was refused, as against no answer at all:
+// Caddy answers with a TLS alert while it holds no certificate for the name.
+function isCertificateFailure(error) {
+  return /^(?:ERR_SSL_|ERR_TLS_|EPROTO$)|CERT|UNABLE_TO_|SELF_SIGNED/u.test(String(error?.code || ''));
 }
 
 // A refused handshake arrives as a bare EPROTO; OpenSSL's reason is inside the message.
@@ -448,6 +488,8 @@ class SystemAppAdapter {
     pausedPages,
     probeAddress: probe = probeAddress,
     probePage: pageProbe = probePage,
+    networkInterfaces = os.networkInterfaces,
+    readRoutes = readRouteTable,
     routesPath = APP_ROUTES_PATH,
     runtimeDir,
     storage,
@@ -460,6 +502,7 @@ class SystemAppAdapter {
     this.caddyBinary = caddyBinary;
     this.dockerBinary = dockerBinary;
     this.execute = execute;
+    this.networkInterfaces = networkInterfaces;
     this.now = now;
     this.platformRevision = platformRevision;
     // Derived from the plain runner rather than defaulted to the real system,
@@ -474,6 +517,7 @@ class SystemAppAdapter {
     this.pause = pause;
     this.probeAddress = probe;
     this.probePage = pageProbe;
+    this.readRoutes = readRoutes;
     this.routesPath = routesPath;
     this.pausedPages = pausedPages || new PausedPages({ appNameOf: (packageId) => this.installedAppName(packageId), routesPath });
     this.reopening = Promise.resolve();
@@ -752,7 +796,7 @@ class SystemAppAdapter {
       const seconds = Math.round((this.now() - started) / 1000);
       if (result.ok) return { seconds, status: 'ready' };
       if (this.now() - started >= ADDRESS_TIMEOUT_MS) {
-        return { awaiting: /ssl|tls|cert|verify/iu.test(result.probe) ? 'certificate' : 'answer', lastProbe: result.probe, seconds, status: 'waiting' };
+        return { awaiting: result.awaiting || 'answer', lastProbe: result.probe, seconds, status: 'waiting' };
       }
       await this.pause(ADDRESS_RETRY_MS);
     }
@@ -817,13 +861,13 @@ class SystemAppAdapter {
   }
 
   // Docker refuses a subnet another network holds, so that refusal moves on to the
-  // next one. The host's own ranges are skipped first: Docker does not check them,
-  // and a network over the LAN would cut the server off from it.
+  // next one. The host's interfaces and routes are skipped first: Docker does not
+  // check them, and a network over one would cut the server off from those machines.
   async ensurePackageNetwork(networkName) {
     const exists = await this.executeCapture(this.dockerBinary, ['network', 'inspect', '--format', '{{.Name}}', networkName], { timeoutMs: 30000 }).then(() => true, () => false);
     if (exists) return;
-    const hostRanges = hostIpv4Ranges();
-    for (const subnet of PACKAGE_SUBNETS) {
+    const hostRanges = [...interfaceIpv4Ranges(this.networkInterfaces()), ...parseRouteTable(this.readRoutes())];
+    for (const subnet of packageSubnets()) {
       if (hostRanges.some((range) => rangesOverlap(range, parseCidr(subnet)))) continue;
       try {
         await this.execute(this.dockerBinary, ['network', 'create', '--subnet', subnet, networkName], { timeoutMs: 30000 });
@@ -1489,7 +1533,7 @@ class SystemAppAdapter {
       throw new AppApplyError('health', [describeProbe(error, healthTarget)]);
     }
     const loaded = page ? await this.probePage(page) : { ok: true };
-    if (!loaded.ok) throw new AppApplyError('health', [`${page} did not load; the probe got: ${loaded.probe}.`]);
+    if (!loaded.ok) throw new AppApplyError(loaded.awaiting === 'certificate' ? 'certificate' : 'health', [`${page} did not load; the probe got: ${loaded.probe}.`]);
     return { status: 'healthy' };
   }
 
@@ -1548,12 +1592,10 @@ class SystemAppAdapter {
     await this.execute(this.dockerBinary, ['network', 'rm', networkName], { timeoutMs: 30000 }).catch(() => {});
   }
 
+  // The package network stays: an app keeps its addresses until it is uninstalled.
   async removePackageContainers({ packageId, serviceCount = 1, serviceIds = [] }) {
     const ids = serviceIds.length ? serviceIds : [packageId];
     await this.removeContainers(ids.map((serviceId) => this.containerName(packageId, serviceId, serviceCount)));
-    if (serviceCount > 1 || serviceIds.length > 1) {
-      await this.execute(this.dockerBinary, ['network', 'rm', this.networkName(packageId)], { timeoutMs: 30000 }).catch(() => {});
-    }
   }
 
   // The agent made the runtime, so it finds it by the labels it put on it, not by a list from a caller.
@@ -1577,7 +1619,7 @@ class SystemAppAdapter {
 
   async stopAppService({ packageId }) {
     try {
-      await this.removePackageRuntime(packageId);
+      await this.removeContainers(await this.dockerIdsLabeled('container', packageId));
       return { steps: ['stopped'] };
     } catch {
       throw new AppApplyError('stop');
@@ -1692,7 +1734,10 @@ module.exports = {
   HEALTH_TIMEOUT_MS,
   SystemAppAdapter,
   atomicWrite,
+  packageSubnets,
+  parseRouteTable,
   probeAddress,
+  isCertificateFailure,
   probePage,
   removeAppRouteBlock,
   upsertAppRouteBlock,

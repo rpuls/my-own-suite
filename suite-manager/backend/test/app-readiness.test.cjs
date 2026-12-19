@@ -91,3 +91,26 @@ test('an app whose health URL answers stays starting until its page loads with a
   assert.equal((await service.startingOf(started))('seafile'), false);
   assert.deepEqual(pageStatuses, []);
 });
+
+test('an app whose page is refused only for its certificate is starting and waits for the certificate', async () => {
+  const probes = [{ awaiting: 'certificate', ok: false, probe: 'ERR_SSL_TLSV1_ALERT_INTERNAL_ERROR' }, { ok: false, probe: 'HTTP 502 from /accounts/login/' }];
+  const agent = new AppAgentCore(new SystemAppAdapter({ probePage: async () => probes.shift(), waitForReady: async () => {} }), { easyDoorBase: () => null });
+  let clock = 0;
+  const service = new AppReadiness({
+    check: (packageId) => agent.checkHealth({
+      health: { host: 'seafile', target: 'http://127.0.0.1:18123/api2/ping/', type: 'http' },
+      packageId,
+      page: 'https://seafile.example.org/accounts/login/',
+    }),
+    now: () => clock,
+    retryMs: 10_000,
+    settleMs: 50,
+  });
+  const started = { seafile: '2026-12-18T01:00:00.000Z' };
+
+  assert.equal((await service.startingOf(started))('seafile'), true);
+  assert.equal(service.awaitsCertificate('seafile'), true);
+  clock += 10_000;
+  await service.startingOf(started);
+  assert.equal(service.awaitsCertificate('seafile'), false);
+});

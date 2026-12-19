@@ -495,7 +495,10 @@ function renderCaddyfile({
   }
   const email = domain?.acmeEmail ? `  email ${domain.acmeEmail}\n` : '';
   const dnsChallenge = domain && !publicCloud ? '  acme_dns cloudflare {env.CLOUDFLARE_API_TOKEN}\n' : '';
-  const globals = email || dnsChallenge ? `{\n${email}${dnsChallenge}}\n\n` : '';
+  // One certificate for every host under the domain: Caddy skips a name a managed
+  // wildcard covers, so app names never reach the CA or the public CT logs.
+  const wildcard = domain && !publicCloud ? `  tls_automate_names *.${domain.baseDomain}\n` : '';
+  const globals = email || dnsChallenge ? `{\n${email}${dnsChallenge}${wildcard}}\n\n` : '';
   return `${globals}${sites.join('\n\n')}
 
 import /etc/caddy/mos-homepage-routes.caddy
