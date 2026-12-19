@@ -144,7 +144,7 @@ Each route publishes one HTTPS hostname (`<host>.<suite-domain>`), terminated by
 
 `type` is `http` in generation 1. The URL's hostname **must be a declared service id** — the probe runs on the package network. Future probe types (`tcp`, …) arrive as new `type` values gated by `minimumMosVersion`.
 
-Many apps answer their health URL before the page an owner uses can load. `page` closes that gap: the path, on the app's first web route, of the page the owner lands on.
+Many apps answer their health URL before the page an owner uses can load. `page` closes that gap: the path, on the app's first web route, of the page the owner lands on, at most 221 characters.
 
 ```json
 "health": { "type": "http", "url": "http://seafile:80/api2/ping/", "page": "/accounts/login/" }

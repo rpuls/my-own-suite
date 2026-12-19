@@ -522,8 +522,8 @@
         },
         "page": {
           "type": "string",
-          "pattern": "^/(?:[A-Za-z0-9._~!$&'()*+,;=:@%?-][A-Za-z0-9._~!$&'()*+,;=:@%/?-]*)?$",
-          "description": "The path, on the app's first web route, of the page an owner lands on, such as /accounts/login/. When set, the app counts as ready only once this page loads with a 2xx status, so Running and Open wait for it. Only for a package whose first route is a web route. Introduced in MOS 0.25.0."
+          "pattern": "^/(?:[A-Za-z0-9._~!$&'()*+,;=:@%?-][A-Za-z0-9._~!$&'()*+,;=:@%/?-]{0,219})?$",
+          "description": "The path, on the app's first web route, of the page an owner lands on, such as /accounts/login/, at most 221 characters. When set, the app counts as ready only once this page loads with a 2xx status, so Running and Open wait for it. Only for a package whose first route is a web route. Introduced in MOS 0.25.0."
         }
       },
       "description": "How MOS decides the app is up."
