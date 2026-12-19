@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
+import { IconPicker, type IconOption } from '../../components/IconPicker';
 import { Dialog, Notice, Select, Spinner, Stepper, TextArea, TextInput } from '../../components/ui';
 
 type AddKind = 'link' | 'service';
@@ -14,11 +15,12 @@ function parseUpstream(value: string) {
   return { host: url.hostname, port: Number(url.port || (url.protocol === 'https:' ? 443 : 80)), protocol: url.protocol.slice(0, -1) };
 }
 
-export function AddHomepageItemDialog({ groups, onAdd, onClose, previewHomeService }: {
+export function AddHomepageItemDialog({ groups, onAdd, onClose, previewHomeService, searchIcons }: {
   groups: string[];
   onAdd: (kind: AddKind, entry: Record<string, unknown>) => Promise<void>;
   onClose: () => void;
   previewHomeService: (input: { host: string; port: number; protocol: string; subdomain: string }) => Promise<Preview>;
+  searchIcons: (query: string) => Promise<IconOption[]>;
 }) {
   const [kind, setKind] = useState<AddKind | null>(null);
   const [busy, setBusy] = useState(false);
@@ -78,7 +80,7 @@ export function AddHomepageItemDialog({ groups, onAdd, onClose, previewHomeServi
     {kind === 'link' ? <div className="suite-form-grid">
       <TextInput autoFocus label="Name" placeholder="Firefox" value={form.name} onChange={(event) => setForm({ ...form, name: event.currentTarget.value })} />
       <TextInput label="Website address" placeholder="https://www.mozilla.org/" type="url" value={form.url} onChange={(event) => setForm({ ...form, url: event.currentTarget.value })} />
-      <TextInput helperText="Use a Homepage icon name, such as firefox." label="Icon" placeholder="firefox" value={form.icon} onChange={(event) => setForm({ ...form, icon: event.currentTarget.value })} />
+      <IconPicker label="Icon" search={searchIcons} value={form.icon} onChange={(icon) => setForm((current) => ({ ...current, icon }))} />
       <TextArea helperText="A short note shown under the name." label="Description" rows={3} value={form.description} onChange={(event) => setForm({ ...form, description: event.currentTarget.value })} />
       <Select label="Placement" value={form.group} onChange={(event) => setForm({ ...form, group: event.currentTarget.value })}>{groups.map((group) => <option key={group}>{group}</option>)}</Select>
     </div> : null}
@@ -88,6 +90,6 @@ export function AddHomepageItemDialog({ groups, onAdd, onClose, previewHomeServi
           : routeError ? <p className="suite-form-wide" role="alert">{routeError}</p>
             : checking ? <p className="suite-meta suite-storage-flow-working suite-form-wide"><Spinner reason="network" />Checking this address…</p>
               : form.upstream && !parsedUpstream ? <p className="suite-meta suite-form-wide">Enter the app address with http:// or https://, such as http://192.168.1.20:8123.</p> : null}</div>
-      <div className="suite-form-grid"><TextInput helperText="Use a Homepage icon name, such as home-assistant." label="Icon" placeholder="home-assistant" value={form.icon} onChange={(event) => setForm({ ...form, icon: event.currentTarget.value })} /><TextArea helperText="A short note shown under the name." label="Description" rows={3} value={form.description} onChange={(event) => setForm({ ...form, description: event.currentTarget.value })} /><Select label="Placement" value={form.group} onChange={(event) => setForm({ ...form, group: event.currentTarget.value })}>{groups.map((group) => <option key={group}>{group}</option>)}</Select></div></> : null}
+      <div className="suite-form-grid"><IconPicker label="Icon" search={searchIcons} value={form.icon} onChange={(icon) => setForm((current) => ({ ...current, icon }))} /><TextArea helperText="A short note shown under the name." label="Description" rows={3} value={form.description} onChange={(event) => setForm({ ...form, description: event.currentTarget.value })} /><Select label="Placement" value={form.group} onChange={(event) => setForm({ ...form, group: event.currentTarget.value })}>{groups.map((group) => <option key={group}>{group}</option>)}</Select></div></> : null}
   </Dialog>;
 }

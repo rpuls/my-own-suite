@@ -37,6 +37,7 @@ const { SignInService } = require('../auth/sign-in-service.cjs');
 const { BackupAgentClient } = require('../backups/backup-agent-client.cjs');
 const { BackupInventoryService } = require('../backups/backup-inventory-service.cjs');
 const { DiagnosticsAgentClient } = require('../diagnostics/diagnostics-agent-client.cjs');
+const { DashboardIconFiles } = require('../homepage/dashboard-icons.cjs');
 const { HomepageAgentClient } = require('../homepage/homepage-agent-client.cjs');
 const { HomepageService, appIdsWithTiles } = require('../homepage/homepage-service.cjs');
 const { LabResetAgentClient } = require('../lab/lab-reset-agent-client.cjs');
@@ -165,6 +166,7 @@ function createServices({
   const vault = new VaultService({ agent: vaultAgent, logger, verifyOwnerPassword: (password) => setup.verifyOwnerPassword(password) });
 
   const homepage = createHomepageProxy({ upstream: homepageUpstream, upstreamHost: homeHost });
+  const dashboardIcons = new DashboardIconFiles({ cacheRoot: path.join(stateDir, 'dashboard-icons') });
   const homepageConfig = new HomepageService({
     agent: homepageAgent,
     appHosts: () => appPackages.appRouteHosts(),
@@ -323,6 +325,7 @@ function createServices({
     backupInventory,
     catalogService,
     consoleLogin,
+    dashboardIcons,
     diagnosticsAgent,
     disposableLab,
     driveJobs,

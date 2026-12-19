@@ -10,6 +10,7 @@ const {
   appPublicIdentity,
   appRouteForHomepage,
   assertAppAgentContract,
+  bareTileIcon,
   capabilityMatches,
   createConfigRows,
   digestFor,
@@ -1895,7 +1896,7 @@ class AppPackageService {
     const current = await homepageService.read({ file: 'services.template.yaml' });
     const configRows = this.configWithSecrets(instance.id);
     const result = await homepageService.addManagedApp({
-      entry: homepageEntryForHomepage(instance, projections, configRows, requestContext),
+      entry: homepageEntryForHomepage(instance, projections, this.installedPackageFor(instance).manifest, configRows, requestContext),
       expectedRevision: current.revision,
       requestId: instance.id,
     });
@@ -2010,8 +2011,10 @@ class AppPackageService {
         // The tile's own href is derived from its id and needs nothing from
         // here. This still resolves the entry because a widget's endpoints are
         // absolute and have to be re-derived against the new address.
-        const entry = homepageEntryForHomepage(instance, projections, configRows, requestContextForPackage(instance.packageId, requestContext));
+        const entry = homepageEntryForHomepage(instance, projections, this.installedPackageFor(instance).manifest, configRows, requestContextForPackage(instance.packageId, requestContext));
+        const homepage = projections.find((projection) => projection.kind === 'homepage').content;
         homepageEntries.push({
+          icon: { from: bareTileIcon(instance, homepage), to: entry.icon },
           id: instance.id,
           ...(entry.widget === undefined ? {} : { widget: entry.widget }),
         });
@@ -2044,7 +2047,7 @@ class AppPackageService {
       const instance = this.store.getAppInstanceByPackageId(packageId);
       const projections = this.renderedProjections(instance);
       if (!homepageProjectionApplied(projections)) return { status: 'skipped' };
-      const { widget } = homepageEntryForHomepage(instance, projections, this.configWithSecrets(instance.id), requestContextForPackage(packageId, requestContext));
+      const { widget } = homepageEntryForHomepage(instance, projections, this.installedPackageFor(instance).manifest, this.configWithSecrets(instance.id), requestContextForPackage(packageId, requestContext));
       if (widget === undefined) return { status: 'skipped' };
       await homepageService.reconcileUrls({ entries: [{ id: instance.id, widget }] });
       return { status: 'applied' };

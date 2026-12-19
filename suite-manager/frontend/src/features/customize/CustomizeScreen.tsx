@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState } from 'react';
 import { parseDocument } from 'yaml';
 import { CustomizeYamlNotice } from '../../components/disclaimers';
 import { AdvancedPanel, Notice, Spinner } from '../../components/ui';
+import type { IconOption } from '../../components/IconPicker';
 import { AddHomepageItemDialog } from './AddHomepageItemDialog';
 import { CodeEditor } from './CodeEditor';
 import { HomepageHistory } from './HomepageHistory';
@@ -145,6 +146,6 @@ export function CustomizeScreen() {
       </div>
     </section>
     <HomepageHistory onRestored={() => { void load(); setHistoryKey((key) => key + 1); }} refreshKey={historyKey} />
-    {addOpen ? <AddHomepageItemDialog groups={groups} onAdd={add} onClose={() => setAddOpen(false)} previewHomeService={(input) => api('/home-service-preview', input)} /> : null}
+    {addOpen ? <AddHomepageItemDialog groups={groups} onAdd={add} onClose={() => setAddOpen(false)} previewHomeService={(input) => api('/home-service-preview', input)} searchIcons={(query) => api<{ icons: IconOption[] }>(`/icons?q=${encodeURIComponent(query)}`).then((result) => result.icons)} /> : null}
   </section>;
 }

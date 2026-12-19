@@ -21,18 +21,21 @@ export async function homepage(ctx) {
   await page.getByRole('button', { name: /Website/ }).click();
   await page.getByLabel('Name', { exact: true }).fill(linkName);
   await page.getByRole('textbox', { name: /^Description/ }).fill('Added by the MOS E2E suite');
-  await page.getByRole('textbox', { name: /^Icon/ }).fill('mdi-link');
+  await page.getByRole('combobox', { name: 'Icon' }).fill('web browser');
+  await page.getByRole('option', { name: /^Firefox\b/ }).first().click();
   await page.getByRole('combobox', { name: 'Placement' }).selectOption('My Own Suite');
   await page.getByLabel('Website address', { exact: true }).fill('https://example.com/');
   await page.getByRole('button', { name: 'Add', exact: true }).click();
   await expect(page.getByRole('dialog')).not.toBeVisible({ timeout: 30000 });
   await expect(page.getByLabel('Homepage YAML')).toContainText(linkName);
+  await expect(page.getByLabel('Homepage YAML')).toContainText('icon: /suite-manager/api/customize/icons/firefox');
 
   await page.getByRole('button', { name: 'Add to Homepage' }).click();
   await page.getByRole('button', { name: /Home network app/ }).click();
   await page.getByRole('textbox', { name: /^Name/ }).fill(serviceName);
   await page.getByRole('textbox', { name: /^Description/ }).fill('Safe local placeholder service');
-  await page.getByRole('textbox', { name: /^Icon/ }).fill('mdi-server-network');
+  await page.getByRole('combobox', { name: 'Icon' }).fill('home assistant');
+  await page.getByRole('option', { name: /^Home Assistant\b/ }).first().click();
   await page.getByRole('combobox', { name: 'Placement' }).selectOption('My Own Suite');
   await page.getByRole('textbox', { name: /^App address/ }).fill('http://192.168.1.20:8080');
   await page.getByRole('button', { name: 'Edit URL subdomain' }).click();

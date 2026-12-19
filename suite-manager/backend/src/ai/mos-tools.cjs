@@ -21,7 +21,7 @@ const DASHBOARD_MODEL = [
   'Name a group as "Group", or a subgroup as "Group > Subgroup". Positions count from 0; leave a position out to put something last.',
   'Every tile has a kind: "app" (placed by My Own Suite for an installed app), "link" (a plain link), or "home-service" (a link that also publishes an address on the suite).',
   'Every tile can be moved and given a new name, description or icon. Only links can be added, removed, or pointed at a new address.',
-  'Icons are Homepage icon names such as jellyfin, nextcloud or mdi-folder (Material Design Icons with the mdi- prefix), or the address of an image.',
+  'Icons are names from the Dashboard Icons set, such as jellyfin or nextcloud, which My Own Suite serves itself, or the path or address of an image. A link added without one has no icon.',
 ].join(' ');
 
 const DASHBOARD_OPERATION = {

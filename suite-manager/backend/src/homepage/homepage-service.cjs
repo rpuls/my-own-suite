@@ -3,6 +3,7 @@ const YAML = require('yaml');
 const { HOMEPAGE_FILES, HomepageConfigError, homeServiceHosts, publicUrlFor, validateProxy } = require('../../../../shared/homepage-contract.cjs');
 const { baseHostOf } = require('../../../../shared/suite-address.cjs');
 const { Dashboard, homeServiceSubdomains, reconcileAppTiles } = require('./dashboard-model.cjs');
+const { tileIconFor } = require('./dashboard-icons.cjs');
 
 // Enough to step back a few changes; an owner who is happy deletes the rest.
 const CHECKPOINTS_KEPT = 20;
@@ -86,7 +87,8 @@ class HomepageService {
     const requestId = typeof body?.requestId === 'string' && body.requestId ? body.requestId : crypto.randomUUID();
     const summary = `Added ${String(body?.entry?.name || 'a tile').slice(0, 80)}`;
     const result = await this.runOperation(homeService ? 'add-home-service' : 'add-link', { actor, summary }, () => {
-      const input = { domainState: this.domainState(), entry: body?.entry, expectedRevision: body?.expectedRevision, managed, requestId };
+      const entry = typeof body?.entry?.icon === 'string' ? { ...body.entry, icon: tileIconFor(body.entry.icon) } : body?.entry;
+      const input = { domainState: this.domainState(), entry, expectedRevision: body?.expectedRevision, managed, requestId };
       return homeService ? this.agent.addHomeService(input) : this.agent.addLink(input);
     });
     return { ...result, requestId };

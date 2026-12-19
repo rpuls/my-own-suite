@@ -92,6 +92,17 @@ test('a batch moves, edits, adds and lays out in one change, keeping comments', 
   assert.equal(next.summary.length, 6);
 });
 
+test("an icon name the set knows is the suite's own copy, and a link added without one has none", () => {
+  const next = dashboard().apply([
+    { op: 'edit', icon: 'Jellyfin', tile: 'Jellyfin' },
+    { link: 'https://example.org/', name: 'News', op: 'add_link', description: 'Daily', to: 'Media' },
+  ]);
+  const media = YAML.parse(next.services).find((group) => group.Media).Media;
+  const tile = (name) => media.find((item) => item[name])[name];
+  assert.equal(tile('Jellyfin').icon, '/suite-manager/api/customize/icons/jellyfin');
+  assert.equal(tile('News').icon, undefined);
+});
+
 test('app tiles and home services can be moved but not removed or re-pointed', () => {
   assert.throws(() => dashboard().apply([{ op: 'remove_link', tile: 'Jellyfin' }]), /belongs to an installed app/u);
   assert.throws(() => dashboard().apply([{ op: 'remove_link', tile: 'Printer' }]), /home service/u);

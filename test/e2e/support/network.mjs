@@ -282,16 +282,20 @@ export function summarize({ appIds, appsByRouteHost = new Map(), browser = [], e
     ...browser.map((record) => {
       const step = timeline[record.step];
       const owner = appOfPage(record.page, suites, appsByRouteHost);
-      const app = owner === undefined && step && APP_STEPS.has(step.name) ? step.arg : owner || null;
+      // A page outside the suite opened by no app step is neither an app's nor the platform's.
+      if (owner === undefined && !(step && APP_STEPS.has(step.name))) return null;
+      const app = owner === undefined ? step.arg : owner || null;
       return { app, at: record.at, channel: 'browser', from: pageHost(record.page) || 'browser', host: record.host, url: record.url, via: record.type };
-    }),
+    }).filter(Boolean),
   ].filter((event) => !ignored(event));
 
   const groups = new Map();
   for (const event of events.sort((left, right) => left.at - right.at)) {
     const owner = event.app || 'platform';
     if (!groups.has(owner)) {
-      const update = timeline.find((step) => ['update', 'update-offered'].includes(step.name) && step.arg === owner);
+      const update = owner === 'platform'
+        ? timeline.find((step) => step.name === 'platform-update')
+        : timeline.find((step) => ['update', 'update-offered'].includes(step.name) && step.arg === owner);
       groups.set(owner, { destinations: new Map(), id: owner, updateStep: update || null });
     }
     const group = groups.get(owner);
@@ -299,7 +303,7 @@ export function summarize({ appIds, appsByRouteHost = new Map(), browser = [], e
     if (!group.destinations.has(key)) {
       const chosen = ownerChosen.has(event.host);
       const allowed = chosen || (expectations[owner]?.[event.channel] || []).some((pattern) => matchesHost(event.host, pattern));
-      group.destinations.set(key, { channel: event.channel, chosen, count: 0, example: event.url || null, expected: owner === 'platform' ? null : allowed, first: event.at, from: new Set(), host: event.host, phases: new Set(), ports: new Set(), steps: new Set() });
+      group.destinations.set(key, { channel: event.channel, chosen, count: 0, example: event.url || null, expected: allowed, first: event.at, from: new Set(), host: event.host, phases: new Set(), ports: new Set(), steps: new Set() });
     }
     const destination = group.destinations.get(key);
     destination.count += 1;
@@ -325,9 +329,14 @@ export function problemsIn({ apps, checks, server }) {
     if (check.ran && !(check.dns && check.connection)) problems.push(`The capture did not see ${check.name}'s control ${!check.dns ? 'lookup' : 'connection'}, so its silence proves nothing.`);
   }
   // A host only the version updated from contacted answers to that version's review, not this one.
-  for (const app of apps.filter((item) => item.id !== 'platform')) {
-    for (const destination of app.destinations.filter((item) => !item.expected && item.phases.some((phase) => phase !== 'before'))) {
-      problems.push(`${app.id} contacted ${destination.host} (${destination.channel}, from ${destination.from.join(', ')}, in ${destination.steps.join(', ')}), which apps/${app.id}/privacy-review.json does not list under outbound. Assess it with skills/assess-app-privacy and record it there, or stop the app from contacting it.`);
+  // The platform's own server work (certificates, the catalog) is expected; its pages asking a browser for anything is not.
+  for (const app of apps) {
+    const held = app.destinations.filter((item) => !item.expected && item.phases.some((phase) => phase !== 'before') && (app.id !== 'platform' || item.channel === 'browser'));
+    for (const destination of held) {
+      const where = `${destination.host} (${destination.channel}, from ${destination.from.join(', ')}, in ${destination.steps.join(', ')})`;
+      problems.push(app.id === 'platform'
+        ? `The suite's own pages made the browser ask ${where}. Suite Manager and Homepage ask no host outside the suite: serve it from the suite instead.`
+        : `${app.id} contacted ${where}, which apps/${app.id}/privacy-review.json does not list under outbound. Assess it with skills/assess-app-privacy and record it there, or stop the app from contacting it.`);
     }
   }
   return problems;
@@ -337,8 +346,8 @@ function shortSource(from, id) {
   return from.startsWith(`${APP_CONTAINER}${id}-`) ? from.slice(APP_CONTAINER.length + id.length + 1) : from.startsWith(APP_CONTAINER) ? 'app' : from;
 }
 
-function listedLabel(item) {
-  if (item.expected === null) return '';
+function listedLabel(item, platform) {
+  if (platform && item.channel === 'server') return 'not held';
   if (item.chosen) return 'chosen by the owner';
   if (item.expected) return 'yes';
   return item.phases.every((phase) => phase === 'before') ? 'no, before the update only' : '**no**';
@@ -352,12 +361,12 @@ function appSection(app) {
     item.from.map((from) => shortSource(from, app.id)).join(', '),
     item.steps.join(', '),
     ...(updated ? [item.phases.includes('before') ? '✓' : '', item.phases.includes('after') ? '✓' : ''] : []),
-    listedLabel(item),
+    listedLabel(item, app.id === 'platform'),
   ]);
-  const header = ['Host', 'Channel', 'From', 'Steps', ...(updated ? ['Before', 'After'] : []), 'In review'];
+  const header = ['Host', 'Channel', 'From', 'Steps', ...(updated ? ['Before', 'After'] : []), app.id === 'platform' ? 'Allowed' : 'In review'];
   const table = rows.length ? [header, header.map(() => '---'), ...rows].map((row) => `| ${row.join(' | ')} |`).join('\n') : 'Nothing: no lookup, no connection and no outside request.';
   const fresh = app.destinations.filter((item) => item.phases.includes('after') && !item.phases.includes('before'));
-  const title = app.id === 'platform' ? 'Platform (not checked against a review)' : app.id;
+  const title = app.id === 'platform' ? 'Platform (its pages may ask the browser for no host outside the suite)' : app.id;
   return [
     `## ${title}`,
     updated ? `Updated in \`${app.updateStep}\`: Before is everything until that step, After is from it on.` : '',

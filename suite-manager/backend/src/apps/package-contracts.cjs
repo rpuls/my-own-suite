@@ -38,6 +38,10 @@ const CATALOG_REFRESH_POLICY = Object.freeze({
   reuseWindowMs: 30 * 1000, // resolving the branch tip spends one of api.github.com's 60 unauthenticated calls/hour
 });
 
+function packageIconUrl(packageId) {
+  return `/suite-manager/api/apps/packages/${encodeURIComponent(packageId)}/icon`;
+}
+
 function stableJson(value) {
   if (Array.isArray(value)) return `[${value.map((item) => stableJson(item)).join(',')}]`;
   if (value && typeof value === 'object') {
@@ -854,6 +858,7 @@ module.exports = {
   folderAccess,
   folderAccessAnywhere,
   hostHeldPackages,
+  packageIconUrl,
   namespacedPackageId,
   parseNamespacedPackageId,
   reviewOutbound,

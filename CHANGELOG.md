@@ -26,6 +26,8 @@ Suite Manager shows these entries on its update screen, and `npm run release:che
 
 ### Changed
 
+- **Your dashboard's icons come from your own server, and you pick one by searching.** Your browser used to fetch tile icons from a third-party CDN on every dashboard view. App tiles now show the app's own icon, and the Icon field in Add to Homepage searches the Dashboard Icons set by name, alias or category and shows each picture before you pick it; MOS fetches the icon you pick once and serves it itself. Tiles MOS placed for your apps switch to the app's own icon with this update, and an icon you changed yourself stays. A Material Design name you type, such as `mdi-link`, still works but is still loaded from that CDN.
+
 - **Every app restarts once after a platform update.** When MOS comes back on the new version it brings each installed app onto the new platform, one after another, and the Updates screen shows each one as it comes back. An app that does not come back is named there and on its own page. App versions still change only through the Apps screen.
   - **Compatibility:** Suite Manager keeps only what was last applied for each app and renders the rest from the app's settings each time; app agent contract 18.
 

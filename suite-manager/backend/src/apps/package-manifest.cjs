@@ -16,7 +16,7 @@ const { readAiToolsFile } = require('./ai-tools-file.cjs');
 const { validateManifestStructure } = require('./manifest-schema.cjs');
 const { declaredHostRequirements } = require('./host-requirements.cjs');
 const { APP_ID_PATTERN, validateManifestSemantics } = require('./manifest-semantics.cjs');
-const { folderAccessAnywhere } = require('./package-contracts.cjs');
+const { folderAccessAnywhere, packageIconUrl } = require('./package-contracts.cjs');
 
 const MANIFEST_FILENAME = 'manifest.json';
 const SUPPORTED_RESOURCE_LEVELS = new Set(['low', 'medium', 'high']);
@@ -198,7 +198,7 @@ function publicPackageSummary(manifest, validationErrors = []) {
       usefulness: publicUsefulness(manifest.usefulness),
     },
     icon: manifest.icon || manifest.homepage?.icon || '',
-    iconUrl: hasText(manifest.icon) ? `/suite-manager/api/apps/packages/${encodeURIComponent(manifest.id || '')}/icon` : '',
+    iconUrl: hasText(manifest.icon) ? packageIconUrl(manifest.id || '') : '',
     id: manifest.id || '',
     installStatus: 'not-installed',
     name: manifest.name || manifest.id || 'Unknown package',

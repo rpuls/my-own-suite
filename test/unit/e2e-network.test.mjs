@@ -158,7 +158,9 @@ test('destinations are grouped per app, split around its update, and held to its
   assert.equal(apps.find((app) => app.id === 'platform').destinations.length, 2, "the suite's own page and the platform container");
 
   const problems = problemsIn({ apps, checks: [], server: { status: 'on' } });
-  assert.equal(problems.length, 3, 'the host only the old version contacted is not held to the new review');
+  assert.equal(problems.length, 4, 'the host only the old version contacted is not held to the new review');
+  assert.ok(problems.some((problem) => /suite's own pages made the browser ask fonts\.example\.com/u.test(problem)), 'a suite page asking an outside host is a problem');
+  assert.ok(!problems.some((problem) => problem.includes('203.0.113.50')), "the platform's own server work is not held");
   assert.ok(problems.some((problem) => /notes contacted telemetry\.example\.com \(browser.*does not list under outbound/u.test(problem)));
   assert.ok(!problems.some((problem) => problem.includes('models.example.org')));
 
@@ -179,4 +181,23 @@ test('a host the owner pointed an app at, such as its AI service, is expected an
 test('a run without a lab shell says so instead of reporting silence', () => {
   const problems = problemsIn({ apps: [], checks: [], server: { reason: 'there is no root shell on the lab.', status: 'off' } });
   assert.deepEqual(problems, ['The server capture is off: there is no root shell on the lab.']);
+});
+
+test('a suite page that asks the browser for an outside host fails only after the platform update', () => {
+  const steps = [
+    { index: 0, name: 'owner', start: 1000, token: 'owner' },
+    { arg: 'wait', index: 1, name: 'platform-update', start: 1010, token: 'platform-update:wait' },
+    { index: 2, name: 'routes', start: 1020, token: 'routes' },
+  ];
+  const browser = [
+    { at: 1005, host: 'cdn.example.net', page: 'http://home.mos.test/', step: 0, type: 'image', url: 'https://cdn.example.net/old.png' },
+    { at: 1021, host: 'icons.example.net', page: 'http://home.mos.test/', step: 2, type: 'image', url: 'https://icons.example.net/new.png' },
+    { at: 1022, host: 'docs.example.com', page: 'https://docs.example.com/', step: 2, type: 'document', url: 'https://docs.example.com/' },
+  ];
+  const apps = summarize({ appIds, browser, suites: new Set(['mos.test']), timeline: steps });
+  const platform = apps.find((app) => app.id === 'platform');
+  assert.deepEqual(platform.destinations.map((item) => item.host), ['cdn.example.net', 'icons.example.net'], 'a page outside the suite that no app step opened belongs to nobody');
+  const problems = problemsIn({ apps, checks: [], server: { status: 'on' } });
+  assert.equal(problems.length, 1);
+  assert.match(problems[0], /icons\.example\.net/u);
 });

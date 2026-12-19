@@ -11,7 +11,7 @@ There is no My Own Suite account, no sign-up, and nothing in your installation t
 
 Your suite does reach outward for a few things, and they are all the boring kind:
 
-- **GitHub** — for platform updates, and every few hours to check the signed app catalog and the security-advisory feed. That check is what lets MOS tell you an app has an update, or a published problem, without you going looking.
+- **GitHub** — for platform updates, and every few hours to check the signed app catalog and the security-advisory feed. That check is what lets MOS tell you an app has an update, or a published problem, without you going looking. Your server also fetches each dashboard icon you pick from there, once, so your browser only ever asks your suite for it.
 - **Container registries** — to download app images when you install or update an app.
 - **Ubuntu** — to install security updates for the operating system underneath, from Ubuntu's own channel.
 - **Let's Encrypt** — a few times a year, for the certificate behind the lock in your suite's address.

@@ -45,5 +45,5 @@ Test-NetConnection -ComputerName <vm-ip> -Port 22 | Select-Object ComputerName,R
 - Railway-like deployments should stay notify-only; the platform applies updates.
 - Self-host managed updates must keep the host-control boundary explicit.
 - For Homepage external service tiles, `href` is the public/browser URL and `mos.proxy.upstream` is the private target.
-- Homepage `icon:` values use the Material Design Icons hyphen form (`mdi-tag-text-outline`), not the colon form (`mdi:tag-text-outline`). Ref: https://gethomepage.dev/configs/services/#icons
+- Homepage resolves a bare `icon:` name, and every `mdi-`/`si-` name, on jsDelivr in the browser. Tiles MOS writes use suite paths instead (decision of 2026-12-19); seeded config and E2E journeys must not add a bare or `mdi-` icon. Ref: https://gethomepage.dev/configs/services/#icons
 - MOS should not rewrite arbitrary user-authored Homepage URLs when the domain changes. Safe regeneration belongs to MOS-managed structured tiles or explicit user-confirmed conversion.

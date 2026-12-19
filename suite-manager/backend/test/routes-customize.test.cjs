@@ -107,3 +107,27 @@ test('Homepage restart failure preserves the exact controlled 502 response', asy
     });
   });
 });
+
+test('the icon search answers names and suite addresses, and a known name is added as that address', async () => {
+  const added = [];
+  const agent = { async addLink(input) { added.push(input.entry.icon); return { changed: true, file: 'services.template.yaml', revision: 'r2' }; } };
+  const svg = require('node:path').join(__dirname, '..', '..', '..', 'infrastructure', 'homepage', 'images', 'github.svg');
+  const dashboardIcons = { async file(id) { if (id !== 'firefox') throw Object.assign(new Error('There is no icon by that name.'), { code: 'DASHBOARD_ICON_NOT_FOUND', statusCode: 404 }); return svg; } };
+  await withRoutes({ dashboardIcons, homepageConfig: homepageConfig(agent) }, async (call) => {
+    const found = await call('GET', '/customize/icons?q=web%20browser');
+    assert.equal(found.status, 200);
+    assert.deepEqual(found.json().icons[0], { id: 'firefox', name: 'Firefox', src: '/suite-manager/api/customize/icons/firefox' });
+
+    const art = await call('GET', '/customize/icons/firefox');
+    assert.equal(art.status, 200);
+    assert.equal(art.headers['content-type'], 'image/svg+xml');
+    assert.match(art.headers['content-security-policy'], /sandbox/u);
+    assert.equal((await call('GET', '/customize/icons/nothing')).status, 404);
+    assert.equal((await call('GET', '/customize/icons/firefox', { signedIn: false })).status, 401);
+
+    const entry = { description: 'Browser', group: 'Links', name: 'Firefox', url: 'https://www.mozilla.org/' };
+    await call('POST', '/customize/add-link', { body: { entry: { ...entry, icon: 'firefox' }, expectedRevision: 'r1' } });
+    await call('POST', '/customize/add-link', { body: { entry: { ...entry, icon: 'mdi-web' }, expectedRevision: 'r1' } });
+  });
+  assert.deepEqual(added, ['/suite-manager/api/customize/icons/firefox', 'mdi-web']);
+});

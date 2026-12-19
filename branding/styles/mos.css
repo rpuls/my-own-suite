@@ -1715,6 +1715,93 @@ label.mos-row:hover .mos-switch-input:enabled + .mos-switch-track {
   display: inline-flex;
 }
 
+/* Icon picker: a field that is typed into or searched, with the picked icon
+   beside it. The results pair with .mos-overlay and portal to <body>, above
+   any dialog, because dialogs and flush panels clip. */
+.mos-icon-picker-field {
+  display: flex;
+  align-items: center;
+  gap: var(--mos-space-2);
+}
+
+.mos-icon-picker-field > .mos-icon-picker-input {
+  flex: 1 1 auto;
+  width: auto;
+}
+
+.mos-icon-picker-art {
+  display: inline-grid;
+  flex: 0 0 auto;
+  place-items: center;
+  width: 2.9rem;
+  height: 2.9rem;
+  border: 1px solid var(--mos-color-surface-border);
+  border-radius: var(--mos-radius-sm);
+  background: var(--mos-color-surface-muted);
+  color: var(--mos-color-text-muted);
+}
+
+.mos-icon-picker-art img {
+  width: 1.9rem;
+  height: 1.9rem;
+  object-fit: contain;
+}
+
+.mos-icon-picker-list {
+  z-index: 90;
+  max-height: min(20rem, 50vh);
+  margin: 0;
+  padding: var(--mos-space-2);
+  overflow-y: auto;
+  list-style: none;
+}
+
+.mos-icon-picker-option {
+  display: flex;
+  align-items: center;
+  gap: var(--mos-space-3);
+  padding: var(--mos-space-1) var(--mos-space-2);
+  border-radius: var(--mos-radius-sm);
+  color: var(--mos-color-text);
+  cursor: pointer;
+}
+
+.mos-icon-picker-option[aria-selected='true'] {
+  background: var(--mos-color-accent-soft);
+  color: var(--mos-color-text-strong);
+  outline: var(--mos-focus-ring);
+  outline-offset: -2px;
+}
+
+.mos-icon-picker-option .mos-icon-picker-art {
+  width: 2.25rem;
+  height: 2.25rem;
+}
+
+.mos-icon-picker-option .mos-icon-picker-art img {
+  width: 1.5rem;
+  height: 1.5rem;
+}
+
+.mos-icon-picker-name {
+  display: grid;
+  min-width: 0;
+  font-weight: 700;
+  overflow-wrap: anywhere;
+}
+
+.mos-icon-picker-name small {
+  color: var(--mos-color-text-muted);
+  font-size: var(--mos-text-small);
+  font-weight: 400;
+}
+
+.mos-icon-picker-empty {
+  padding: var(--mos-space-2);
+  color: var(--mos-color-text-muted);
+  font-size: var(--mos-text-small);
+}
+
 /* Info tip: the (i) beside a heading and the card it opens. The card is opaque,
    unlike a tooltip, because it holds a picture and a paragraph meant to be read. */
 .mos-info-button {

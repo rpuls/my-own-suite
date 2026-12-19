@@ -17,9 +17,11 @@ const {
   SUPPORTED_ARCHITECTURES,
   effectiveRouteHost,
   folderAccess,
+  packageIconUrl,
   reviewOutbound,
   stableJson,
 } = require('./package-contracts.cjs');
+const { tileIconFor } = require('../homepage/dashboard-icons.cjs');
 
 const APP_LOOPBACK_PORT_BASE = 18000;
 const APP_LOOPBACK_PORT_SPAN = 1000;
@@ -579,7 +581,20 @@ function appRouteForHomepage(projections) {
   return route;
 }
 
-function linkEntryForHomepage(instance, projections, requestContext = {}) {
+// The name a tile carried before tiles showed the package's own icon, which
+// Homepage looked up on a third-party CDN in the owner's browser.
+function bareTileIcon(instance, homepage) {
+  return homepage.icon || instance.packageId;
+}
+
+// The package's own icon, served from the installed snapshot by Suite Manager.
+function tileIcon(instance, manifest, homepage) {
+  return typeof manifest?.icon === 'string' && manifest.icon.trim()
+    ? packageIconUrl(instance.packageId)
+    : tileIconFor(bareTileIcon(instance, homepage));
+}
+
+function linkEntryForHomepage(instance, projections, manifest, requestContext = {}) {
   const homepage = projections.find((projection) => projection.kind === 'homepage')?.content;
   const route = appRouteForHomepage(projections);
   const baseHost = String(requestContext.baseHost || '').trim().toLowerCase();
@@ -592,14 +607,14 @@ function linkEntryForHomepage(instance, projections, requestContext = {}) {
   return {
     description: homepage.description || instance.displayNameSnapshot,
     group: homepage.group || instance.categorySnapshot,
-    icon: homepage.icon || instance.packageId,
+    icon: tileIcon(instance, manifest, homepage),
     name: homepage.name || instance.displayNameSnapshot,
     url: `${scheme}://${route.host}.${baseHost}/`,
   };
 }
 
-function homepageEntryForHomepage(instance, projections, configRows, requestContext = {}) {
-  const base = linkEntryForHomepage(instance, projections, requestContext);
+function homepageEntryForHomepage(instance, projections, manifest, configRows, requestContext = {}) {
+  const base = linkEntryForHomepage(instance, projections, manifest, requestContext);
   const homepage = projections.find((projection) => projection.kind === 'homepage')?.content;
   if (!isRecord(homepage?.widget)) return base;
   return {
@@ -839,6 +854,7 @@ module.exports = {
   appPublicIdentity,
   appRouteForHomepage,
   assertAppAgentContract,
+  bareTileIcon,
   primaryProjectedRoute,
   capabilityMatches,
   createConfigRows,
