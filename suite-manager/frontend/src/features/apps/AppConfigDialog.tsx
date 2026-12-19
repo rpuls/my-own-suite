@@ -307,7 +307,7 @@ export function AppConfigDialog({
   // Nothing is collected once the values are stored, so nothing can be missing.
   const canInstall = !signInProblem && (installed || (!requiredSetupMissing({ setup: { fields } }, setupConfig) && !driveMissing));
 
-  const asks = ownerFields.length > 0 || Boolean(account);
+  const asks = ownerFields.length > 0 || Boolean(signInRules) || keyFields.length > 0;
   const lede = installed
     ? asks ? '' : `Nothing to set. ${appName} looks after its own settings.`
     : asks ? `A few details before ${appName} starts.` : `Nothing to set up. ${appName} is ready to install as it is.`;
