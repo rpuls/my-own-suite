@@ -21,7 +21,7 @@ const services = `# kept comment
     - Jellyfin:
         href: /suite-manager/open/${APP_ID}
         description: Films
-        icon: jellyfin
+        icon: /suite-manager/api/customize/icons/jellyfin
         mos:
           id: ${APP_ID}
           managedBy: user
@@ -92,15 +92,10 @@ test('a batch moves, edits, adds and lays out in one change, keeping comments', 
   assert.equal(next.summary.length, 6);
 });
 
-test("an icon name the set knows is the suite's own copy, and a link added without one has none", () => {
-  const next = dashboard().apply([
-    { op: 'edit', icon: 'Jellyfin', tile: 'Jellyfin' },
-    { link: 'https://example.org/', name: 'News', op: 'add_link', description: 'Daily', to: 'Media' },
-  ]);
+test('a link added without an icon has none', () => {
+  const next = dashboard().apply([{ link: 'https://example.org/', name: 'News', op: 'add_link', description: 'Daily', to: 'Media' }]);
   const media = YAML.parse(next.services).find((group) => group.Media).Media;
-  const tile = (name) => media.find((item) => item[name])[name];
-  assert.equal(tile('Jellyfin').icon, '/suite-manager/api/customize/icons/jellyfin');
-  assert.equal(tile('News').icon, undefined);
+  assert.equal(media.find((item) => item.News).News.icon, undefined);
 });
 
 test('app tiles and home services can be moved but not removed or re-pointed', () => {
@@ -229,4 +224,54 @@ test('going back to a version with a home service the dashboard no longer has wa
   await assert.rejects(() => homepage.restore(store.rows[0].id), (error) => error.code === 'HOMEPAGE_RESTORE_OPENS_ADDRESSES' && /printer/u.test(error.message));
   await homepage.restore(store.rows[0].id, { confirmAddresses: true });
   assert.match(homepage.agent.files['services.template.yaml'], /Printer/u);
+});
+
+function iconOf(content, name) {
+  const found = [];
+  const visit = (node) => {
+    if (Array.isArray(node)) node.forEach(visit);
+    else if (node && typeof node === 'object') for (const [key, value] of Object.entries(node)) (key === name ? found.push(value) : visit(value));
+  };
+  visit(YAML.parse(content));
+  return found[0]?.icon;
+}
+
+test("every write puts an icon name the set knows on the suite's own copy, and drops one it does not know", async () => {
+  const { agent, homepage } = service();
+  await homepage.changeDashboard({ actor: 'You', operations: [{ op: 'edit', icon: 'Jellyfin', tile: 'Docs' }, { op: 'edit', icon: 'no-such-icon-anywhere', tile: 'Printer' }] });
+  assert.equal(iconOf(agent.files['services.template.yaml'], 'Docs'), '/suite-manager/api/customize/icons/jellyfin');
+  assert.equal(iconOf(agent.files['services.template.yaml'], 'Printer'), undefined);
+  assert.equal(iconOf(agent.files['services.template.yaml'], 'Router'), 'mdi-router');
+
+  const saved = [];
+  homepage.agent.apply = async (input) => { saved.push(input); return { changed: true, file: input.file, revision: 'r' }; };
+  homepage.agent.addLink = async (input) => { saved.push(input); return { changed: true, file: 'services.template.yaml', revision: 'r' }; };
+  await homepage.apply({ content: '- Links:\n    - Git:\n        href: https://example.com/\n        icon: gitea.svg\n', expectedRevision: 'r', file: 'bookmarks.yaml' });
+  assert.match(saved[0].content, /icon: \/suite-manager\/api\/customize\/icons\/gitea\n/u);
+  await homepage.add({ entry: { description: 'D', group: 'Links', icon: 'no-such-icon-anywhere', name: 'N', url: 'https://example.com/' } });
+  assert.equal(Object.hasOwn(saved[1].entry, 'icon'), false);
+});
+
+test('at start, a dashboard written with bare icon names is moved onto the suite once, as one undoable change', async () => {
+  const bare = services.replace('/suite-manager/api/customize/icons/jellyfin', 'jellyfin.png');
+  const bookmarks = '- Links:\n    - GitHub:\n        - href: https://github.com/\n          icon: github\n';
+  const { agent, homepage, store } = service({ 'bookmarks.yaml': bookmarks, 'services.template.yaml': bare });
+  await homepage.serveIconsFromSuite();
+  assert.equal(agent.files['services.template.yaml'], services);
+  assert.match(agent.files['bookmarks.yaml'], /icon: \/suite-manager\/api\/customize\/icons\/github\n/u);
+  assert.equal(store.rows.at(-1).summary, 'Served dashboard icons from your suite');
+  assert.deepEqual(await homepage.serveIconsFromSuite(), { changed: false });
+  assert.equal(store.rows.length, 2);
+});
+
+test("at start, an app tile still on the name MOS gave it gets the package's own icon, and one the owner changed keeps the set's", async () => {
+  const ownIcon = '/suite-manager/api/apps/packages/jellyfin/icon';
+  const bare = services.replace('/suite-manager/api/customize/icons/jellyfin', 'jellyfin');
+  const { agent, homepage } = service({ 'services.template.yaml': bare });
+  await homepage.serveIconsFromSuite({ appTileIcons: [{ from: 'jellyfin', id: APP_ID, to: ownIcon }] });
+  assert.equal(iconOf(agent.files['services.template.yaml'], 'Jellyfin'), ownIcon);
+
+  const changed = service({ 'services.template.yaml': services.replace('/suite-manager/api/customize/icons/jellyfin', 'plex') });
+  await changed.homepage.serveIconsFromSuite({ appTileIcons: [{ from: 'jellyfin', id: APP_ID, to: ownIcon }] });
+  assert.equal(iconOf(changed.agent.files['services.template.yaml'], 'Jellyfin'), '/suite-manager/api/customize/icons/plex');
 });

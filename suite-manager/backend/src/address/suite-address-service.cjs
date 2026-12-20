@@ -448,21 +448,27 @@ class SuiteAddressService {
         rollbackId = null;
         throw error;
       }
-      // From here the suite is on the new address. A commit that fails leaves a
-      // checkpoint directory behind, nothing more, and must not undo a change
-      // the owner may already be looking at through the new name.
-      if (rollbackId) { try { await this.agent.commit(rollbackId); } catch {} }
-      const offer = this.suiteAddress.readOffer();
-      if (target.kind === 'domain' && offer && offer.baseDomain === target.baseDomain) await this.dismissOffer();
-
-      this.store.advanceAddressChange({ stage: 'apps' });
+      // From here the suite is on the new address, and nothing undoes it.
+      const moved = rollbackId;
+      rollbackId = null;
       let rebake;
       try {
-        const startedAt = at();
-        rebake = await this.rebake(this.suiteAddress.read(), { onApp: (queue) => { this.live.apps = { queue, startedAt }; } });
-      } catch (error) {
-        this.logger?.error('suite-address-rebake-failed', { error });
-        rebake = { errorCode: error?.code || 'APP_PUBLIC_URL_RECONCILE_FAILED', skipped: false, status: 'failed' };
+        const offer = this.suiteAddress.readOffer();
+        if (target.kind === 'domain' && offer && offer.baseDomain === target.baseDomain) await this.dismissOffer();
+
+        this.store.advanceAddressChange({ stage: 'apps' });
+        try {
+          const startedAt = at();
+          rebake = await this.rebake(this.suiteAddress.read(), { onApp: (queue) => { this.live.apps = { queue, startedAt }; } });
+        } catch (error) {
+          this.logger?.error('suite-address-rebake-failed', { error });
+          rebake = { errorCode: error?.code || 'APP_PUBLIC_URL_RECONCILE_FAILED', skipped: false, status: 'failed' };
+        }
+      } finally {
+        // Only once the apps' routes have left the old domain does the agent drop
+        // its wildcard. A commit that fails leaves that wildcard and a checkpoint
+        // behind, and must not undo a change the owner may already see.
+        if (moved) { try { await this.agent.commit(moved); } catch {} }
       }
       this.store.completeAddressChange({ at: at(), result: rebake });
     } catch (error) {

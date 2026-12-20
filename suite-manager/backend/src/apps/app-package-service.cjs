@@ -19,6 +19,7 @@ const {
   healthTargetFor,
   homepageEntryForHomepage,
   homepageProjectionApplied,
+  tileIcon,
   hostArchitectureOf,
   integrationSlots,
   integrationValueKey,
@@ -1998,6 +1999,23 @@ class AppPackageService {
     };
   }
 
+  // Each installed app's tile icon as an earlier version set it, and the package's
+  // own icon it becomes. It depends on the snapshot alone, never on the re-apply.
+  appTileIconMoves() {
+    const moves = [];
+    for (const instance of this.store.getAppInstances()) {
+      if (instance.status !== 'installed') continue;
+      try {
+        const homepage = this.renderedProjections(instance).find((projection) => projection.kind === 'homepage')?.content;
+        if (!homepage) continue;
+        const to = tileIcon(instance, this.installedPackageFor(instance).manifest, homepage);
+        const from = bareTileIcon(instance, homepage);
+        if (to !== from) moves.push({ from, id: instance.id, to });
+      } catch { /* an app that cannot render keeps its tile as it is */ }
+    }
+    return moves;
+  }
+
   // The Homepage half alone: the restore calls it after it has rebuilt each app
   // runtime itself, so the dashboard and its home-service routes come back from
   // the restored config rather than from whatever the receiving machine had.
@@ -2014,9 +2032,7 @@ class AppPackageService {
         // here. This still resolves the entry because a widget's endpoints are
         // absolute and have to be re-derived against the new address.
         const entry = homepageEntryForHomepage(instance, projections, this.installedPackageFor(instance).manifest, configRows, requestContextForPackage(instance.packageId, requestContext));
-        const homepage = projections.find((projection) => projection.kind === 'homepage').content;
         homepageEntries.push({
-          icon: { from: bareTileIcon(instance, homepage), to: entry.icon },
           id: instance.id,
           ...(entry.widget === undefined ? {} : { widget: entry.widget }),
         });

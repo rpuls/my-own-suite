@@ -201,3 +201,13 @@ test('a suite page that asks the browser for an outside host fails only after th
   assert.equal(problems.length, 1);
   assert.match(problems[0], /icons\.example\.net/u);
 });
+
+test('a suite page of the old release that loads while the update step waits is not held', () => {
+  const steps = [
+    { index: 0, name: 'owner', start: 1000, token: 'owner' },
+    { applied: 1015, arg: 'wait', index: 1, name: 'platform-update', start: 1010, token: 'platform-update:wait' },
+  ];
+  const browser = [{ at: 1011, host: 'cdn.example.net', page: 'http://home.mos.test/', step: 1, type: 'image', url: 'https://cdn.example.net/old.png' }];
+  const apps = summarize({ appIds, browser, suites: new Set(['mos.test']), timeline: steps });
+  assert.deepEqual(problemsIn({ apps, checks: [], server: { status: 'on' } }), []);
+});

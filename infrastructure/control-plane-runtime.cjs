@@ -464,6 +464,15 @@ ${unavailableHandler()}
 }`;
 }
 
+// The old domain's names while its wildcard is held for a move: an app route
+// still on it outranks this wildcard site, and every other name goes on to the
+// same name on the new domain. Temporary, because browsers keep a permanent one.
+function heldDomainRedirectSite(heldBase, base) {
+  return `https://*.${heldBase} {
+  redir https://{labels.${heldBase.split('.').length}}.${base}{uri} 307
+}`;
+}
+
 // Every Caddyfile MOS writes, as one function of the machine's facts. The
 // installer bakes it with no Easy Door name, because the image cannot know the
 // one it will get; the HTTPS agent re-renders it with the live name (and the
@@ -477,6 +486,7 @@ function renderCaddyfile({
   bootstrapHost = '$MOS_HOME_HOST',
   domain = null,
   easyDoorBases = [],
+  heldBaseDomain = null,
   publicCloud = false,
   suiteManagerPort = '$MOS_SUITE_MANAGER_PORT',
 } = {}) {
@@ -492,12 +502,14 @@ function renderCaddyfile({
     sites.push(`http://${homeHost} {
   redir https://${homeHost}{uri} permanent
 }`, suiteManagerSite(`https://${homeHost}`, suiteManagerPort));
+    if (heldBaseDomain && heldBaseDomain !== domain.baseDomain && !publicCloud) sites.push(heldDomainRedirectSite(heldBaseDomain, domain.baseDomain));
   }
   const email = domain?.acmeEmail ? `  email ${domain.acmeEmail}\n` : '';
   const dnsChallenge = domain && !publicCloud ? '  acme_dns cloudflare {env.CLOUDFLARE_API_TOKEN}\n' : '';
   // One certificate for every host under the domain: Caddy skips a name a managed
   // wildcard covers, so app names never reach the CA or the public CT logs.
-  const wildcard = domain && !publicCloud ? `  tls_automate_names *.${domain.baseDomain}\n` : '';
+  const wildcards = [...new Set([domain?.baseDomain, heldBaseDomain].filter(Boolean))].map((base) => `*.${base}`);
+  const wildcard = domain && !publicCloud ? `  tls_automate_names ${wildcards.join(' ')}\n` : '';
   const globals = email || dnsChallenge ? `{\n${email}${dnsChallenge}${wildcard}}\n\n` : '';
   return `${globals}${sites.join('\n\n')}
 
@@ -516,6 +528,9 @@ import /etc/caddy/mos-app-routes.caddy
 // own until the owner moves the suite, because its app routes are still served
 // under it; that is also what carries a suite recorded on a name of an earlier
 // shape. `domain` is passed only by an apply that has not recorded the domain yet.
+// Until then the apps' routes still name hosts under the recorded domain, so its
+// wildcard stays automated beside the new one and Caddy orders none of those
+// hosts on its own; the agent's commit renders without it once they have moved.
 function renderMachineCaddyfile({ bootstrapHost, domain, easyDoorId: id = easyDoorId, frontDoor, liveAddress, recorded, suiteManagerPort }) {
   const publicCloud = hostingTrack(frontDoor) === 'public-server';
   const recordedDomain = recorded?.kind === 'domain' ? { acmeEmail: recorded.acmeEmail, baseDomain: recorded.baseDomain } : null;
@@ -524,6 +539,7 @@ function renderMachineCaddyfile({ bootstrapHost, domain, easyDoorId: id = easyDo
     bootstrapHost,
     domain: domain === undefined ? recordedDomain : domain,
     easyDoorBases: publicCloud ? [] : [easyDoorBaseDomain(liveAddress, id), recordedEasyDoor],
+    heldBaseDomain: domain === undefined ? null : recordedDomain?.baseDomain,
     publicCloud,
     suiteManagerPort,
   });

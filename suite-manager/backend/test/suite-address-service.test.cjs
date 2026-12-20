@@ -133,7 +133,7 @@ test('a move closes the name it leaves, never a door, and says so to a page on t
   await service.running;
 });
 
-test('a domain change runs its stages in order, records the address only after the web server serves it, and re-bakes the apps last', async () => {
+test('a domain change runs its stages in order, records the address only after the web server serves it, and commits only after the apps are re-baked', async () => {
   const order = [];
   const rebaked = [];
   // The agent answers only when the test lets it, so the state while the web
@@ -163,7 +163,7 @@ test('a domain change runs its stages in order, records the address only after t
   assert.equal(status.lastChange.status, 'applied');
   assert.equal(status.lastChange.stage, 'apps');
   assert.deepEqual(status.lastChange.result, { status: 'applied' });
-  assert.deepEqual(order.map((entry) => entry[0]), ['apply', 'commit', 'rebake']);
+  assert.deepEqual(order.map((entry) => entry[0]), ['apply', 'rebake', 'commit']);
   assert.deepEqual(order[0][1], { acmeEmail: 'owner@example.com', baseDomain: 'mos.example.com', cloudflareApiToken: 'cloudflare_token_1234567890' });
   const recorded = suiteAddress.read();
   assert.deepEqual({ acmeEmail: recorded.acmeEmail, baseDomain: recorded.baseDomain, by: recorded.by, host: recorded.host, kind: recorded.kind, provider: recorded.provider, scheme: recorded.scheme },
@@ -217,7 +217,9 @@ test('a record that cannot be written rolls the web server back, and a rebake th
   assert.equal(suiteAddress.read().host, 'home.mos.home');
 
   suiteAddress.write = write;
-  const failing = makeService({ address: addressForHost('home.mos.home'), rebake: async () => { throw Object.assign(new Error('agent down'), { code: 'APP_AGENT_UNAVAILABLE' }); } });
+  const refusing = fakeAgent();
+  refusing.commit = async (id) => { refusing.calls.push(['commit', id]); throw new Error('agent restarting'); };
+  const failing = makeService({ address: addressForHost('home.mos.home'), agent: refusing, rebake: async () => { throw Object.assign(new Error('agent down'), { code: 'APP_AGENT_UNAVAILABLE' }); } });
   failing.service.start();
   await failing.service.change(domainInput);
   status = await settled(failing.service);
@@ -226,6 +228,7 @@ test('a record that cannot be written rolls the web server back, and a rebake th
   assert.equal(status.lastChange.status, 'applied');
   assert.deepEqual(status.lastChange.result, { errorCode: 'APP_AGENT_UNAVAILABLE', skipped: false, status: 'failed' });
   assert.equal(failing.suiteAddress.read().host, 'home.mos.example.com');
+  assert.deepEqual(failing.agent.calls.filter(([name]) => ['commit', 'rollback'].includes(name)), [['commit', 'rollback-one']], 'a failed re-bake still commits, and a commit that fails undoes nothing');
 });
 
 test('an offered domain is served with the parked credential and the offer is cleared, or dismissed with its credential discarded', async () => {

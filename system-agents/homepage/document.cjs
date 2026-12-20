@@ -119,23 +119,27 @@ function validateWidget(widget) {
 // Anything else, `mdi:link` for one, is a broken image and a failed request on every load.
 const ICON_PATTERN = /^(?:https?:\/\/\S+|\/\S+|[a-z0-9][a-z0-9._-]*)$/iu;
 
+// The icon is optional: Suite Manager leaves it out for a name it holds no picture of.
 function normalizeDashboardInput(input, homeService) {
   const allowed = homeService
-    ? ['description', 'group', 'host', 'icon', 'name', 'port', 'protocol', 'subdomain']
-    : ['description', 'group', 'icon', 'name', 'url', ...(input && typeof input === 'object' && Object.hasOwn(input, 'widget') ? ['widget'] : [])];
-  const keys = Object.keys(input && typeof input === 'object' ? input : {}).sort();
+    ? ['description', 'group', 'host', 'name', 'port', 'protocol', 'subdomain']
+    : ['description', 'group', 'name', 'url', ...(input && typeof input === 'object' && Object.hasOwn(input, 'widget') ? ['widget'] : [])];
+  const keys = Object.keys(input && typeof input === 'object' ? input : {}).filter((key) => key !== 'icon').sort();
   if (keys.join(',') !== allowed.sort().join(',')) {
     throw new HomepageConfigError('INVALID_GUIDED_REQUEST', 'Only the documented dashboard fields are accepted.');
   }
   const text = {};
-  for (const key of ['name', 'description', 'icon', 'group']) {
+  for (const key of ['name', 'description', 'group']) {
     text[key] = String(input[key] || '').trim();
     if (!text[key] || text[key].length > 160 || /[\r\n]/u.test(text[key])) {
       throw new HomepageConfigError('INVALID_GUIDED_FIELD', `${key} is required and must be plain text.`);
     }
   }
-  if (!ICON_PATTERN.test(text.icon)) {
-    throw new HomepageConfigError('INVALID_GUIDED_FIELD', 'Use an icon name, such as firefox, or the path or web address of an image.');
+  if (input.icon !== undefined) {
+    text.icon = String(input.icon).trim();
+    if (text.icon.length > 160 || !ICON_PATTERN.test(text.icon)) {
+      throw new HomepageConfigError('INVALID_GUIDED_FIELD', 'Use an icon name, such as firefox, or the path or web address of an image.');
+    }
   }
   if (!homeService) {
     let url;
@@ -208,7 +212,7 @@ function addEntry(content, rawInput, { homeService = false, id = crypto.randomUU
     [input.name]: {
       description: input.description,
       href: homeService ? '#' : managed ? managedAppHref(id) : input.url,
-      icon: input.icon,
+      ...(input.icon === undefined ? {} : { icon: input.icon }),
       ...(input.widget === undefined ? {} : { widget: input.widget }),
       mos: {
         id,
@@ -248,16 +252,6 @@ function removeEntryById(content, id) {
   return { changed: true, content: next, id };
 }
 
-// A tile's icon moves only off the one MOS gave it, so an icon the owner chose stays.
-function validateIconChange(change) {
-  const keys = Object.keys(change && typeof change === 'object' && !Array.isArray(change) ? change : {}).sort();
-  const valid = (icon) => typeof icon === 'string' && icon.length <= 160 && ICON_PATTERN.test(icon);
-  if (keys.join(',') !== 'from,to' || !valid(change.from) || !valid(change.to)) {
-    throw new HomepageConfigError('INVALID_GUIDED_FIELD', 'A tile icon change names the icon it replaces and the icon it becomes.');
-  }
-  return { from: change.from, to: change.to };
-}
-
 // Every entry here is a managed app tile, so no href is accepted: each one is
 // re-stamped to the relative form derived from its own id. That is also what
 // migrates a tile installed before this shape existed, whose href is still the
@@ -270,7 +264,6 @@ function reconcileManagedUrls(content, entries = []) {
   for (const entry of entries) {
     entryMap.set(entry?.id, {
       href: managedAppHref(entry?.id),
-      ...(entry.icon === undefined ? {} : { icon: validateIconChange(entry.icon) }),
       ...(entry.widget === undefined ? {} : { widget: validateWidget(entry.widget) }),
     });
   }
@@ -290,11 +283,6 @@ function reconcileManagedUrls(content, entries = []) {
       if (hrefPair?.value?.value !== target.href) {
         if (hrefPair) hrefPair.value = document.createNode(target.href);
         else configNode.add(document.createPair('href', target.href));
-        changed = true;
-      }
-      const iconPair = configPairItems.find((pair) => pair?.key?.value === 'icon');
-      if (target.icon && iconPair?.value?.value === target.icon.from && target.icon.from !== target.icon.to) {
-        iconPair.value = document.createNode(target.icon.to);
         changed = true;
       }
       const widgetPair = configPairItems.find((pair) => pair?.key?.value === 'widget');

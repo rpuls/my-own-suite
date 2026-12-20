@@ -129,6 +129,8 @@ test('a home server on a domain orders one wildcard for the whole domain and ser
   assert.doesNotMatch(caddyfile, /^https:\/\/home\.example\.com \{\n {2}tls/mu);
   const applying = renderMachineCaddyfile({ ...facts, domain: { acmeEmail: 'owner@example.com', baseDomain: 'new.example' }, recorded: null });
   assert.deepEqual(applying.match(/tls_automate_names .*/gu), ['tls_automate_names *.new.example']);
+  const reapplying = renderMachineCaddyfile({ ...facts, domain: { acmeEmail: 'owner@example.com', baseDomain: 'example.com' }, recorded: { baseDomain: 'example.com', kind: 'domain' } });
+  assert.doesNotMatch(reapplying, /redir https:\/\/\{labels/u, 'a domain applied again redirects nothing to itself');
 });
 
 test('the Easy Door and a public server on a domain order no domain wildcard', () => {

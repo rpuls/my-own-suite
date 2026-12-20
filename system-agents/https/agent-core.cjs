@@ -179,10 +179,13 @@ class HttpsAgentCore {
   }
 
   // The change is final: the checkpoint goes, and so does a parked credential
-  // the apply consumed, because the live file now holds it.
+  // the apply consumed, because the live file now holds it. Rendering from the
+  // recorded address then lets go of the previous domain's wildcard, which the
+  // apply kept until Suite Manager had moved every app off it.
   commit(rollbackId) {
     return this.exclusive(async () => {
       await this.adapter.commitCheckpoint(rollbackId);
+      await this.adapter.ensureCaddyfile(renderMachineCaddyfile(this.facts()));
       return { status: 'committed' };
     });
   }

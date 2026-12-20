@@ -2266,10 +2266,12 @@ test('public URL reconciliation reapplies installed app routes and Homepage app 
   assert.equal(calls.at(-1).publicUrl, 'https://stirling-pdf.example.test/');
   // No href travels with a reconciled tile: it is derived from the entry id, so
   // the dashboard is correct through whichever door the visitor arrives by.
-  assert.deepEqual(homepageCalls.at(-1)[1], [{
-    icon: { from: 'stirling-pdf', to: '/suite-manager/api/apps/packages/stirling-pdf/icon' },
+  assert.deepEqual(homepageCalls.at(-1)[1], [{ id: store.getAppInstanceByPackageId('stirling-pdf').id }]);
+  assert.deepEqual(service.appTileIconMoves(), [{
+    from: 'stirling-pdf',
     id: store.getAppInstanceByPackageId('stirling-pdf').id,
-  }]);
+    to: '/suite-manager/api/apps/packages/stirling-pdf/icon',
+  }], 'the move to the package icon comes from the snapshot, whatever the re-apply has done');
 
   store.close();
 });

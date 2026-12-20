@@ -185,17 +185,15 @@ test('managed URL reconciliation updates only MOS-owned app IDs and keeps random
   assert.throws(() => reconcileManagedUrls(withRandom, [{ id: 'not-a-uuid' }]), (error) => error.code === 'INVALID_HOMEPAGE_ID');
 });
 
-test("an app tile's icon moves off the name MOS gave it, and never off one the owner chose", () => {
+test('a guided tile may come without an icon, and reconciling never touches the icon a tile has', () => {
   const appId = '32345678-1234-4123-8123-123456789abc';
-  const ownIcon = '/suite-manager/api/apps/packages/stirling-pdf/icon';
-  const placed = addEntry(seed, { ...link, icon: 'stirling-pdf', name: 'Stirling' }, { id: appId, managed: true }).content;
-  const restamped = reconcileManagedUrls(placed, [{ icon: { from: 'stirling-pdf', to: ownIcon }, id: appId }]);
-  assert.equal(restamped.changed, true);
-  assert.match(restamped.content, new RegExp(`icon: ${ownIcon}`, 'u'));
+  const { icon: _icon, ...withoutIcon } = link;
+  const placed = addEntry(seed, { ...withoutIcon, name: 'Stirling' }, { id: appId, managed: true }).content;
+  assert.doesNotMatch(placed.split('Stirling')[1], /icon:/u);
 
   const chosen = addEntry(seed, { ...link, icon: 'pdf', name: 'Stirling' }, { id: appId, managed: true }).content;
-  assert.equal(reconcileManagedUrls(chosen, [{ icon: { from: 'stirling-pdf', to: ownIcon }, id: appId }]).changed, false);
-  assert.throws(() => reconcileManagedUrls(placed, [{ icon: { to: ownIcon }, id: appId }]), { code: 'INVALID_GUIDED_FIELD' });
+  const reconciled = reconcileManagedUrls(chosen, [{ icon: { from: 'pdf', to: '/elsewhere.png' }, id: appId }]);
+  assert.match(reconciled.content, /icon: pdf/u);
 });
 
 test('agent reconciles app URLs while regenerating separate home-service routes', async () => {

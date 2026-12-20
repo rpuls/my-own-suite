@@ -42,6 +42,9 @@ export async function platformUpdate(ctx, mode) {
   }
   const target = status.latestRevision;
   ctx.platformUpdatedFrom = status.track?.currentCommit || null;
+  // The old release's pages keep loading while the step waits, so "after the update" starts here.
+  const step = ctx.timeline.findLast((entry) => entry?.name === 'platform-update');
+  if (step) step.applied = Date.now() / 1000;
   await apiJson(page, '/suite-manager/api/updates/start', { body: '{}', method: 'POST' });
 
   const deadline = Date.now() + 45 * 60 * 1000;

@@ -364,6 +364,7 @@ async function startCatalogRefresh(catalogService) {
 // Candidates left by a Suite Manager killed mid-download belong to nobody once it restarts.
 async function startServices({ addressService, appPackages, appUrls, attention, catalogService, files, homepageConfig, logger, setup }) {
   const recoveries = await appPackages.recoverInterruptedUpdates({ publicUrlFor: appUrls.publicUrls() });
+  await homepageConfig.serveIconsFromSuite({ appTileIcons: appPackages.appTileIconMoves() }).catch((error) => logger?.warn('homepage-icons-not-served', { error: error.message }));
   // Not awaited: the Updates screen polls this while the apps come back, so HTTP must be up.
   void appPackages.reapplyPlatformRuntimes({ homepageService: homepageConfig, publicUrlFor: appUrls.publicUrls() })
     .then((result) => logger?.info('apps-reapplied', { platformRevision: result.platformRevision ?? null, status: result.status }));
@@ -382,4 +383,4 @@ function stopServices({ addressService, attention, catalogService, setup }) {
   setup.close();
 }
 
-module.exports = { createServices };
+module.exports = { createServices, startServices };

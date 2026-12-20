@@ -70,6 +70,8 @@ export async function drive(ctx, fileSystem) {
 
 // The lab drive the run's apps keep files on: the run's own when it has one. A drive the run did not make is never pulled, ejected or written to.
 export async function appDriveOf(ctx) {
+  // The step before may have left the browser on an app's own address, where the suite's API does not answer.
+  await ensureOwnerSession(ctx.page, ctx.env, ctx.url('/suite-manager/'));
   const installed = await installedPackages(ctx.page);
   const labDrives = new Set((await listDrives(ctx.page)).filter(isLabDrive).map((item) => item.id));
   const held = installed.flatMap((app) => app.instance?.folders || []).map((folder) => folder.driveId).filter((id) => labDrives.has(id));

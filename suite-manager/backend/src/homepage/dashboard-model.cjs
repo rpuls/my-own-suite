@@ -4,7 +4,6 @@ const crypto = require('node:crypto');
 const YAML = require('yaml');
 
 const { HomepageConfigError, MANAGED_APP_HREF_PREFIX, PROTOCOLS } = require('../../../../shared/homepage-contract.cjs');
-const { tileIconFor } = require('./dashboard-icons.cjs');
 
 // The dashboard as an AI or a person thinks of it: groups holding tiles, in
 // order, each tile with a kind. Operations change that model and are written
@@ -41,7 +40,7 @@ function groupName(value) {
 function iconOf(value) {
   const icon = plainText(value, 'An icon');
   if (!ICON_PATTERN.test(icon)) fail('Use an icon name, such as jellyfin, or the path or web address of an image.');
-  return tileIconFor(icon);
+  return icon;
 }
 
 function linkOf(value) {

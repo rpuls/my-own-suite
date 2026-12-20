@@ -2,6 +2,7 @@
 
 const fs = require('node:fs');
 const path = require('node:path');
+const YAML = require('yaml');
 
 const { CodedError } = require('../../../../shared/coded-error.cjs');
 const INDEX = require('./dashboard-icons.json');
@@ -71,11 +72,37 @@ function searchIcons(query, { limit = RESULT_LIMIT } = {}) {
   return found.slice(0, limit).map(({ id, name }) => ({ id, name, src: `${ICON_PATH_PREFIX}${id}` }));
 }
 
-// An icon name the set knows becomes the suite's own copy of it; anything else,
-// an image path or address included, is drawn by Homepage as it was given.
-function tileIconFor(value) {
-  const icon = BY_ID.get(String(value || '').trim().toLowerCase());
-  return icon ? `${ICON_PATH_PREFIX}${icon.id}` : value;
+// Homepage fetches these sets from jsDelivr, and none of them is installed with MOS.
+const UNINSTALLED_SET_PREFIX = /^(?:mdi|si|sh)-/u;
+
+// What Homepage can draw without the owner's browser asking a CDN: a path or
+// address as given, the suite's own copy of a set icon by name, and for a name
+// the set does not hold, null, meaning no icon at all.
+function suiteIcon(value) {
+  const text = String(value ?? '').trim();
+  if (/^(?:https?:\/\/|\/)/iu.test(text) || UNINSTALLED_SET_PREFIX.test(text)) return text;
+  const icon = BY_ID.get(text.toLowerCase().replace(/\.(?:png|svg|webp)$/u, ''));
+  return icon ? `${ICON_PATH_PREFIX}${icon.id}` : null;
+}
+
+// Every `icon` in a Homepage file, whoever wrote it, through suiteIcon. Content
+// that is not YAML is returned as it is, for the agent to refuse in its own words.
+function withSuiteIcons(content) {
+  const document = YAML.parseDocument(String(content ?? ''));
+  if (document.errors.length) return content;
+  let changed = false;
+  YAML.visit(document, {
+    Pair(_, pair) {
+      if (pair.key?.value !== 'icon' || !YAML.isScalar(pair.value) || typeof pair.value.value !== 'string') return undefined;
+      const icon = suiteIcon(pair.value.value);
+      if (icon === pair.value.value) return undefined;
+      changed = true;
+      if (icon === null) return YAML.visit.REMOVE;
+      pair.value.value = icon;
+      return undefined;
+    },
+  });
+  return changed ? String(document) : content;
 }
 
 // The pictures scripts/stage-dashboard-icons.mjs installed with MOS, at the commit
@@ -96,4 +123,4 @@ class DashboardIconFiles {
   }
 }
 
-module.exports = { DashboardIconFiles, ICON_PATH_PREFIX, searchIcons, tileIconFor };
+module.exports = { DashboardIconFiles, ICON_PATH_PREFIX, searchIcons, suiteIcon, withSuiteIcons };

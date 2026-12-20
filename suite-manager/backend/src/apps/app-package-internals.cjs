@@ -21,7 +21,6 @@ const {
   reviewOutbound,
   stableJson,
 } = require('./package-contracts.cjs');
-const { tileIconFor } = require('../homepage/dashboard-icons.cjs');
 
 const APP_LOOPBACK_PORT_BASE = 18000;
 const APP_LOOPBACK_PORT_SPAN = 1000;
@@ -581,8 +580,7 @@ function appRouteForHomepage(projections) {
   return route;
 }
 
-// The name a tile carried before tiles showed the package's own icon, which
-// Homepage looked up on a third-party CDN in the owner's browser.
+// The name a tile carried before tiles showed the package's own icon.
 function bareTileIcon(instance, homepage) {
   return homepage.icon || instance.packageId;
 }
@@ -591,7 +589,7 @@ function bareTileIcon(instance, homepage) {
 function tileIcon(instance, manifest, homepage) {
   return typeof manifest?.icon === 'string' && manifest.icon.trim()
     ? packageIconUrl(instance.packageId)
-    : tileIconFor(bareTileIcon(instance, homepage));
+    : bareTileIcon(instance, homepage);
 }
 
 function linkEntryForHomepage(instance, projections, manifest, requestContext = {}) {
@@ -854,7 +852,6 @@ module.exports = {
   appPublicIdentity,
   appRouteForHomepage,
   assertAppAgentContract,
-  bareTileIcon,
   primaryProjectedRoute,
   capabilityMatches,
   createConfigRows,
@@ -863,7 +860,9 @@ module.exports = {
   fingerprintFor,
   healthHostFor,
   healthTargetFor,
+  bareTileIcon,
   homepageEntryForHomepage,
+  tileIcon,
   homepageProjectionApplied,
   hostArchitectureOf,
   integrationValueKey,

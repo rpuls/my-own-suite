@@ -4,7 +4,7 @@ const os = require('node:os');
 const path = require('node:path');
 const test = require('node:test');
 
-const { DashboardIconFiles, ICON_PATH_PREFIX, searchIcons, tileIconFor } = require('../src/homepage/dashboard-icons.cjs');
+const { DashboardIconFiles, ICON_PATH_PREFIX, searchIcons, suiteIcon, withSuiteIcons } = require('../src/homepage/dashboard-icons.cjs');
 const INDEX = require('../src/homepage/dashboard-icons.json');
 
 const ids = (query, limit) => searchIcons(query, { limit }).map((icon) => icon.id);
@@ -46,9 +46,36 @@ test('an exact name leads, then names that start with the query, then shorter na
   assert.deepEqual(searchIcons('firefox', { limit: 1 }), [{ id: 'firefox', name: 'Firefox', src: `${ICON_PATH_PREFIX}firefox` }]);
 });
 
-test("a name the set knows becomes the suite's own copy, and anything else stays as typed", () => {
-  assert.equal(tileIconFor('Firefox '), `${ICON_PATH_PREFIX}firefox`);
-  for (const typed of ['mdi-link', '/images/github.svg', 'https://example.com/a.png', 'no-such-icon-anywhere']) assert.equal(tileIconFor(typed), typed);
+test("a name the set knows becomes the suite's own copy, a path stays, and an unknown name has no icon", () => {
+  for (const typed of ['Firefox ', 'firefox.png', 'firefox.svg', 'firefox.webp']) assert.equal(suiteIcon(typed), `${ICON_PATH_PREFIX}firefox`, typed);
+  for (const typed of ['/images/github.svg', `${ICON_PATH_PREFIX}firefox`, 'https://example.com/a.png']) assert.equal(suiteIcon(typed), typed);
+  for (const typed of ['mdi-link', 'si-github', 'sh-immich']) assert.equal(suiteIcon(typed), typed, 'sets MOS does not install are left for the owner to decide');
+  assert.equal(suiteIcon('no-such-icon-anywhere'), null);
+});
+
+test('every icon in a Homepage file is moved onto the suite, at any depth, keeping the rest of the file', () => {
+  const content = `# kept comment
+- Media:
+    - Budget:
+        href: /suite-manager/open/a
+        icon: actual-budget.png
+    - Lab:
+        - Gone:
+            href: http://192.168.1.1/
+            icon: no-such-icon-anywhere
+            description: Router
+        - Docs:
+            href: https://example.com/
+            icon: mdi-book
+`;
+  const served = withSuiteIcons(content);
+  assert.match(served, /^# kept comment/u);
+  assert.match(served, new RegExp(`icon: ${ICON_PATH_PREFIX}actual-budget\n`, 'u'));
+  assert.doesNotMatch(served, /no-such-icon-anywhere/u);
+  assert.match(served, /description: Router/u, 'a tile without a known icon keeps everything else');
+  assert.match(served, /icon: mdi-book/u);
+  assert.equal(withSuiteIcons(served), served, 'a file already on the suite comes back as the same string');
+  assert.equal(withSuiteIcons('a: [unclosed'), 'a: [unclosed', 'content that is not YAML is left for the agent to refuse');
 });
 
 function installed(t, files) {

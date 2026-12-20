@@ -311,7 +311,7 @@ export function summarize({ appIds, appsByRouteHost = new Map(), browser = [], e
     if (event.port) destination.ports.add(event.port);
     const step = stepAt(timeline, event.at);
     if (step) destination.steps.add(step.token);
-    destination.phases.add(!group.updateStep ? 'run' : event.at < group.updateStep.start ? 'before' : 'after');
+    destination.phases.add(!group.updateStep ? 'run' : event.at < (group.updateStep.applied ?? group.updateStep.start) ? 'before' : 'after');
   }
 
   return [...groups.values()].map((group) => ({

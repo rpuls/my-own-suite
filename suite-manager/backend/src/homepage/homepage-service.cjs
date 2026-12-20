@@ -3,11 +3,41 @@ const YAML = require('yaml');
 const { HOMEPAGE_FILES, HomepageConfigError, homeServiceHosts, publicUrlFor, validateProxy } = require('../../../../shared/homepage-contract.cjs');
 const { baseHostOf } = require('../../../../shared/suite-address.cjs');
 const { Dashboard, homeServiceSubdomains, reconcileAppTiles } = require('./dashboard-model.cjs');
-const { tileIconFor } = require('./dashboard-icons.cjs');
+const { suiteIcon, withSuiteIcons } = require('./dashboard-icons.cjs');
 
 // Enough to step back a few changes; an owner who is happy deletes the rest.
 const CHECKPOINTS_KEPT = 20;
 const FILE_LABELS = { 'bookmarks.yaml': 'bookmarks', 'services.template.yaml': 'services', 'settings.yaml': 'settings', 'widgets.yaml': 'widgets' };
+const FILES_WITH_ICONS = ['bookmarks.yaml', 'services.template.yaml'];
+
+// An app tile still on the icon MOS once gave it moves to the package's own; an icon the owner chose stays.
+function withAppTileIcons(content, moves) {
+  const document = YAML.parseDocument(String(content ?? ''));
+  if (document.errors.length || !moves.length) return content;
+  const byId = new Map(moves.map((move) => [move.id, move]));
+  let changed = false;
+  YAML.visit(document, {
+    Map(_, node) {
+      const move = byId.get(node.getIn(['mos', 'id']));
+      if (!move || node.get('icon') !== move.from) return;
+      node.set('icon', move.to);
+      changed = true;
+    },
+  });
+  return changed ? String(document) : content;
+}
+
+// Every write of a Homepage file passes through here, so no icon in it sends the owner's browser to a CDN.
+function servedFromSuite(file, content) {
+  return FILES_WITH_ICONS.includes(file) && typeof content === 'string' ? withSuiteIcons(content) : content;
+}
+
+function entryServedFromSuite(entry) {
+  if (typeof entry?.icon !== 'string') return entry;
+  const { icon, ...rest } = entry;
+  const served = suiteIcon(icon);
+  return served === null ? rest : { ...rest, icon: served };
+}
 
 // The suite's recorded address in the shape the Homepage contract builds hosts
 // from: the base every home-service host hangs under, and the scheme.
@@ -53,11 +83,24 @@ class HomepageService {
       for (const subdomain of homeServiceHosts(parsedOrNothing(body?.content)).keys()) this.assertSubdomainFree(subdomain);
     }
     return this.runOperation('raw-save', { actor: 'You', summary: `Edited ${FILE_LABELS[body?.file] || body?.file} in Customize` }, () => this.agent.apply({
-      content: body?.content,
+      content: servedFromSuite(body?.file, body?.content),
       domainState: this.domainState(),
       expectedRevision: body?.expectedRevision,
       file: body?.file,
     }));
+  }
+
+  // At start, before anything slower: a dashboard written before icons were
+  // served from the suite would otherwise send the owner's browser to a CDN.
+  async serveIconsFromSuite({ appTileIcons = [] } = {}) {
+    const files = [];
+    for (const file of FILES_WITH_ICONS) {
+      const { content, revision } = await this.agent.read(file);
+      const served = servedFromSuite(file, file === 'services.template.yaml' ? withAppTileIcons(content, appTileIcons) : content);
+      if (served !== content) files.push({ content: served, expectedRevision: revision, file });
+    }
+    if (!files.length) return { changed: false };
+    return this.runOperation('suite-icons', { actor: 'MOS', summary: 'Served dashboard icons from your suite' }, () => this.agent.applyFiles({ domainState: this.domainState(), files }));
   }
 
   add(body, homeService) {
@@ -87,8 +130,7 @@ class HomepageService {
     const requestId = typeof body?.requestId === 'string' && body.requestId ? body.requestId : crypto.randomUUID();
     const summary = `Added ${String(body?.entry?.name || 'a tile').slice(0, 80)}`;
     const result = await this.runOperation(homeService ? 'add-home-service' : 'add-link', { actor, summary }, () => {
-      const entry = typeof body?.entry?.icon === 'string' ? { ...body.entry, icon: tileIconFor(body.entry.icon) } : body?.entry;
-      const input = { domainState: this.domainState(), entry, expectedRevision: body?.expectedRevision, managed, requestId };
+      const input = { domainState: this.domainState(), entry: entryServedFromSuite(body?.entry), expectedRevision: body?.expectedRevision, managed, requestId };
       return homeService ? this.agent.addHomeService(input) : this.agent.addLink(input);
     });
     return { ...result, requestId };
@@ -227,8 +269,9 @@ class HomepageService {
       }
     }
     const files = HOMEPAGE_FILES
-      .filter((file) => typeof target[file] === 'string' && target[file] !== current[file].content)
-      .map((file) => ({ content: target[file], expectedRevision: current[file].revision, file }));
+      .map((file) => [file, servedFromSuite(file, target[file])])
+      .filter(([file, content]) => typeof content === 'string' && content !== current[file].content)
+      .map(([file, content]) => ({ content, expectedRevision: current[file].revision, file }));
     if (!files.length) return { changed: false, history: this.history() };
     const result = await this.runOperation('restore', { actor, summary: 'Went back to an earlier version' }, () => this.agent.applyFiles({ domainState: this.domainState(), files }));
     return { ...result, history: this.history() };
@@ -248,8 +291,9 @@ class HomepageService {
   async changeDashboard({ actor, operations, preview = false }) {
     const { services, settings } = await this.dashboardFiles();
     const next = new Dashboard({ services: services.content, settings: settings.content }).apply(operations);
+    const nextServices = servedFromSuite('services.template.yaml', next.services);
     const files = [
-      { content: next.services, expectedRevision: services.revision, file: 'services.template.yaml', unchanged: next.services === services.content },
+      { content: nextServices, expectedRevision: services.revision, file: 'services.template.yaml', unchanged: nextServices === services.content },
       { content: next.settings, expectedRevision: settings.revision, file: 'settings.yaml', unchanged: next.settings === settings.content },
     ].filter((item) => !item.unchanged).map(({ unchanged: _unchanged, ...item }) => item);
     if (preview || !files.length) {

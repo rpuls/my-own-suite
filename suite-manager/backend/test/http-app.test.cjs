@@ -1739,7 +1739,7 @@ test('an address change reports the apps it could not rebuild without hiding tha
     // id, so a domain change leaves it correct without touching it.
     const reconciled = calls.find((call) => call[0] === 'homepage-reconcile')[1];
     assert.equal(reconciled.length, 1);
-    assert.deepEqual(Object.keys(reconciled[0]), ['icon', 'id']);
+    assert.deepEqual(Object.keys(reconciled[0]), ['id']);
     assert.ok(calls.findIndex((call) => call[0] === 'homepage-reconcile') < calls.findIndex((call) => call[0] === 'app' && call[2].startsWith('https://')));
   }, { appAgent, homeHost: 'home.test', homepageAgent, httpsAgent });
 });
