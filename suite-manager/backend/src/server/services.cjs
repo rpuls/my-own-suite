@@ -108,6 +108,7 @@ function createOfficialCatalog({ limiter, logger, recordSecurityEvent, stateDir,
 function createAppJobs({ appAgent, appPackages, appUrls, homepageConfig, logger, storage }) {
   const installJobs = new AppInstallJobs({
     addToHomepage: (packageId) => appPackages.addPackageToHomepage(packageId, homepageConfig, appUrls.publicUrlOf(packageId)),
+    cancelStart: (packageId) => appAgent.cancelStart({ packageId }),
     claimAccount: (packageId, account) => appPackages.claimPackageAccount(packageId, account),
     logger,
     prepare: (packageId, input) => appPackages.installPackage(packageId, input),

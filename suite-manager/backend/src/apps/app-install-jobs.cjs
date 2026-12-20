@@ -1,4 +1,7 @@
+const { CodedError } = require('../../../../shared/coded-error.cjs');
 const { AppJobs } = require('./app-jobs.cjs');
+
+const START_CANCELLED = 'APP_START_CANCELLED';
 
 // A freshly started app can be healthy a moment before it accepts its first account.
 const ACCOUNT_ATTEMPTS = 12;
@@ -8,9 +11,10 @@ const ACCOUNT_RETRYABLE = new Set(['APP_ACCOUNT_NOT_READY', 'APP_AGENT_TIMEOUT',
 // An install that ends with the app started but missing from Homepage is the
 // failure a page-driven install used to leave behind.
 class AppInstallJobs extends AppJobs {
-  constructor({ addToHomepage, claimAccount, logger = null, now, pause = (ms) => new Promise((resolve) => { setTimeout(resolve, ms); }), prepare, progressOf, start, waitForAddress }) {
-    super({ busyMessage: 'This app is already being installed.', failureCode: 'APP_INSTALL_FAILED', failureEvent: 'app-install-failed', logger, now });
+  constructor({ addToHomepage, cancelStart, claimAccount, logger = null, now, pause = (ms) => new Promise((resolve) => { setTimeout(resolve, ms); }), prepare, progressOf, start, waitForAddress }) {
+    super({ busyMessage: 'This app is already being installed.', cancelledCode: START_CANCELLED, failureCode: 'APP_INSTALL_FAILED', failureEvent: 'app-install-failed', logger, now });
     this.addToHomepage = addToHomepage;
+    this.cancelStart = cancelStart;
     this.claimAccount = claimAccount;
     this.pause = pause;
     this.prepare = prepare;
@@ -22,6 +26,34 @@ class AppInstallJobs extends AppJobs {
   // `account` is the sign-in's password, held only by this job until the account step ends.
   begin(packageId, { account = null, config = {}, drive = null, showOnHomepage = false } = {}) {
     return super.begin(packageId, { account, config, drive, showOnHomepage });
+  }
+
+  // The job as the page sees it, with `start`, what the app agent reports doing for this
+  // app right now. An install Suite Manager lost in a restart while the agent still runs it
+  // is followed from that alone, and refuses a second install until the agent lets go.
+  view(packageId, { runtimeApplied, start = null }) {
+    const held = this.jobs.get(packageId);
+    if (held?.adopted && !start) this.jobs.delete(packageId);
+    if (!this.jobs.has(packageId) && start && !runtimeApplied) {
+      const startedAt = new Date(this.now() - start.seconds * 1000).toISOString();
+      this.jobs.set(packageId, { adopted: true, error: null, notice: null, startedAt, status: 'running', steps: [{ id: 'runtime', startedAt, status: 'running' }] });
+    }
+    const job = this.get(packageId);
+    const runtime = job?.steps.find((step) => step.id === 'runtime');
+    if (start && runtime?.status === 'running') runtime.wait = start;
+    return job;
+  }
+
+  // Only the wait for the app to answer can be stopped; the agent refuses it at any other point.
+  async cancel(packageId) {
+    const job = this.jobs.get(packageId);
+    if (job?.status !== 'running' || job.steps.find((step) => step.id === 'runtime')?.status !== 'running') {
+      throw new CodedError('APP_START_NOT_CANCELLABLE', 'This install is not waiting for the app to start.', { statusCode: 409 });
+    }
+    await this.cancelStart(packageId);
+    if (job.adopted) this.jobs.delete(packageId);
+    else await this.runs.get(packageId);
+    return this.get(packageId);
   }
 
   stepsFor({ account, showOnHomepage }) {

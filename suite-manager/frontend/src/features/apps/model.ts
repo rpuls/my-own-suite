@@ -1,7 +1,7 @@
 import type { AdvancedFact } from '../../components/ui';
 import { appSourceLabel, fetchTime, sourceCheckedLabel, sourceFetchSummary } from '../../lib/app-sources';
 import type { AppSource } from '../../lib/app-sources';
-import type { AppJob, AppPackageSummary, CatalogStatus, ExternalCard, InstallStep, ServiceRequires, UpdateComparison, UpdateStep } from './types';
+import type { AppJob, AppPackageSummary, CatalogStatus, ExternalCard, InstallStep, ServiceRequires, StartWait, UpdateComparison, UpdateStep } from './types';
 
 const UPDATE_STEPS: UpdateStep[] = [
   { detail: 'Making sure both versions are still the ones you reviewed.', id: 'check', label: 'Checking the update', status: 'pending' },
@@ -102,6 +102,7 @@ const FAILURE_COPY: Record<string, { detail: string; title: string }> = {
   APP_RUNTIME_REMOVE_FAILED: { detail: 'Parts of it may still be on the server. Removing it again is safe.', title: 'This app was not fully removed' },
   APP_RUNTIME_STOP_FAILED: { detail: 'It may still be running. Stopping it again is safe.', title: 'This app did not stop cleanly' },
   APP_RUN_FAILED: { detail: 'It was prepared successfully but would not start.', title: 'This app did not start' },
+  APP_START_CANCELLED: { detail: 'Nothing of it runs now, and its data and folders are kept. Finish the install to try again, or uninstall it.', title: 'You stopped this install' },
   APP_VOLUME_STALE: { detail: 'Data from an earlier installation is still on the server. Restore it or remove it before installing again.', title: 'This app has data from a previous install' },
 };
 
@@ -320,7 +321,25 @@ export function installJobSteps(app: AppPackageSummary): InstallStep[] {
   const job = app.installJob;
   if (!job) return [];
   const templates = installStepTemplates(app.name);
-  return job.steps.map((step) => ({ ...templates.find((template) => template.id === step.id)!, seconds: step.seconds, status: step.status }));
+  return job.steps.map((step) => {
+    const template = templates.find((item) => item.id === step.id)!;
+    return { ...template, detail: step.wait ? startWaitDetail(app.name, step.wait) : template.detail, seconds: step.seconds, status: step.status };
+  });
+}
+
+// The runtime step in the agent's own words while it runs, so a long wait is never a silent spinner.
+function startWaitDetail(appName: string, wait: StartWait) {
+  if (wait.phase === 'build') return `Building ${appName}. A first build can take several minutes.`;
+  if (wait.phase === 'start') return `Starting ${appName}'s containers.`;
+  if (wait.phase === 'route') return `Publishing ${appName}'s address.`;
+  const answer = wait.lastProbe?.startsWith('HTTP ') ? `It answered ${wait.lastProbe}` : 'It does not answer yet';
+  const left = Math.max(0, (wait.budgetSeconds ?? 0) - wait.seconds);
+  const deadline = left >= 60 ? `MOS gives up in ${Math.ceil(left / 60)} min` : 'MOS gives up within a minute';
+  return `Waiting for ${appName} to say it is ready. ${answer}; a first start can take minutes. ${deadline}.`;
+}
+
+export function cancellableStart(app: AppPackageSummary) {
+  return app.installJob?.status === 'running' && app.installJob.steps.some((step) => step.wait?.cancellable === true);
 }
 
 export function installJobError(app: AppPackageSummary) {

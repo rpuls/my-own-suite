@@ -13,7 +13,7 @@ import type { Owner } from '../setup/types';
 import { jsonResponse, postJson } from '../../lib/api';
 import { appSourceLabel, sourceCheckedLabel } from '../../lib/app-sources';
 import { AppHealthIndicator, AppIcon } from './AppCard';
-import { appAddress, appAdvancedFacts, appIconSrc, awaitsCertificate, capabilityLabel, categoryLabel, certificateWaitMessage, descriptionFor, failureCopy, formatCores, formatMemory, guideStatusLabel, hasGuide, hasHomepageContribution, hasPrimaryAppDestination, installIncomplete, isCompanionApp, permissionLabel, primaryCategory, requirementsFor, resolveGuideValue, resourceLabel, runtimeApplied, runtimeRouteApplied, serviceExposed, serviceRoleLabel, shortReplaces, summaryFor, updateHeadline, updateJobSteps, updateNoticeTitle } from './model';
+import { appAddress, appAdvancedFacts, appIconSrc, awaitsCertificate, cancellableStart, capabilityLabel, categoryLabel, certificateWaitMessage, descriptionFor, failureCopy, formatCores, formatMemory, guideStatusLabel, hasGuide, hasHomepageContribution, hasPrimaryAppDestination, installIncomplete, isCompanionApp, permissionLabel, primaryCategory, requirementsFor, resolveGuideValue, resourceLabel, runtimeApplied, runtimeRouteApplied, serviceExposed, serviceRoleLabel, shortReplaces, summaryFor, updateHeadline, updateJobSteps, updateNoticeTitle } from './model';
 import type { AppJob, AppPackageSummary, InstallStep, UnmetRequirement, UpdateComparison, UpdateStep } from './types';
 
 // The pasted-external install keeps its own boxed setup form: that flow is
@@ -193,6 +193,8 @@ export function AppDetail({
   const [applyError, setApplyError] = useState('');
   const [recovering, setRecovering] = useState(false);
   const [recoverError, setRecoverError] = useState('');
+  const [cancelling, setCancelling] = useState(false);
+  const [cancelError, setCancelError] = useState('');
   const updateStorage = comparison?.storage ?? null;
   const updateDrive = useDriveChoice(updateStorage, Boolean(updateStorage));
   // An app reading a drive that did not open looks healthy everywhere else.
@@ -295,6 +297,17 @@ export function AppDetail({
   // One action for both recovery states: the backend inspects what the failed
   // update actually left behind and either finishes the pending commit or
   // restores the previous runtime.
+  async function cancelInstall() {
+    setCancelling(true);
+    setCancelError('');
+    try {
+      await postJson(`/suite-manager/api/apps/packages/${encodeURIComponent(app.id)}/install-job/cancel`, {}, `Unable to stop installing ${app.name}.`);
+      await onUpdated();
+    } catch (caught) {
+      setCancelError(caught instanceof Error ? caught.message : `Unable to stop installing ${app.name}.`);
+    } finally { setCancelling(false); }
+  }
+
   async function recoverUpdate() {
     setRecovering(true);
     setRecoverError('');
@@ -449,6 +462,10 @@ export function AppDetail({
         {driveNotice ? <Notice title={driveNotice.title} variant={driveNotice.variant}><p>{driveNotice.body} <a className="mos-link" href={STORAGE_SETTINGS_PATH} onClick={openStorageSettings}>{driveNotice.linkLabel}</a>.</p></Notice> : null}
 
         <ProgressSteps error={failureOnRecord ? '' : installError} errorTitle="Install needs attention" onActive={setInstallStepsActive} steps={installing || installStepsActive || installError ? installSteps : []} />
+        {cancellableStart(app) || cancelling ? <div className="suite-app-install-cancel">
+          <button className="mos-btn mos-btn-secondary" disabled={cancelling} onClick={() => void cancelInstall()} type="button">{cancelling ? <><Spinner reason="apps" />Stopping</> : 'Stop installing'}</button>
+        </div> : null}
+        {cancelError ? <Notice title="The install did not stop" variant="error"><p>{cancelError}</p></Notice> : null}
         {app.installJob?.status === 'succeeded' && app.installJob.notice ? <Notice title="Its web address is not open yet" variant="warning">
           <p>{app.installJob.notice.message}</p>
           <AdvancedPanel facts={[{ label: 'Address check', value: app.installJob.notice.detail }]} reveal="technical-mode" />

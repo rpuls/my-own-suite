@@ -3,7 +3,7 @@
 // a managed update that applied half of itself (`AGENTS.md` rule 7), not a tier
 // to negotiate: every operation that changes a runtime refuses it and names both
 // numbers, and the update preview reports it on the app card.
-const APP_AGENT_CONTRACT_VERSION = 18;
+const APP_AGENT_CONTRACT_VERSION = 19;
 // A name a service resolves to the host: dotted, last label with a letter, so never an IP or localhost.
 const HOST_ALIAS_PATTERN = /^(?=.{1,253}$)(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+(?=[a-z0-9-]*[a-z])[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/u;
 

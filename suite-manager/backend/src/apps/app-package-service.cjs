@@ -197,6 +197,12 @@ class AppPackageService {
     return (packageId) => (down(packageId) ? 'down' : starting(packageId) ? startingState(packageId) : 'running');
   }
 
+  // What the app agent is starting now, by package id, and how far each start is; empty when it cannot say.
+  async startsInProgress() {
+    const answer = await Promise.resolve(this.agent?.startsInProgress?.()).catch(() => null);
+    return answer?.starting && typeof answer.starting === 'object' ? answer.starting : {};
+  }
+
   // One look at whether the app is ready, recording nothing: the Apps screen asks this
   // of every app its containers restarted, and only the owner's refresh is an operation.
   async probeHealth(packageId) {

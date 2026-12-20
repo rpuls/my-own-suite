@@ -2237,6 +2237,11 @@ a.suite-files-name {
   background: var(--mos-color-accent-soft);
 }
 
+.suite-app-install-cancel {
+  display: flex;
+  justify-content: flex-end;
+}
+
 .suite-app-install-progress ol {
   display: grid;
   gap: var(--mos-space-3);

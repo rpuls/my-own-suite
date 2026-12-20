@@ -240,6 +240,15 @@ export type AppJob<Step extends ProgressStep> = {
   error: { code: string; message: string } | null;
   notice?: { detail: string; message: string } | null;
   startedAt: string;
-  status: 'failed' | 'running' | 'succeeded';
-  steps: Array<{ id: Step['id']; seconds?: number; status: ProgressStep['status'] }>;
+  status: 'cancelled' | 'failed' | 'running' | 'succeeded';
+  steps: Array<{ id: Step['id']; seconds?: number; status: ProgressStep['status']; wait?: StartWait }>;
+};
+
+// What the app agent reports while it starts an app: `health` is the wait for the app to answer.
+export type StartWait = {
+  budgetSeconds?: number;
+  cancellable: boolean;
+  lastProbe: string | null;
+  phase: 'build' | 'health' | 'route' | 'start';
+  seconds: number;
 };

@@ -21,17 +21,18 @@ function catalogRoutes({ appPackages, appUrls, catalogService, externalSourceSer
       path: '/apps/packages',
       signIn: REVIEW,
       handler: async ({ response }) => {
-        const [host, runtime] = await Promise.all([appPackages.hostFacts(), appPackages.runtimeStates()]);
+        const [host, runtime, starts] = await Promise.all([appPackages.hostFacts(), appPackages.runtimeStates(), appPackages.startsInProgress()]);
         jsonResponse(response, 200, {
           catalog: catalogService.status(),
           packages: appPackages.listPackages(host).map((app) => {
             const state = runtime && app.instance?.status === 'installed' ? runtime(app.id) : null;
+            const start = app.instance?.status === 'installed' ? starts[app.id] || null : null;
             return {
               ...withPublicUrl(app),
               containersDown: state === 'down',
               starting: state === 'starting' || state === 'certificate',
               ...(state === 'certificate' ? { awaiting: 'certificate' } : {}),
-              installJob: installJobs.get(app.id),
+              installJob: installJobs.view(app.id, { runtimeApplied: Boolean(start) && appPackages.installProgressOf(app.id).runtimeApplied, start }),
               updateJob: updateJobs.get(app.id),
             };
           }),
@@ -139,6 +140,14 @@ function packageRoutes({ aiConnections, appPackages, appUrls, homepageConfig, in
         const password = typeof input.account?.password === 'string' ? input.account.password : undefined;
         const account = appPackages.checkInstallAccount(packageId, { config, password }) ? { password } : null;
         jsonResponse(response, 202, { installJob: installJobs.begin(packageId, { account, config, drive: typeof input.drive === 'string' ? input.drive : null, showOnHomepage: input.showOnHomepage === true }) });
+      },
+    },
+    {
+      method: 'POST',
+      pattern: packageRoute('install-job/cancel'),
+      signIn: INSTALL,
+      handler: async ({ params: [packageId], response }) => {
+        jsonResponse(response, 200, { installJob: await installJobs.cancel(packageId) });
       },
     },
     {

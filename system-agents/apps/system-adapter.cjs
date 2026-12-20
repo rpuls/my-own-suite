@@ -101,6 +101,7 @@ function expectedManifestId(packageId) {
 
 const FAILURE_MESSAGES = {
   build: ['APP_BUILD_FAILED', 'The app image could not be built.'],
+  cancelled: ['APP_START_CANCELLED', 'The app was stopped while MOS waited for it to answer.'],
   'caddy-reload': ['APP_CADDY_RELOAD_FAILED', 'Caddy could not reload the app route.'],
   'caddy-validation': ['APP_CADDY_VALIDATION_FAILED', 'The generated app route did not pass Caddy validation.'],
   certificate: ['APP_CERTIFICATE_PENDING', 'The app is running, but its address has no certificate a browser would trust yet.'],
@@ -367,12 +368,18 @@ function removeAppRouteBlock(currentRoutes, packageId) {
 // Rejects with what the last probe saw on `lastProbe`: a connection refused
 // and an HTTP 503 are different failures with different fixes. `crashed` names
 // a crash loop, which no amount of waiting turns into an answer.
-function waitForHttp(url, { crashCheckMs = CRASH_CHECK_INTERVAL_MS, crashed = async () => null, deadlineMs = HEALTH_TIMEOUT_MS, host } = {}) {
+// `signal` ends the wait as APP_CANCELLED at the next retry; `onProbe` hears each failed probe.
+function waitForHttp(url, { crashCheckMs = CRASH_CHECK_INTERVAL_MS, crashed = async () => null, deadlineMs = HEALTH_TIMEOUT_MS, host, onProbe = () => {}, signal = null } = {}) {
   const started = Date.now();
   let checkedAt = started;
   let lastProbe = 'no answer';
   return new Promise((resolve, reject) => {
     const fail = (message, details = {}) => reject(Object.assign(new Error(message), { lastProbe, waitedMs: Date.now() - started, ...details }));
+    const missed = (probe) => {
+      lastProbe = probe;
+      onProbe(probe);
+      retry();
+    };
     const attempt = () => {
       const request = http.get(url, { headers: { Host: host }, timeout: 3000 }, (response) => {
         response.resume();
@@ -380,16 +387,16 @@ function waitForHttp(url, { crashCheckMs = CRASH_CHECK_INTERVAL_MS, crashed = as
           resolve();
           return;
         }
-        lastProbe = `HTTP ${response.statusCode}`;
-        retry();
+        missed(`HTTP ${response.statusCode}`);
       });
       request.on('timeout', () => request.destroy(new Error('TIMEOUT')));
-      request.on('error', (error) => {
-        lastProbe = error?.message === 'TIMEOUT' ? 'no reply within 3s' : String(error?.code || error?.message || 'connection failed');
-        retry();
-      });
+      request.on('error', (error) => missed(error?.message === 'TIMEOUT' ? 'no reply within 3s' : String(error?.code || error?.message || 'connection failed')));
     };
     const retry = async () => {
+      if (signal?.aborted) {
+        fail('APP_CANCELLED');
+        return;
+      }
       if (Date.now() - started >= deadlineMs) {
         fail('HEALTH_TIMEOUT');
         return;
@@ -468,6 +475,33 @@ function serviceVolumeNames(packageId, service) {
   return (service.volumes || []).map(String).filter((volume) => volume.indexOf(':') > 0).map((volume) => appVolumeName(packageId, volume.slice(0, volume.indexOf(':'))));
 }
 
+// What one app's start is doing, for the screen waiting on it, and the switch that ends its health wait.
+class StartProgress {
+  constructor(now) {
+    this.now = now;
+    this.controller = new AbortController();
+    this.lastProbe = null;
+    this.settled = new Promise((resolve) => { this.settle = resolve; });
+    this.enter('build');
+  }
+
+  enter(phase) {
+    this.phase = phase;
+    this.phaseStartedAt = this.now();
+  }
+
+  view() {
+    const waiting = this.phase === 'health';
+    return {
+      cancellable: waiting && !this.controller.signal.aborted,
+      lastProbe: this.lastProbe,
+      phase: this.phase,
+      seconds: Math.max(0, Math.floor((this.now() - this.phaseStartedAt) / 1000)),
+      ...(waiting ? { budgetSeconds: HEALTH_TIMEOUT_MS / 1000 } : {}),
+    };
+  }
+}
+
 class SystemAppAdapter {
   constructor({
     appsRoot = APPS_ROOT,
@@ -521,6 +555,7 @@ class SystemAppAdapter {
     this.routesPath = routesPath;
     this.pausedPages = pausedPages || new PausedPages({ appNameOf: (packageId) => this.installedAppName(packageId), routesPath });
     this.reopening = Promise.resolve();
+    this.starting = new Map();
     this.storage = storage || new AppStorage({
       registryPath: path.join(path.dirname(appPackageRoot), STORAGE_REGISTRY_FILENAME),
       execute: this.execute,
@@ -758,8 +793,24 @@ class SystemAppAdapter {
     await this.execute('chown', ['-R', `${FILES_ID}:${FILES_ID}`, mountpoint], { timeoutMs: 10 * 60_000 });
   }
 
-  waitUntilHealthy(runtime) {
-    return this.waitForReady(runtime.healthTarget, { crashed: () => this.crashLoopOf(runtime), host: runtime.healthHost });
+  waitUntilHealthy(runtime, { onProbe, signal } = {}) {
+    return this.waitForReady(runtime.healthTarget, { crashed: () => this.crashLoopOf(runtime), host: runtime.healthHost, onProbe, signal });
+  }
+
+  startsInProgress() {
+    return Object.fromEntries([...this.starting].map(([packageId, progress]) => [packageId, progress.view()]));
+  }
+
+  // Answers once the start has settled, so nothing can retry over containers still being removed.
+  async cancelStart(packageId) {
+    const progress = this.starting.get(packageId);
+    if (!progress) throw new CodedError('APP_NOT_STARTING', 'MOS is not starting this app.', { statusCode: 409 });
+    if (progress.phase !== 'health') {
+      throw new CodedError('APP_START_NOT_CANCELLABLE', 'MOS can stop an app once it waits for the app to answer, not while it builds or starts it.', { statusCode: 409 });
+    }
+    progress.controller.abort();
+    await progress.settled;
+    return { status: 'cancelled' };
   }
 
   // Each app's containers by state, so an app Docker stopped is not shown as running,
@@ -1350,7 +1401,23 @@ class SystemAppAdapter {
     recordBuildTiming(this.buildTimingsPath, { buildSeconds, displayName, packageId, seconds: (this.now() - startedAt) / 1000 });
   }
 
-  async applyAppServices({ caddyRoutes, healthHost, healthTarget, instanceId, openRoutes = null, packageDigest, packageId, packageVersion, services, sourceRevision }) {
+  // A second start of an app while one runs is refused here, where it would otherwise
+  // remove the containers the first one is waiting on.
+  async applyAppServices(input) {
+    if (this.starting.has(input.packageId)) {
+      throw new CodedError('APP_OPERATION_IN_PROGRESS', 'MOS is already starting this app. Wait for it to finish before starting it again.', { statusCode: 409 });
+    }
+    const progress = new StartProgress(this.now);
+    this.starting.set(input.packageId, progress);
+    try {
+      return await this.startAppServices(input, progress);
+    } finally {
+      this.starting.delete(input.packageId);
+      progress.settle();
+    }
+  }
+
+  async startAppServices({ caddyRoutes, healthHost, healthTarget, instanceId, openRoutes = null, packageDigest, packageId, packageVersion, services, sourceRevision }, progress) {
     await this.reopening.catch(() => {});
     const packageDir = path.join(this.appPackageRoot, instanceId, 'installed');
     const routeSnapshot = `${this.routesPath}.before-${process.pid}`;
@@ -1376,6 +1443,7 @@ class SystemAppAdapter {
 
       stage = 'run';
       activity = STAGE_ACTIVITY.run;
+      progress.enter('start');
       await this.removePackageContainers({ packageId, serviceIds: services.map((service) => service.id), serviceCount });
       const networkName = this.networkName(packageId);
       activity = `docker network create for ${networkName}`;
@@ -1389,9 +1457,14 @@ class SystemAppAdapter {
 
       stage = 'health';
       activity = STAGE_ACTIVITY.health;
-      await this.waitUntilHealthy({ healthHost, healthTarget, packageId, services });
+      progress.enter('health');
+      await this.waitUntilHealthy({ healthHost, healthTarget, packageId, services }, {
+        onProbe: (probe) => { progress.lastProbe = probe; },
+        signal: progress.controller.signal,
+      });
       // Only a build says how long a first install takes; a restart on built images does not.
       if (built) this.recordAppTiming({ buildSeconds, packageDir, packageId, startedAt });
+      progress.enter('route');
 
       await this.recordOpenRoutes(instanceId, openRoutes);
       const currentRoutes = fs.existsSync(this.routesPath) ? await fsp.readFile(this.routesPath, 'utf8') : null;
@@ -1422,6 +1495,11 @@ class SystemAppAdapter {
 
       return { steps: ['built', 'started', 'healthy', ...(routesChanged ? ['route-written', 'caddy-reloaded'] : [])] };
     } catch (error) {
+      // Its volumes stay, so the data a first start wrote is there for the retry.
+      if (error?.message === 'APP_CANCELLED') {
+        await this.removePackageContainers({ packageId, serviceCount: services.length, serviceIds: services.map((service) => service.id) }).catch(() => {});
+        throw new AppApplyError('cancelled', [`Stopped after ${describeDuration(error.waitedMs)} of waiting; the last probe got: ${error.lastProbe || 'no answer'}.`]);
+      }
       const failure = error instanceof AppApplyError
         ? error
         : new AppApplyError(stage, await this.explainFailure(error, { activity, runtime: { healthHost, healthTarget, packageId, services }, stage }));

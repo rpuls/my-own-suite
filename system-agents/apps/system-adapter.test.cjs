@@ -1905,3 +1905,86 @@ test('containers carry no platform-revision label when the agent could not learn
   assert.deepEqual(new SystemAppAdapter({ platformRevision: null }).platformRevisionLabelArgs(), []);
   assert.deepEqual(new SystemAppAdapter({ platformRevision: 'a'.repeat(40) }).platformRevisionLabelArgs(), ['--label', `mos.platform-revision=${'a'.repeat(40)}`]);
 });
+
+test('a health wait stopped by its signal ends as cancelled at the next retry, having reported each probe', async () => {
+  const probes = [];
+  const controller = new AbortController();
+  controller.abort();
+
+  const error = await waitForHttp('http://127.0.0.1:9/', { host: 'example-tool:3000', onProbe: (probe) => probes.push(probe), signal: controller.signal }).then(() => null, (failure) => failure);
+
+  assert.equal(error.message, 'APP_CANCELLED');
+  assert.deepEqual(probes, ['ECONNREFUSED']);
+});
+
+// A start that builds behind `buildGate` and then waits for health until stopped, recording docker commands.
+async function stoppableStart() {
+  const root = await tempDir();
+  const appPackageRoot = path.join(root, 'packages');
+  const instanceId = '12345678-1234-4123-8123-123456789abc';
+  const packageDir = path.join(appPackageRoot, instanceId, 'installed');
+  await fsp.mkdir(packageDir, { recursive: true });
+  await fsp.writeFile(path.join(packageDir, 'manifest.json'), `${JSON.stringify({ id: 'example-tool', packageFiles: [] })}\n`);
+  await fsp.writeFile(path.join(packageDir, 'Dockerfile'), 'FROM scratch\n');
+  const commands = [];
+  let openBuild;
+  const buildGate = new Promise((resolve) => { openBuild = resolve; });
+  let waiting;
+  const healthReached = new Promise((resolve) => { waiting = resolve; });
+  const adapter = new SystemAppAdapter({
+    appPackageRoot,
+    dockerBinary: 'docker',
+    routesPath: path.join(root, 'routes.caddy'),
+    async execute(_file, args) {
+      if (args[0] === 'image' && args[1] === 'inspect') throw new Error('No such image');
+      commands.push(args.slice(0, 2).join(' '));
+      if (args[0] === 'build') await buildGate;
+    },
+    waitForReady(_url, { onProbe, signal }) {
+      onProbe('HTTP 503');
+      waiting();
+      return new Promise((_resolve, reject) => {
+        signal.addEventListener('abort', () => reject(Object.assign(new Error('APP_CANCELLED'), { lastProbe: 'HTTP 503', waitedMs: 125_000 })));
+      });
+    },
+  });
+  const request = {
+    caddyRoutes: 'http://example-tool.mos.home {\n  reverse_proxy http://127.0.0.1:18123\n}\n',
+    dockerfile: 'Dockerfile',
+    healthHost: 'example-tool:3000',
+    healthTarget: 'http://127.0.0.1:18123/health',
+    imageTag: 'mos-app-example-tool:0.1.0',
+    instanceId,
+    internalPort: 3000,
+    loopbackPort: 18123,
+    packageDigest: digestAppPackage(packageDir),
+    packageId: 'example-tool',
+    packageVersion: '0.1.0',
+    sourceRevision: '0123456789abcdef0123456789abcdef01234567',
+    volumes: ['configs:/configs'],
+  };
+  return { adapter, commands, healthReached, openBuild, request };
+}
+
+test('a start says what it is doing, refuses a second start, and can be stopped only while it waits for the app', async () => {
+  const { adapter, commands, healthReached, openBuild, request } = await stoppableStart();
+  await assert.rejects(() => adapter.cancelStart('example-tool'), (error) => error.code === 'APP_NOT_STARTING' && error.statusCode === 409);
+
+  const started = adapter.applyAppService(request).then(() => null, (failure) => failure);
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(adapter.startsInProgress()['example-tool'].phase, 'build');
+  await assert.rejects(() => adapter.cancelStart('example-tool'), (error) => error.code === 'APP_START_NOT_CANCELLABLE');
+  await assert.rejects(() => adapter.applyAppService(request), (error) => error.code === 'APP_OPERATION_IN_PROGRESS' && error.statusCode === 409);
+
+  openBuild();
+  await healthReached;
+  assert.deepEqual(adapter.startsInProgress(), { 'example-tool': { budgetSeconds: HEALTH_TIMEOUT_MS / 1000, cancellable: true, lastProbe: 'HTTP 503', phase: 'health', seconds: 0 } });
+
+  const ranBeforeStop = commands.length;
+  assert.deepEqual(await adapter.cancelStart('example-tool'), { status: 'cancelled' });
+  const error = await started;
+  assert.equal(error.code, 'APP_START_CANCELLED');
+  assert.deepEqual(error.details, ['Stopped after 2 minutes 5 seconds of waiting; the last probe got: HTTP 503.']);
+  assert.deepEqual(commands.slice(ranBeforeStop), ['stop mos-app-example-tool', 'rm -f'], 'its containers are stopped and removed, its volumes kept');
+  assert.deepEqual(adapter.startsInProgress(), {});
+});

@@ -701,6 +701,17 @@ class AppAgentCore {
     };
   }
 
+  startsInProgress() {
+    return { starting: this.adapter.startsInProgress() };
+  }
+
+  async cancelStart(input) {
+    if (!exactKeys(input, ['packageId']) || !PACKAGE_ID_PATTERN.test(String(input.packageId))) {
+      throw new AppRuntimeError('INVALID_APP_RUNTIME_REQUEST', 'A cancel names one app.');
+    }
+    return this.adapter.cancelStart(input.packageId);
+  }
+
   appNameOf(packageId) {
     try {
       return this.adapter.installedAppName?.(packageId) || null;

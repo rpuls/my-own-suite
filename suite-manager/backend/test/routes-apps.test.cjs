@@ -25,12 +25,14 @@ test('the app list carries each app its public URL and jobs, and checks sources 
     appPackages: {
       runtimeStates: async () => (id) => (id === 'notes' ? 'down' : 'starting'),
       hostFacts: async () => ({ architecture: 'amd64' }),
+      installProgressOf: () => ({ runtimeApplied: false }),
       listPackages: () => [{ id: 'notes', instance: { status: 'installed' } }, { id: 'vaultwarden' }],
+      startsInProgress: async () => ({ notes: { phase: 'health' }, vaultwarden: { phase: 'build' } }),
     },
     appUrls,
     catalogService: { status: () => ({ state: 'fresh' }) },
     externalSourceService: { listSources: () => [{ id: 'src-1' }], sweep: () => order.push('sweep') },
-    installJobs: { get: (id) => (id === 'notes' ? { status: 'running' } : null) },
+    installJobs: { view: (id, { start }) => (id === 'notes' ? { start, status: 'running' } : null) },
     updateJobs: { get: () => null },
   };
 
@@ -41,7 +43,7 @@ test('the app list carries each app its public URL and jobs, and checks sources 
     assert.deepEqual(listed.json(), {
       catalog: { state: 'fresh' },
       packages: [
-        { containersDown: true, id: 'notes', installJob: { status: 'running' }, instance: { status: 'installed' }, publicUrl: URLS.publicUrl, starting: false, updateJob: null },
+        { containersDown: true, id: 'notes', installJob: { start: { phase: 'health' }, status: 'running' }, instance: { status: 'installed' }, publicUrl: URLS.publicUrl, starting: false, updateJob: null },
         { containersDown: false, id: 'vaultwarden', installJob: null, publicUrl: '', starting: false, updateJob: null },
       ],
       sources: [{ id: 'src-1' }],
@@ -57,11 +59,12 @@ test('an installed app waiting only for its certificate is starting and says wha
       runtimeStates: async () => (id) => (id === 'notes' ? 'certificate' : 'starting'),
       hostFacts: async () => ({}),
       listPackages: () => [{ id: 'notes', instance: { status: 'installed' } }, { id: 'memos', instance: { status: 'installed' } }],
+      startsInProgress: async () => ({}),
     },
     appUrls,
     catalogService: { status: () => ({ state: 'fresh' }) },
     externalSourceService: { listSources: () => [], sweep: () => {} },
-    installJobs: { get: () => null },
+    installJobs: { view: () => null },
     updateJobs: { get: () => null },
   };
 
@@ -176,6 +179,16 @@ test('install and update jobs answer at once with what they were handed', async 
     ['install', 'immich', { account: { password: 'typed once' }, config: {}, drive: null, showOnHomepage: false }],
     ['update', 'notes', { confirmationToken: 'token' }],
   ]);
+});
+
+test('stopping an install answers with the job once it has settled', async () => {
+  const installJobs = { cancel: async (id) => ({ id, status: 'cancelled' }) };
+
+  await withRoutes({ installJobs }, async (call) => {
+    const stopped = await call('POST', '/apps/packages/notes/install-job/cancel');
+    assert.equal(stopped.status, 200);
+    assert.deepEqual(stopped.json(), { installJob: { id: 'notes', status: 'cancelled' } });
+  });
 });
 
 test('a new app password needs the Suite Manager password first', async () => {

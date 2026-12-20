@@ -5,13 +5,15 @@ const { CodedError } = require('../../../../shared/coded-error.cjs');
 // request (Caddy 2.11 cuts a POST at 60 s) must not decide what the owner is told.
 // The page only reads progress back. Subclasses name the steps and do the work.
 class AppJobs {
-  constructor({ busyMessage, failureCode, failureEvent, logger = null, now = () => Date.now() }) {
+  constructor({ busyMessage, cancelledCode = null, failureCode, failureEvent, logger = null, now = () => Date.now() }) {
     this.busyMessage = busyMessage;
+    this.cancelledCode = cancelledCode;
     this.failureCode = failureCode;
     this.failureEvent = failureEvent;
     this.logger = logger;
     this.now = now;
     this.jobs = new Map();
+    this.runs = new Map();
     this.forgottenWhileRunning = new WeakSet();
   }
 
@@ -47,6 +49,7 @@ class AppJobs {
     };
     this.jobs.set(packageId, job);
     this.lastRun = this.run(packageId, job, input);
+    this.runs.set(packageId, this.lastRun);
     return this.get(packageId);
   }
 
@@ -68,7 +71,7 @@ class AppJobs {
     } catch (error) {
       const failed = job.steps.find((item) => item.status === 'running');
       if (failed) failed.status = 'failed';
-      job.status = 'failed';
+      job.status = this.cancelledCode && error?.code === this.cancelledCode ? 'cancelled' : 'failed';
       job.error = { code: error?.code || this.failureCode, message: error instanceof Error ? error.message : String(error) };
       this.logger?.warn?.(this.failureEvent, { code: job.error.code, packageId, step: failed?.id || null });
     } finally {

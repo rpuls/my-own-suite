@@ -113,3 +113,73 @@ test('a running step says how long it has run by the server clock', async () => 
   release();
   await jobs.lastRun;
 });
+
+const WAITING = { budgetSeconds: 900, cancellable: true, lastProbe: 'HTTP 503', phase: 'health', seconds: 40 };
+
+test('the running start step carries what the agent says it is waiting on', async () => {
+  let release;
+  const { jobs } = fakeApp({ start: () => new Promise((resolve) => { release = resolve; }) });
+  jobs.begin('arrchive');
+  await new Promise((resolve) => setImmediate(resolve));
+
+  const runtime = jobs.view('arrchive', { runtimeApplied: false, start: WAITING }).steps.find((step) => step.id === 'runtime');
+  assert.deepEqual(runtime.wait, WAITING);
+  assert.equal(jobs.view('arrchive', { runtimeApplied: false }).steps.find((step) => step.id === 'runtime').wait, undefined);
+  release();
+  await jobs.lastRun;
+});
+
+test('stopping an install during the wait ends it as cancelled once the agent has settled it', async () => {
+  let reject;
+  const cancelled = [];
+  const { jobs } = fakeApp({ start: () => new Promise((_resolve, fail) => { reject = fail; }) });
+  jobs.cancelStart = async (id) => {
+    cancelled.push(id);
+    reject(Object.assign(new Error('The app was stopped while MOS waited for it to answer.'), { code: 'APP_START_CANCELLED' }));
+  };
+  jobs.begin('arrchive', { showOnHomepage: true });
+  await new Promise((resolve) => setImmediate(resolve));
+
+  const job = await jobs.cancel('arrchive');
+  assert.deepEqual(cancelled, ['arrchive']);
+  assert.equal(job.status, 'cancelled');
+  assert.deepEqual(statuses(job), { address: 'pending', homepage: 'pending', prepare: 'complete', ready: 'pending', runtime: 'failed' });
+  assert.equal(jobs.begin('arrchive').status, 'running', 'a cancelled install can be finished again');
+});
+
+test('only a start in progress can be stopped', async () => {
+  const { jobs } = fakeApp();
+  await assert.rejects(() => jobs.cancel('arrchive'), (error) => error.code === 'APP_START_NOT_CANCELLABLE' && error.statusCode === 409);
+  jobs.begin('arrchive');
+  await jobs.lastRun;
+  await assert.rejects(() => jobs.cancel('arrchive'), (error) => error.code === 'APP_START_NOT_CANCELLABLE');
+});
+
+test('after a restart, an install the agent still runs is shown, refuses a second one, and goes once the agent lets go', async () => {
+  const clock = Date.parse('2026-12-20T15:00:00Z');
+  const { jobs } = fakeApp({ now: () => clock });
+
+  const adopted = jobs.view('arrchive', { runtimeApplied: false, start: WAITING });
+  assert.equal(adopted.status, 'running');
+  assert.equal(adopted.startedAt, '2026-12-20T14:59:20.000Z');
+  assert.deepEqual(adopted.steps.map((step) => [step.id, step.status, step.wait]), [['runtime', 'running', WAITING]]);
+  assert.throws(() => jobs.begin('arrchive'), (error) => error.code === 'APP_OPERATION_IN_PROGRESS');
+
+  assert.equal(jobs.view('arrchive', { runtimeApplied: false }), null);
+  assert.equal(jobs.begin('arrchive').status, 'running');
+});
+
+test('a restart of an app that already runs is not taken for an install', () => {
+  const { jobs } = fakeApp();
+  assert.equal(jobs.view('memos', { runtimeApplied: true, start: { ...WAITING, cancellable: false, phase: 'build' } }), null);
+});
+
+test('an install the agent still runs after a restart can be stopped too', async () => {
+  const cancelled = [];
+  const { jobs } = fakeApp();
+  jobs.cancelStart = async (id) => { cancelled.push(id); };
+  jobs.view('arrchive', { runtimeApplied: false, start: WAITING });
+
+  assert.equal(await jobs.cancel('arrchive'), null);
+  assert.deepEqual(cancelled, ['arrchive']);
+});

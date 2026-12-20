@@ -32,6 +32,8 @@ const server = routeTable({
   ...filesRoutes(files),
   ...aiTunnelRoutes(new AiTunnel({ execute: adapter.execute })),
   'POST /v1/apps/apply': (body) => core.apply(body),
+  'GET /v1/apps/starting': () => core.startsInProgress(),
+  'POST /v1/apps/start/cancel': (body) => core.cancelStart(body),
   'POST /v1/apps/address': (body) => core.waitForAddress(body),
   'POST /v1/apps/check-health': (body) => core.checkHealth(body),
   'POST /v1/apps/claim': (body) => core.claim(body),

@@ -49,6 +49,8 @@ class AppAgentClient {
   filesUploadFinish(input) { return this.request('POST', '/v1/files/upload/finish', input, UNTIL_ANSWERED); }
   filesUploadCancel(input) { return this.request('POST', '/v1/files/upload/cancel', input, UNTIL_ANSWERED); }
   apply(input) { return this.request('POST', '/v1/apps/apply', input, UNTIL_ANSWERED); }
+  startsInProgress() { return this.request('GET', '/v1/apps/starting'); }
+  cancelStart(input) { return this.request('POST', '/v1/apps/start/cancel', input, UNTIL_ANSWERED); }
   waitForAddress(input) { return this.request('POST', '/v1/apps/address', input, UNTIL_ANSWERED); }
   checkHealth(input) { return this.request('POST', '/v1/apps/check-health', input); }
   claim(input) { return this.request('POST', '/v1/apps/claim', input, UNTIL_ANSWERED); }
