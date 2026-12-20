@@ -54,7 +54,7 @@ const {
 const { AppOperationLimiter } = require('./app-operation-limits.cjs');
 const { AppPlatformReapply } = require('./app-platform-reapply.cjs');
 const { AppReadiness } = require('./app-readiness.cjs');
-const { declaredFolders, placeFolders } = require('./app-storage.cjs');
+const { declaredFolders, placeFolders, storageRequired } = require('./app-storage.cjs');
 const { AppUpdateService } = require('./app-update-service.cjs');
 const {
   compareSemver,
@@ -489,6 +489,9 @@ class AppPackageService {
 
     const installedPackage = this.installedPackageFor(instance);
     const { manifest } = installedPackage;
+    if (storageRequired(manifest) && !this.store.getAppInstanceFolders(instance.id).length) {
+      await this.placeFolders(manifest, null);
+    }
     const projections = this.renderedProjections(instance, installedPackage);
     const configRows = this.configWithSecrets(instance.id);
     const envRows = this.ownerEnvWithSecrets(instance.id);
@@ -1603,6 +1606,17 @@ class AppPackageService {
   async installPackage(packageId, input = {}) {
     const current = this.store.getAppInstanceByPackageId(packageId);
     if (current) {
+      if (input.drive) {
+        await this.limiter.runExclusive(packageId, async () => {
+          const { manifest } = this.installedPackageFor(current);
+          const held = this.store.getAppInstanceFolders(current.id);
+          const added = await this.foldersForDrive(manifest, held, input.drive);
+          if (added.length) {
+            const at = this.now().toISOString();
+            this.store.transaction(() => this.store.insertAppInstanceFolders(current.id, added, at));
+          }
+        });
+      }
       return this.publicView(this.withGuideState(current));
     }
 
