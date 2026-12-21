@@ -4,6 +4,9 @@ const { APP_AGENT_CONTRACT_VERSION, HOST_ALIAS_PATTERN } = require('../../shared
 const { detectServerAddress, easyDoorBaseDomain, easyDoorId } = require('../../shared/easy-door.cjs');
 const { SuiteAddressFile } = require('../../shared/suite-address.cjs');
 
+const MAX_APP_SERVICES = 9;
+const MAX_APP_ROUTES = 8;
+
 // The Easy Door base app routes are aliased on, or null. Apps are
 // single-addressed on a domain, so the alias stops the moment the suite's
 // recorded address is one; until then it follows the machine's live address,
@@ -146,8 +149,9 @@ function assertRuntimeRequest(input, { allowExpectedInstalledDigest = false } = 
 
   const services = input.compose?.services;
   const routes = input.caddy?.routes;
-  if (!Array.isArray(services) || services.length < 1 || services.length > 8 || !Array.isArray(routes) || routes.length < 1 || routes.length > 8) {
-    throw new AppRuntimeError('INVALID_APP_RUNTIME_REQUEST', 'The app runtime request must declare one to eight services and routes.');
+  if (!Array.isArray(services) || services.length < 1 || services.length > MAX_APP_SERVICES ||
+    !Array.isArray(routes) || routes.length < 1 || routes.length > MAX_APP_ROUTES) {
+    throw new AppRuntimeError('INVALID_APP_RUNTIME_REQUEST', `The app runtime request must declare 1–${MAX_APP_SERVICES} services and 1–${MAX_APP_ROUTES} routes.`);
   }
 
   const servicesById = new Map();
@@ -287,10 +291,10 @@ function assertNetworkConnectRequest(input) {
     const label = side === 'holder' ? 'Holder' : 'Joiner';
     const count = input[`${side}ServiceCount`];
     const services = input[`${side}Services`];
-    if (!Number.isInteger(count) || count < 1 || count > 8) {
+    if (!Number.isInteger(count) || count < 1 || count > MAX_APP_SERVICES) {
       throw new AppRuntimeError('INVALID_APP_RUNTIME_REQUEST', `The ${side} service count is invalid.`);
     }
-    if (!Array.isArray(services) || services.length < 1 || services.length > 8) {
+    if (!Array.isArray(services) || services.length < 1 || services.length > MAX_APP_SERVICES) {
       throw new AppRuntimeError('INVALID_APP_RUNTIME_REQUEST', `The ${side} service list is invalid.`);
     }
     for (const serviceId of services) {

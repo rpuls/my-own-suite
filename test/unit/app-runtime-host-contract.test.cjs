@@ -20,7 +20,7 @@ const {
   renderDryRunProjections,
   runtimeHealthFor,
 } = require('../../suite-manager/backend/src/apps/app-package-internals.cjs');
-const { AppAgentCore } = require('../../system-agents/apps/agent-core.cjs');
+const { AppAgentCore, assertNetworkConnectRequest, assertRuntimeRequest } = require('../../system-agents/apps/agent-core.cjs');
 
 const BASE_HOST = 'mos.home';
 
@@ -68,11 +68,45 @@ function runtimeRequest(packageId, projections, appHost, publicUrl) {
 
 // Exactly what applyPackageRuntime does: render the projections, then derive the
 // public identity from them rather than from the package id.
-function applyInput(packageId) {
-  const projections = renderDryRunProjections(manifest, [], { packageId });
+function applyInput(packageId, definition = manifest) {
+  const projections = renderDryRunProjections(definition, [], { packageId });
   const { appHost, publicUrl } = appPublicIdentity(projections, { baseHost: BASE_HOST, scheme: 'http' });
   return { projections, request: runtimeRequest(packageId, projections, appHost, publicUrl) };
 }
+
+test('nine services can run behind eight routes, with each limit enforced independently', () => {
+  const definition = structuredClone(manifest);
+  for (let index = 1; index <= 8; index++) {
+    const id = `worker-${index}`;
+    definition.resources.services[id] = { dockerfile: 'Dockerfile', internalPort: 8080 };
+    if (index < 8) definition.routes.push({ host: id, service: id, port: 8080 });
+  }
+  const packageId = 'x-abcdef01-community-notes';
+  const { request } = applyInput(packageId, definition);
+  assert.equal(assertRuntimeRequest(request).services.length, 9);
+  assert.equal(assertRuntimeRequest(request).routes.length, 8);
+
+  const larger = structuredClone(definition);
+  larger.resources.services['worker-9'] = { dockerfile: 'Dockerfile', internalPort: 8080 };
+  assert.throws(() => assertRuntimeRequest(applyInput(packageId, larger).request), { code: 'INVALID_APP_RUNTIME_REQUEST' });
+  definition.routes.push({ host: 'worker-8', service: 'worker-8', port: 8080 });
+  assert.throws(() => assertRuntimeRequest(applyInput(packageId, definition).request), { code: 'INVALID_APP_RUNTIME_REQUEST' });
+});
+
+test('an app network accepts endpoints with nine services and rejects ten', () => {
+  const services = Array.from({ length: 9 }, (_, index) => `worker-${index + 1}`);
+  const input = {
+    holderPackageId: 'holder',
+    holderServiceCount: 9,
+    holderServices: services,
+    joinerPackageId: 'joiner',
+    joinerServiceCount: 9,
+    joinerServices: services,
+  };
+  assert.doesNotThrow(() => assertNetworkConnectRequest(input));
+  assert.throws(() => assertNetworkConnectRequest({ ...input, holderServiceCount: 10 }), { code: 'INVALID_APP_RUNTIME_REQUEST' });
+  assert.throws(() => assertNetworkConnectRequest({ ...input, joinerServices: [...services, 'worker-10'] }), { code: 'INVALID_APP_RUNTIME_REQUEST' });
+});
 
 test('the app agent accepts the runtime request Suite Manager builds for an official package', async () => {
   const { applied, core } = recordingAgent();
