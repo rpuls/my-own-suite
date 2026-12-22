@@ -53,6 +53,30 @@ test('the app list carries each app its public URL and jobs, and checks sources 
   assert.deepEqual(order, ['sweep', 'answered']);
 });
 
+test('an app that signs in with the suite says whether its button is live or waits for HTTPS', async () => {
+  const listWith = async (secureOrigin) => {
+    const services = {
+      appPackages: {
+        runtimeStates: async () => () => 'running',
+        hostFacts: async () => ({}),
+        listPackages: () => [{ id: 'photos', signsInWithSuite: true }, { id: 'notes', signsInWithSuite: false }],
+        startsInProgress: async () => ({}),
+      },
+      appUrls,
+      catalogService: { status: () => ({ state: 'fresh' }) },
+      externalSourceService: { listSources: () => [], sweep: () => {} },
+      installJobs: { view: () => null },
+      oidcClients: { secureOrigin: () => secureOrigin },
+      updateJobs: { get: () => null },
+    };
+    let packages;
+    await withRoutes(services, async (call) => { packages = (await call('GET', '/apps/packages')).json().packages; });
+    return packages.map(({ id, suiteSignIn, signsInWithSuite }) => ({ id, signsInWithSuite, suiteSignIn }));
+  };
+  assert.deepEqual(await listWith('https://home.example.test'), [{ id: 'photos', signsInWithSuite: undefined, suiteSignIn: 'on' }, { id: 'notes', signsInWithSuite: undefined, suiteSignIn: undefined }]);
+  assert.deepEqual((await listWith(null))[0], { id: 'photos', signsInWithSuite: undefined, suiteSignIn: 'needs-https' });
+});
+
 test('an installed app waiting only for its certificate is starting and says what it waits on', async () => {
   const services = {
     appPackages: {

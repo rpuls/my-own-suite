@@ -30,11 +30,11 @@ function jar() {
   };
 }
 
-async function startProvider(t, { clientFor = () => null, pkceOptional = false } = {}) {
+async function startProvider(t, { clientFor = () => null, pkceOptional = false, secureOrigin = 'https://home.example.test' } = {}) {
   const stateDir = fs.mkdtempSync(path.join(os.tmpdir(), 'mos-oidc-'));
   let issuer = '';
   const service = new OidcProviderService({
-    clients: { find: (id) => clientFor(id), issuer: () => issuer, requiresPkce: () => !pkceOptional },
+    clients: { find: (id) => clientFor(id), issuer: () => issuer, requiresPkce: () => !pkceOptional, secureOrigin: () => secureOrigin },
     owner: () => ({ email: 'owner@example.test', id: 1, name: 'Ada Owner' }),
     setup: { status: (token) => ({ status: token === 'live-session' ? 'signed-in' : 'signed-out' }) },
     state: loadOidcState(stateDir),
@@ -211,7 +211,18 @@ test('an unknown app is refused on a page, never redirected', async (t) => {
   const { location, response } = await follow(origin, authorizeUrl(issuer, { ...pkce(), clientId: 'stranger' }), cookies);
   assert.equal(location, null);
   assert.equal(response.status, 400);
-  assert.match(await response.text(), /not set up to sign in with My Own Suite/u);
+  assert.match(await response.text(), /open the app on your suite&#39;s secure address, https:\/\/home\.example\.test\. Here, sign in with the app&#39;s own password/u);
+});
+
+test('an app refused while the suite has no HTTPS address is told to use its own password until HTTPS is set up', async (t) => {
+  const { issuer, origin } = await startProvider(t, { clientFor: () => null, secureOrigin: null });
+  const cookies = jar();
+  cookies.set('mos_session_http', 'live-session');
+  const { response } = await follow(origin, authorizeUrl(issuer, pkce()), cookies);
+  assert.equal(response.status, 400);
+  const body = await response.text();
+  assert.match(body, /turns on once your suite uses HTTPS\. Until then, sign in with the app&#39;s own password/u);
+  assert.match(body, /href="\/suite-manager\/settings#set-address"/u);
 });
 
 test('a redirect address the app did not declare is refused, never followed', async (t) => {

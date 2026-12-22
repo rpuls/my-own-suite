@@ -33,7 +33,7 @@ export const STEPS = {
   'update-offered': { arg: 'app', budgetMinutes: 30, describe: 'As `update`, for an app that may be offered none: one already on the newest package is left as it is.' },
   lifecycle: { arg: 'app', budgetMinutes: 15, describe: 'Stop the app, start it again, and wait until it runs.' },
   password: { arg: 'app', budgetMinutes: 10, describe: "Set a new app password from the app's settings with the Suite Manager password: the app must take the new one and refuse the old, and is set back. An app that cannot reset must not offer it." },
-  'suite-sign-in': { arg: 'app', budgetMinutes: 5, describe: "In a browser signed in to nothing, use the app's Sign in with My Own Suite: MOS asks the owner to sign in, hands the browser back, and the app opens as the account MOS linked to the owner." },
+  'suite-sign-in': { arg: 'app', budgetMinutes: 5, https: true, describe: "In a browser signed in to nothing, use the app's Sign in with My Own Suite: MOS asks the owner to sign in, hands the browser back, and the app opens as the account MOS linked to the owner. MOS offers it only on HTTPS, so a plain lab moves to HTTPS first." },
   tiles: { arg: 'none', budgetMinutes: 6, describe: 'Every installed app tile on Homepage leads to that app on the current address.' },
   routes: { arg: 'none', budgetMinutes: 8, describe: 'Every installed app answers on its address without a server error.' },
   connect: { arg: 'none', budgetMinutes: 5, describe: 'Connect every installed app to the installed providers it can use.' },

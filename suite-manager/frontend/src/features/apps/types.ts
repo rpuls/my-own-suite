@@ -188,8 +188,9 @@ export type AppPackageSummary = {
   // Present when MOS creates the app's first administrator; the install form asks for its password.
   account?: { maxBytes: number | null; minLength: number; reset: boolean; usernameField: string | null; usernamePattern: string | null } | null;
   setup: { fieldCount: number; fields: SetupField[] };
-  signsInWithSuite?: boolean;
   storage: AppStorage | null;
+  // Present when the app signs in with the suite: live, or waiting for the suite's HTTPS address.
+  suiteSignIn?: 'on' | 'needs-https';
   summary: string;
   // What this server lacks that the app needs, each with the reason to show.
   unmetRequirements: UnmetRequirement[];

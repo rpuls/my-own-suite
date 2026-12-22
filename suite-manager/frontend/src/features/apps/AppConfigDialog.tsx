@@ -22,12 +22,13 @@
 
 import { useState } from 'react';
 
-import { AdvancedPanel, Checkbox, Dialog, Notice, Row, RowAction, RowInput, RowSwitch, RowTrailing, RowValue, Rows, Spinner, TextArea } from '../../components/ui';
+import { AdvancedPanel, Checkbox, Dialog, Icon, Notice, Row, RowAction, RowInput, RowSwitch, RowTrailing, RowValue, Rows, Spinner, TextArea } from '../../components/ui';
 import { DriveChoice, driveChoiceLabel, folderList, useDriveChoice } from './DriveChoice';
 import { rowLine } from '../storage/model';
 import { ProgressSteps, setStep, type ProgressStep } from '../../components/ProgressSteps';
 import { accountProblem, type AccountRules } from './model';
 import { SetAppPasswordDialog } from './SetAppPasswordDialog';
+import { ADDRESS_SETTINGS_PATH } from '../settings/ai/AddAssistantDialog';
 import type { AppStorage } from './types';
 import type { Owner } from '../setup/types';
 
@@ -231,8 +232,8 @@ export function AppConfigDialog({
   packageId,
   running,
   service,
-  signsInWithSuite,
   storage,
+  suiteSignIn,
   webAddress,
   webAddressKind,
 }: {
@@ -261,8 +262,8 @@ export function AppConfigDialog({
   packageId: string;
   running: boolean;
   service: string;
-  signsInWithSuite: boolean;
   storage: AppStorage | null;
+  suiteSignIn: 'on' | 'needs-https' | null;
   webAddress: string;
   webAddressKind: 'web' | 'api';
 }) {
@@ -586,10 +587,12 @@ export function AppConfigDialog({
       </Rows>
     </div> : null}
 
-    {signsInWithSuite ? <div className="suite-app-config-group">
+    {suiteSignIn ? <div className="suite-app-config-group">
       <Rows>
         <Row help="Its own password keeps working, for its phone and TV apps." label="Sign in with My Own Suite">
-          {`You can sign in to ${appName} with your My Own Suite account.`}
+          {suiteSignIn === 'on'
+            ? `You can sign in to ${appName} with your My Own Suite account.`
+            : <span>Turns on once your suite uses HTTPS. Until then, sign in with {appName}'s own password. <a className="mos-link" href={ADDRESS_SETTINGS_PATH}>Set up HTTPS<Icon name="arrow-right" /></a></span>}
         </Row>
       </Rows>
     </div> : null}

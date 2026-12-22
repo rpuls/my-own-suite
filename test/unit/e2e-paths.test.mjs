@@ -93,6 +93,7 @@ test('apps that sign in with My Own Suite try it after the address move in @full
   assert.ok(full.indexOf('suite-sign-in:photos-g') > full.indexOf('dns01'));
   const upgrade = tokens(resolvePath(['@upgrade', 'plain-a,photos-g'], catalog));
   assert.ok(upgrade.indexOf('suite-sign-in:photos-g') > upgrade.indexOf('verify:photos-g'));
+  assert.ok(upgrade.indexOf('dns01') > upgrade.indexOf('verify:photos-g') && upgrade.indexOf('dns01') < upgrade.indexOf('suite-sign-in:photos-g'), 'a plain lab moves to HTTPS before it tries Sign in with My Own Suite');
   assert.ok(!upgrade.includes('suite-sign-in:plain-a'));
   const recovery = tokens(resolvePath(['@app-dr', 'photos-g'], catalog));
   assert.ok(recovery.indexOf('suite-sign-in:photos-g') > recovery.indexOf('restore:bucket'));

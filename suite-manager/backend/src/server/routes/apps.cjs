@@ -10,10 +10,11 @@ function packageRoute(action) {
   return new RegExp(`^/apps/packages/([^/]+)/${action}$`, 'u');
 }
 
-function catalogRoutes({ appPackages, appUrls, catalogService, externalSourceService, installJobs, updateJobs }) {
+function catalogRoutes({ appPackages, appUrls, catalogService, externalSourceService, installJobs, oidcClients, updateJobs }) {
   // The UI follows this URL rather than rebuilding it from a manifest host, which
   // for an external app would drop the `ext-` prefix it is really served under.
   const withPublicUrl = (app) => ({ ...app, publicUrl: appUrls.hostFor(app.id) ? appUrls.publicUrlOf(app.id).publicUrl : '' });
+  const withSuiteSignIn = ({ signsInWithSuite, ...app }) => (signsInWithSuite ? { ...app, suiteSignIn: oidcClients.secureOrigin() ? 'on' : 'needs-https' } : app);
 
   return [
     {
@@ -28,7 +29,7 @@ function catalogRoutes({ appPackages, appUrls, catalogService, externalSourceSer
             const state = runtime && app.instance?.status === 'installed' ? runtime(app.id) : null;
             const start = app.instance?.status === 'installed' ? starts[app.id] || null : null;
             return {
-              ...withPublicUrl(app),
+              ...withPublicUrl(withSuiteSignIn(app)),
               containersDown: state === 'down',
               starting: state === 'starting' || state === 'certificate',
               ...(state === 'certificate' ? { awaiting: 'certificate' } : {}),

@@ -114,7 +114,7 @@ class OidcProviderService {
       pkce: { required: (ctx, client) => this.clients.requiresPkce(client.clientId) },
       renderError: async (ctx, out) => {
         ctx.type = 'html';
-        ctx.body = errorPage(out);
+        ctx.body = errorPage(out, { secureOrigin: this.clients.secureOrigin() });
       },
       responseTypes: ['code'],
       scopes: SCOPES,

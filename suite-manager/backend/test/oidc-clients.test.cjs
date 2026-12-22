@@ -82,6 +82,13 @@ test('the issuer follows the recorded address', (t) => {
   assert.equal(clients.templateValues('photos').get('subject'), 'subject-1');
 });
 
+test('on a suite without HTTPS no app gets a client or sign-in values, so none shows a button that cannot work', (t) => {
+  const { clients } = fixture(t, { address: { host: 'home.mos.home', scheme: 'http' }, instances: [official] });
+  assert.equal(clients.secureOrigin(), null);
+  assert.equal(clients.find('photos'), null);
+  assert.equal(clients.templateValues('photos').size, 0);
+});
+
 test('an app MOS may not sign in sees none of its oidc variables, not empty ones', () => {
   const compose = { services: [{ environment: { ISSUER: '${oidc.issuer}', PLAIN: 'kept' }, id: 'photos' }] };
   const off = materializeRuntimeCompose(compose, [], [], { oidc: new Map() });

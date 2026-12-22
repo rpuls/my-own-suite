@@ -25,12 +25,21 @@ function page({ body, title }) {
 const paragraph = (text) => `<p style="margin:0 0 12px;color:#b8c9de">${escapeHtml(text)}</p>`;
 
 // Never echoes the request back beyond the provider's own short description.
-function errorPage(out = {}) {
-  const description = out.error === 'invalid_client' || out.error === 'invalid_redirect_uri'
-    ? 'This app is not set up to sign in with My Own Suite. Sign in with the app\'s own password, or turn on "Sign in with My Own Suite" for it in Suite Manager.'
+function errorPage(out = {}, { secureOrigin = null } = {}) {
+  const unknownApp = out.error === 'invalid_client' || out.error === 'invalid_redirect_uri';
+  if (unknownApp && !secureOrigin) {
+    return page({
+      body: [paragraph('Sign in with My Own Suite turns on once your suite uses HTTPS. Until then, sign in with the app\'s own password.'),
+        '<p style="margin:0"><a style="color:#7fd3a0" href="/suite-manager/settings#set-address">Set up HTTPS in Suite Manager</a></p>'].join('\n'),
+      title: 'Sign in with the app\'s password',
+    });
+  }
+  const description = unknownApp
+    ? `Sign in with My Own Suite works when you open the app on your suite's secure address, ${secureOrigin}. Here, sign in with the app's own password.`
     : out.error_description || 'Something went wrong while signing you in.';
+  const suiteManager = `${unknownApp ? secureOrigin : ''}/suite-manager/`;
   return page({
-    body: [paragraph(description), '<p style="margin:0"><a style="color:#7fd3a0" href="/suite-manager/">Open Suite Manager</a></p>'].join('\n'),
+    body: [paragraph(description), `<p style="margin:0"><a style="color:#7fd3a0" href="${escapeHtml(suiteManager)}">Open Suite Manager</a></p>`].join('\n'),
     title: 'Could not sign you in',
   });
 }

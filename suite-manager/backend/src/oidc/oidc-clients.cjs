@@ -70,9 +70,16 @@ class OidcClients {
     }
   }
 
+  // Where sign-in works, or null while the suite has no HTTPS address: over plain
+  // HTTP the apps refuse the issuer or the flow, so they get no button that cannot work.
+  secureOrigin() {
+    const address = this.suiteAddress.read();
+    return address.scheme === 'https' ? `https://${address.host}` : null;
+  }
+
   // Whatever its source: the app learns only that the owner is its owner, and keeps its own password.
   enabled(instance, manifest = null) {
-    return Boolean(instance && this.declaredOidc(instance, manifest));
+    return Boolean(instance && this.declaredOidc(instance, manifest) && this.secureOrigin());
   }
 
   clientSecretOf(instance) {
