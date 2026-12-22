@@ -102,6 +102,40 @@ function externalAgent(root, calls = []) {
   };
 }
 
+test('a staged external install saves its selected drive before starting the runtime', async (t) => {
+  const root = await tempStateDir();
+  const store = new SuiteManagerStore(path.join(root, 'state'));
+  t.after(() => store.close());
+  const candidate = await externalCandidate(root, {
+    minimumMosVersion: '0.25.0',
+    storage: { required: true, folders: [{ name: 'Media', service: 'notes', path: '/files', access: 'write' }] },
+  });
+  const drives = ['1A2B-3C4D', '5E6F-7A8B'].map((id) => ({
+    id, connected: true, usable: true, holdsAppFoldersFormat: true,
+  }));
+  const runtimes = [];
+  const agent = {
+    ...externalAgent(root),
+    async storageInventory() { return { drives }; },
+    async apply(runtime) { runtimes.push(runtime); return { status: 'applied' }; },
+  };
+  const service = new AppPackageService({ agent, appsDir: v2AppsDir, platformVersion: PLATFORM_VERSION, store });
+  const packageId = candidate.namespacedPackageId;
+  await service.installExternalPackage({ candidate });
+  await assert.rejects(() => service.startPackageRuntime(packageId, requestContext()), { code: 'APP_STORAGE_DRIVE_REQUIRED' });
+  assert.equal(runtimes.length, 0);
+
+  await service.installPackage(packageId, { drive: drives[0].id });
+  await service.installPackage(packageId, { drive: drives[0].id });
+  await assert.rejects(() => service.installPackage(packageId, { drive: drives[1].id }), { code: 'APP_STORAGE_ALREADY_PLACED' });
+  const instance = store.getAppInstanceByPackageId(packageId);
+  assert.deepEqual(store.getAppInstanceFolders(instance.id), [{ name: 'Media', driveId: drives[0].id, locationKind: 'drive' }]);
+
+  await service.startPackageRuntime(packageId, requestContext());
+  assert.equal(runtimes.length, 1);
+  assert.equal(runtimes[0].compose.services[0].folders[0].drive, drives[0].id);
+});
+
 // Every fixture agent answers with the contract this MOS ships: both ends move
 // in one managed update, so an agent on another version is not a scenario a test
 // can set up, only a broken update.
