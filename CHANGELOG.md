@@ -39,6 +39,8 @@ Suite Manager shows these entries on its update screen, and `npm run release:che
 
 - **Your own domain gets one certificate for the whole suite.** A home server on its own domain now holds a single `*.<your domain>` certificate that covers the dashboard and every app, instead of one per app. Moving to another domain now orders one certificate rather than about twelve: the old domain's certificate keeps covering your apps until each has moved, so none of their old names is ordered on its own, and the names of your apps no longer appear in the public certificate logs. Cloud servers keep one certificate per app.
 
+- **Caddy is rebuilt with Go 1.27.5.** The web server in front of your apps stays on 2.11.9 and picks up Go's latest security fixes, including in its HTTP code. Nothing you see changes.
+
 - **Suite Manager is built with newer tools.** Vite 8.4.2, `@vitejs/plugin-react` 6.3.1 and CodeMirror's editor view 6.44.3. Nothing you see changes.
 
 ### Removed
