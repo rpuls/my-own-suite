@@ -629,6 +629,18 @@ test('manifest validation requires the health probe to target a declared service
   ]);
 });
 
+test('a package runs more than eight services from MOS 0.25.0, and at most 32', () => {
+  const withWorkers = (count, minimumMosVersion) => {
+    const base = validManifest();
+    const workers = Object.fromEntries(Array.from({ length: count }, (_, index) => [`worker-${index}`, { dockerfile: 'Dockerfile', internalPort: 9000 }]));
+    return { ...base, minimumMosVersion, resources: { services: { ...base.resources.services, ...workers } } };
+  };
+  assert.deepEqual(validateAppPackageManifest(withWorkers(7, '0.1.0')), []);
+  assert.deepEqual(validateAppPackageManifest(withWorkers(8, '0.1.0')), ['more than 8 services or routes requires minimumMosVersion 0.25.0 or later.']);
+  assert.deepEqual(validateAppPackageManifest(withWorkers(31, '0.25.0')), []);
+  assert.deepEqual(validateAppPackageManifest(withWorkers(32, '0.25.0')), ['resources.services must declare at most 32 entries.']);
+});
+
 test('health.page names a path on a web route, from MOS 0.25.0', () => {
   const health = (page) => ({ page, type: 'http', url: 'http://example-app:8080/healthz' });
   assert.deepEqual(validateAppPackageManifest(validManifest({ health: health('/accounts/login/'), minimumMosVersion: '0.25.0' })), []);

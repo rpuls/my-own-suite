@@ -247,12 +247,22 @@ test('app apply validates internal iCal bridge shape', async () => {
   }), AppRuntimeError);
 });
 
-test('a service only Suite Manager calls is published on loopback like a routed one, and an internal one is not', async () => {
+test('a service is published on loopback exactly when Suite Manager gave it a port', async () => {
   const calls = [];
   const core = new AppAgentCore({ async applyAppServices(input) { calls.push(input); return { steps: [] }; } });
-  const service = (id, loopbackPort, extra = {}) => ({ ...request.compose.services[0], id, loopbackPort, ...extra });
-  await core.apply({ ...request, compose: { ...request.compose, services: [request.compose.services[0], service('mcp', 18124, { loopback: true }), service('broker', 18125)] } });
-  assert.deepEqual(calls[0].services.map(({ id, public: published }) => [id, published]), [['web', true], ['mcp', true], ['broker', false]]);
+  const service = (id, extra = {}) => ({ ...request.compose.services[0], id, ...extra });
+  const { loopbackPort: _unused, ...internal } = request.compose.services[0];
+  await core.apply({ ...request, compose: { ...request.compose, services: [request.compose.services[0], service('mcp', { loopbackPort: 18124 }), { ...internal, id: 'broker' }] } });
+  assert.deepEqual(calls[0].services.map(({ id, loopbackPort, public: published }) => [id, loopbackPort, published]), [['web', 18123, true], ['mcp', 18124, true], ['broker', undefined, false]]);
+});
+
+test('a package runs up to 32 services, and a route needs a service with a port', async () => {
+  const core = new AppAgentCore({ applyAppServices: async () => ({ steps: [] }) });
+  const { loopbackPort: _unused, ...internal } = request.compose.services[0];
+  const workers = (count) => Array.from({ length: count }, (_, index) => ({ ...internal, id: `worker-${index}` }));
+  await core.apply({ ...request, compose: { ...request.compose, services: [request.compose.services[0], ...workers(31)] } });
+  await assert.rejects(() => core.apply({ ...request, compose: { ...request.compose, services: [request.compose.services[0], ...workers(32)] } }), AppRuntimeError);
+  await assert.rejects(() => core.apply({ ...request, compose: { ...request.compose, services: [{ ...internal, id: 'web' }] } }), AppRuntimeError);
 });
 
 test('app apply validates exact shape and delegates sanitized runtime fields', async () => {
@@ -359,7 +369,6 @@ test('app apply delegates multiple services while exposing only declared public 
           environment: { MYSQL_ROOT_PASSWORD: 'secret' },
           id: 'database',
           internalPort: 3306,
-          loopbackPort: 18124,
           volumes: ['mysql-data:/var/lib/mysql'],
         },
       ],

@@ -199,6 +199,19 @@ function validateResourceSemantics(manifest, packageDir, errors) {
   }
 }
 
+// MOS before 0.25.0 ran at most eight services and eight routes per package.
+const LARGE_PACKAGE_COUNT = 8;
+const LARGE_PACKAGE_MINIMUM_MOS_VERSION = '0.25.0';
+
+function validatePackageSizeSemantics(manifest, errors) {
+  const serviceCount = serviceIdsOf(manifest).size;
+  const routeCount = Array.isArray(manifest.routes) ? manifest.routes.length : 0;
+  if (serviceCount <= LARGE_PACKAGE_COUNT && routeCount <= LARGE_PACKAGE_COUNT) return;
+  if (typeof manifest.minimumMosVersion === 'string' && compareSemver(manifest.minimumMosVersion, LARGE_PACKAGE_MINIMUM_MOS_VERSION) < 0) {
+    errors.push(`more than ${LARGE_PACKAGE_COUNT} services or routes requires minimumMosVersion ${LARGE_PACKAGE_MINIMUM_MOS_VERSION} or later.`);
+  }
+}
+
 function validateRetiredSemantics(manifest, errors) {
   if (!Array.isArray(manifest.update?.retired)) return;
   const declared = { setup: new Set(setupFieldsOf(manifest).map((field) => field.id)), volume: volumeNamesOf(manifest) };
@@ -762,6 +775,7 @@ function validateManifestSemantics(manifest, { packageDir = null } = {}) {
   validateSetupSemantics(manifest, errors);
   validateAccountSemantics(manifest, errors);
   validateResourceSemantics(manifest, packageDir, errors);
+  validatePackageSizeSemantics(manifest, errors);
   validateStorageSemantics(manifest, errors);
   validateRetiredSemantics(manifest, errors);
   validateRouteSemantics(manifest, errors);

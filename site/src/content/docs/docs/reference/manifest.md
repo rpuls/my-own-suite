@@ -88,7 +88,7 @@ That is a working package once the folder also contains the pinned `Dockerfile`,
 
 ## Services (`resources.services`)
 
-Each key is a DNS-safe service id, which is also the container's hostname on the package-private network.
+Each key is a DNS-safe service id, which is also the container's hostname on the package-private network. A package declares at most 32 services; one with more than 8 sets `minimumMosVersion` 0.25.0 or later, since earlier MOS ran at most 8. A service no route, health check or tool server reaches is internal, such as a database or a background worker, and is never published on the host.
 
 | Field | Required | Meaning |
 | --- | --- | --- |
@@ -128,7 +128,7 @@ Declare `requires` on every service of a package or none: a package with figures
 "routes": [{ "host": "example-app", "service": "example-app" }]
 ```
 
-Each route publishes one HTTPS hostname (`<host>.<suite-domain>`), terminated by MOS and reverse-proxied to the service's `internalPort`. Routes are structured data — raw proxy configuration is refused. Generation 1 routes are HTTP(S) only; a future contract for other protocols would arrive as a separate optional field, not a reinterpretation of `routes`.
+Each route publishes one HTTPS hostname (`<host>.<suite-domain>`), terminated by MOS and reverse-proxied to the service's `internalPort`. Routes are structured data — raw proxy configuration is refused. A package declares at most 32 routes; more than 8 needs `minimumMosVersion` 0.25.0 or later. Generation 1 routes are HTTP(S) only; a future contract for other protocols would arrive as a separate optional field, not a reinterpretation of `routes`.
 
 `kind` says who the address is for: `web` (the default) is a page people open; `api` answers only programs — a webhook, a trigger, an endpoint another app calls. The **Open** button and the Homepage tile use the first route, so when it is `api` Suite Manager shows the address for copying but no **Open** button, and the package must omit `homepage`, since a tile would open nothing. `kind` was added in MOS 0.21.0; a package using it declares `minimumMosVersion` 0.21.0 or later.
 
@@ -528,7 +528,7 @@ npm run apps:manifest:check                # every apps/<app>/
 npm run apps:manifest:check -- path/to/pkg # specific folder(s)
 ```
 
-Or validate structure alone against `apps/manifest.schema.json` with any JSON Schema validator. Semantic rules the schema cannot express (and the checker enforces): template references resolve against declared fields and namespaces; `routes[].service` and the `health` hostname name declared services; declared package files exist and none is inside `e2e/`; screenshots are declared in `packageFiles`; secret fields carry no defaults; volume names are unique per package; `storage` folders name a declared service, are unique ignoring case, never take a volume's path, and a `write` folder needs `minimumMosVersion` 0.25.0.
+Or validate structure alone against `apps/manifest.schema.json` with any JSON Schema validator. Semantic rules the schema cannot express (and the checker enforces): template references resolve against declared fields and namespaces; `routes[].service` and the `health` hostname name declared services; declared package files exist and none is inside `e2e/`; screenshots are declared in `packageFiles`; secret fields carry no defaults; volume names are unique per package; `storage` folders name a declared service, are unique ignoring case, never take a volume's path, a `write` folder needs `minimumMosVersion` 0.25.0; and so does a package with more than 8 services or routes.
 
 ## Amendment policy
 

@@ -1,6 +1,6 @@
 const { unavailableHandler } = require('../../infrastructure/control-plane-runtime.cjs');
 const { ACCOUNT_VALUE_MAX_LENGTH } = require('../../shared/app-account-contract.cjs');
-const { APP_AGENT_CONTRACT_VERSION, HOST_ALIAS_PATTERN } = require('../../shared/app-agent-contract.cjs');
+const { APP_AGENT_CONTRACT_VERSION, HOST_ALIAS_PATTERN, MAX_APP_ROUTES, MAX_APP_SERVICES } = require('../../shared/app-agent-contract.cjs');
 const { detectServerAddress, easyDoorBaseDomain, easyDoorId } = require('../../shared/easy-door.cjs');
 const { SuiteAddressFile } = require('../../shared/suite-address.cjs');
 
@@ -146,8 +146,8 @@ function assertRuntimeRequest(input, { allowExpectedInstalledDigest = false } = 
 
   const services = input.compose?.services;
   const routes = input.caddy?.routes;
-  if (!Array.isArray(services) || services.length < 1 || services.length > 8 || !Array.isArray(routes) || routes.length < 1 || routes.length > 8) {
-    throw new AppRuntimeError('INVALID_APP_RUNTIME_REQUEST', 'The app runtime request must declare one to eight services and routes.');
+  if (!Array.isArray(services) || services.length < 1 || services.length > MAX_APP_SERVICES || !Array.isArray(routes) || routes.length < 1 || routes.length > MAX_APP_ROUTES) {
+    throw new AppRuntimeError('INVALID_APP_RUNTIME_REQUEST', `The app runtime request must declare one to ${MAX_APP_SERVICES} services and one to ${MAX_APP_ROUTES} routes.`);
   }
 
   const servicesById = new Map();
@@ -165,10 +165,12 @@ function assertRuntimeRequest(input, { allowExpectedInstalledDigest = false } = 
     if (!Number.isInteger(service?.internalPort) || service.internalPort < 1 || service.internalPort > 65535) {
       throw new AppRuntimeError('INVALID_APP_RUNTIME_REQUEST', 'A service internal port is invalid.');
     }
-    if (!Number.isInteger(service?.loopbackPort) || service.loopbackPort < 1024 || service.loopbackPort > 65535 || loopbackPorts.has(service.loopbackPort)) {
-      throw new AppRuntimeError('INVALID_APP_RUNTIME_REQUEST', 'A service loopback port is invalid.');
+    if (service.loopbackPort !== undefined) {
+      if (!Number.isInteger(service.loopbackPort) || service.loopbackPort < 1024 || service.loopbackPort > 65535 || loopbackPorts.has(service.loopbackPort)) {
+        throw new AppRuntimeError('INVALID_APP_RUNTIME_REQUEST', 'A service loopback port is invalid.');
+      }
+      loopbackPorts.add(service.loopbackPort);
     }
-    loopbackPorts.add(service.loopbackPort);
     assertServiceFolders(service.folders);
     assertHostAliases(service.hostAliases);
     servicesById.set(service.id, service);
@@ -183,7 +185,7 @@ function assertRuntimeRequest(input, { allowExpectedInstalledDigest = false } = 
       throw new AppRuntimeError('INVALID_APP_RUNTIME_REQUEST', 'Each route must reference a declared service.');
     }
     const service = servicesById.get(route.service);
-    if (route?.reverseProxy !== `127.0.0.1:${service.loopbackPort}`) {
+    if (service.loopbackPort === undefined || route?.reverseProxy !== `127.0.0.1:${service.loopbackPort}`) {
       throw new AppRuntimeError('INVALID_APP_RUNTIME_REQUEST', 'Each route must target its assigned loopback port.');
     }
     if (route.internalIcalBridge !== undefined) {
@@ -209,7 +211,7 @@ function assertRuntimeRequest(input, { allowExpectedInstalledDigest = false } = 
   } catch {
     throw new AppRuntimeError('INVALID_APP_RUNTIME_REQUEST', 'The app health URL is invalid.');
   }
-  const healthService = services.find((candidate) => String(candidate.loopbackPort) === healthUrl.port);
+  const healthService = services.find((candidate) => candidate.loopbackPort !== undefined && String(candidate.loopbackPort) === healthUrl.port);
   if (healthUrl.protocol !== 'http:' || healthUrl.hostname !== '127.0.0.1' || !healthService) {
     throw new AppRuntimeError('INVALID_APP_RUNTIME_REQUEST', 'The health check must target the assigned loopback port.');
   }
@@ -287,10 +289,10 @@ function assertNetworkConnectRequest(input) {
     const label = side === 'holder' ? 'Holder' : 'Joiner';
     const count = input[`${side}ServiceCount`];
     const services = input[`${side}Services`];
-    if (!Number.isInteger(count) || count < 1 || count > 8) {
+    if (!Number.isInteger(count) || count < 1 || count > MAX_APP_SERVICES) {
       throw new AppRuntimeError('INVALID_APP_RUNTIME_REQUEST', `The ${side} service count is invalid.`);
     }
-    if (!Array.isArray(services) || services.length < 1 || services.length > 8) {
+    if (!Array.isArray(services) || services.length < 1 || services.length > MAX_APP_SERVICES) {
       throw new AppRuntimeError('INVALID_APP_RUNTIME_REQUEST', `The ${side} service list is invalid.`);
     }
     for (const serviceId of services) {
@@ -385,7 +387,7 @@ function assertPackageUpdateStageRequest(input) {
   return input;
 }
 
-function runtimeServices(input, routes) {
+function runtimeServices(input) {
   return input.compose.services.map((service) => ({
     dockerfile: service.build.dockerfile,
     environment: resolveEnvironment(service.environment, { publicUrl: input.publicUrl }),
@@ -399,9 +401,8 @@ function runtimeServices(input, routes) {
       sourceRevision: input.sourceRevision,
     }),
     internalPort: service.internalPort,
-    loopbackPort: service.loopbackPort,
-    // Published on loopback for Caddy, or for Suite Manager itself when it calls the service.
-    public: routes.some((route) => route.service === service.id) || service.loopback === true,
+    // Suite Manager gives a port only to a service the host reaches: Caddy, the health probe, or itself.
+    ...(service.loopbackPort === undefined ? { public: false } : { loopbackPort: service.loopbackPort, public: true }),
     volumes: service.volumes,
     ...(service.folders ? { folders: service.folders } : {}),
   }));
@@ -425,7 +426,7 @@ function runtimeAdapterInput(input, routes, easyDoorBase = null, appName = null)
     packageDigest: input.packageDigest,
     packageId: input.packageId,
     packageVersion: input.packageVersion,
-    services: runtimeServices(input, routes),
+    services: runtimeServices(input),
     sourceRevision: input.sourceRevision,
   };
 }
@@ -647,7 +648,7 @@ class AppAgentCore {
       instanceId: input.instanceId,
       packageId: input.packageId,
       packageVersion: input.packageVersion,
-      services: runtimeServices(input, routes),
+      services: runtimeServices(input),
       sourceRevision: input.sourceRevision,
     });
     return { ...result, candidateDigest: input.packageDigest, instanceId: input.instanceId, packageId: input.packageId, status: 'built' };
@@ -691,7 +692,7 @@ class AppAgentCore {
       packageVersion: input.packageVersion,
       publicUrl: input.publicUrl,
       sourceRevision: input.sourceRevision,
-      services: runtimeServices(input, routes),
+      services: runtimeServices(input),
     });
     return {
       ...result,

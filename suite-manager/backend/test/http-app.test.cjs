@@ -5,11 +5,13 @@ const fs = require('node:fs/promises');
 const os = require('node:os');
 const path = require('node:path');
 const test = require('node:test');
-const { loopbackPortFor } = require('../src/apps/app-package-service.cjs');
+const { loopbackPortsFor } = require('../src/apps/app-package-service.cjs');
 const { LoginThrottle } = require('../src/auth/login-throttle.cjs');
 
 const { APP_AGENT_CONTRACT_VERSION } = require('../../../shared/app-agent-contract.cjs');
 const { SuiteAddressFile } = require('../../../shared/suite-address.cjs');
+
+const loopbackPortFor = (packageId, serviceId = packageId) => loopbackPortsFor(require(`../../../apps/${packageId}/manifest.json`)).get(serviceId);
 const { detectServerAddress, easyDoorHomeHost } = require('../../../shared/easy-door.cjs');
 const { createMOSServer } = require('../src/server/http-app.cjs');
 const { createServices } = require('../src/server/services.cjs');

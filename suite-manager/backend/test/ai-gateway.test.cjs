@@ -39,8 +39,11 @@ const MANIFEST = {
       type: 'mcp-server',
     },
   },
+  health: { type: 'http', url: 'http://memos:5230/healthz' },
   id: 'memos',
   name: 'Memos',
+  resources: { services: { memos: { dockerfile: 'Dockerfile', internalPort: 5230 } } },
+  routes: [{ host: 'memos', service: 'memos' }],
 };
 const AI_TOOLS = {
   schemaVersion: 1,

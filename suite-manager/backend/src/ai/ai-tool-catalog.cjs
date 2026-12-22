@@ -3,7 +3,7 @@
 const fs = require('node:fs');
 
 const { TOOL_KINDS } = require('../apps/ai-tools-file.cjs');
-const { digestFor, loopbackPortFor, readSecretValue, secretFilePath } = require('../apps/app-package-internals.cjs');
+const { digestFor, loopbackPortsFor, readSecretValue, secretFilePath } = require('../apps/app-package-internals.cjs');
 const { listAllTools } = require('./mcp-upstream.cjs');
 const { aiTokenCommandsOf } = require('../../../../shared/app-account-contract.cjs');
 
@@ -95,7 +95,7 @@ class AiToolCatalog {
         name: instance.displayNameSnapshot || manifest.name || instance.packageId,
         prefix: toolPrefixOf(instance.packageId),
         running: instance.status === 'installed' && instance.enabled === true,
-        url: `http://127.0.0.1:${loopbackPortFor(instance.packageId, mcp.service)}${mcp.path}`,
+        url: `http://127.0.0.1:${loopbackPortsFor(manifest, instance.packageId).get(mcp.service)}${mcp.path}`,
       });
     }
     return sources;

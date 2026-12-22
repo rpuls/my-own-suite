@@ -14,7 +14,7 @@ const test = require('node:test');
 const { AiConnectionsService } = require('../src/ai/ai-connections-service.cjs');
 const { AiStore } = require('../src/ai/ai-store.cjs');
 const { AiToolCatalog, mcpExportOf } = require('../src/ai/ai-tool-catalog.cjs');
-const { renderDryRunProjections, secretFilePath, writeSecretFile } = require('../src/apps/app-package-internals.cjs');
+const { loopbackPortsFor, renderDryRunProjections, secretFilePath, writeSecretFile } = require('../src/apps/app-package-internals.cjs');
 const { validateManifestSemantics } = require('../src/apps/manifest-semantics.cjs');
 const { SuiteManagerStore } = require('../src/state/suite-manager-store.cjs');
 
@@ -22,7 +22,6 @@ const appsDir = path.resolve(__dirname, '..', '..', '..', 'apps');
 const paperlessDir = path.join(appsDir, 'paperless-ngx');
 const paperless = require(path.join(paperlessDir, 'manifest.json'));
 const paperlessTools = require(path.join(paperlessDir, 'ai-tools.json'));
-const memos = require(path.join(appsDir, 'memos', 'manifest.json'));
 
 function withAuth(auth) {
   return { ...paperless, exports: { ...paperless.exports, mcp: { ...paperless.exports.mcp, auth } } };
@@ -46,12 +45,19 @@ test('a package secret must be one MOS generates, never one the owner typed', ()
   assert.match(exportErrors(withAuth({ kind: 'package-secret' })).join('\n'), /auth.secret must name a generated secret setup field/u);
 });
 
-test('only an MCP service no route reaches is marked for loopback', () => {
-  const services = (manifest) => renderDryRunProjections(manifest).find((projection) => projection.kind === 'compose').content.services;
-  assert.deepEqual(services(paperless).map((service) => [service.id, service.loopback === true]), [['broker', false], ['paperless', false], ['mcp', true]]);
-  assert.ok(services(memos).every((service) => !('loopback' in service)));
+test('only services the host reaches get a loopback port: routes, the health check and an MCP server', () => {
+  const ports = (manifest) => Object.fromEntries(renderDryRunProjections(manifest).find((projection) => projection.kind === 'compose').content.services.map((service) => [service.id, service.loopbackPort !== undefined]));
+  assert.deepEqual(ports(paperless), { broker: false, mcp: true, paperless: true });
 });
 
+test('two reached services that hash to one loopback port still each get their own', () => {
+  const services = Object.fromEntries(Array.from({ length: 32 }, (_, index) => [`web-${index}`, { dockerfile: 'Dockerfile', internalPort: 8080 }]));
+  const manifest = { ...paperless, exports: {}, resources: { services }, routes: Object.keys(services).map((service) => ({ host: service, service })) };
+  for (let seed = 0; seed < 50; seed += 1) {
+    const ports = [...loopbackPortsFor(manifest, `crowded-${seed}`).values()];
+    assert.equal(new Set(ports).size, 32);
+  }
+});
 
 // The package's MCP service as the tests need it: a call with a revoked token is refused.
 // The token commands stand in for the agent running mos-ai-token in the container.

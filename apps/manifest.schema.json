@@ -305,6 +305,7 @@
         "services": {
           "type": "object",
           "minProperties": 1,
+          "maxProperties": 32,
           "patternProperties": {
             "^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$": {
               "type": "object",
@@ -449,6 +450,7 @@
     },
     "routes": {
       "type": "array",
+      "maxItems": 32,
       "items": {
         "type": "object",
         "required": ["host", "service"],

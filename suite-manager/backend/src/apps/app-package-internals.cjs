@@ -71,9 +71,8 @@ function fingerprintFor(value) {
   return digestFor(String(value));
 }
 
-function loopbackPortFor(manifestOrPackageId, serviceId = null) {
-  const packageId = typeof manifestOrPackageId === 'string' ? manifestOrPackageId : manifestOrPackageId.id;
-  const digest = crypto.createHash('sha256').update(`${packageId}:${serviceId || packageId}`).digest();
+function hashedLoopbackPort(packageId, serviceId) {
+  const digest = crypto.createHash('sha256').update(`${packageId}:${serviceId}`).digest();
   return APP_LOOPBACK_PORT_BASE + digest.readUInt16BE(0) % APP_LOOPBACK_PORT_SPAN;
 }
 
@@ -81,6 +80,29 @@ function serviceForHealth(manifest) {
   const parsed = new URL(manifest.health.url);
   const serviceIds = new Set(Object.keys(manifest.resources.services || {}));
   return serviceIds.has(parsed.hostname) ? parsed.hostname : manifest.routes[0]?.service;
+}
+
+// Suite Manager calls an app's MCP server itself, so that service is published
+// on loopback even when no route reaches it.
+function serviceSuiteManagerCalls(manifest) {
+  const mcp = Object.values(isRecord(manifest.exports) ? manifest.exports : {}).find((entry) => entry?.type === 'mcp-server');
+  return typeof mcp?.service === 'string' ? mcp.service : null;
+}
+
+// Only services the host reaches get a port: Caddy for a route, the health probe,
+// and Suite Manager for an MCP server. A port two services hash to goes to the
+// first by id and the next free one to the other, so a package never fails on it.
+function loopbackPortsFor(manifest, packageId = manifest.id) {
+  const reached = new Set([...manifest.routes.map((route) => route.service), serviceForHealth(manifest), serviceSuiteManagerCalls(manifest)]);
+  const ports = new Map();
+  const taken = new Set();
+  for (const serviceId of Object.keys(manifest.resources.services).filter((id) => reached.has(id)).sort()) {
+    let port = hashedLoopbackPort(packageId, serviceId);
+    while (taken.has(port)) port = APP_LOOPBACK_PORT_BASE + (port - APP_LOOPBACK_PORT_BASE + 1) % APP_LOOPBACK_PORT_SPAN;
+    taken.add(port);
+    ports.set(serviceId, port);
+  }
+  return ports;
 }
 
 function healthTargetFor(manifest, port) {
@@ -239,27 +261,17 @@ function serviceFolders(manifest, serviceId, placed) {
 // that ship the same manifest id from different sources stay isolated.
 // `folders` are the instance's placed folders ({ name, driveId }); a folder the
 // manifest declares but the owner gave no drive is simply not mounted.
-// Suite Manager calls an app's MCP server itself, so that service is published
-// on loopback even when no route reaches it.
-function serviceSuiteManagerCalls(manifest) {
-  const routed = new Set(manifest.routes.map((route) => route.service));
-  const mcp = Object.values(isRecord(manifest.exports) ? manifest.exports : {}).find((entry) => entry?.type === 'mcp-server');
-  return typeof mcp?.service === 'string' && !routed.has(mcp.service) ? mcp.service : null;
-}
-
 function renderDryRunProjections(manifest, configRows = [], { folders = [], packageId = manifest.id } = {}) {
-  const calledService = serviceSuiteManagerCalls(manifest);
+  const servicePorts = loopbackPortsFor(manifest, packageId);
   const services = Object.entries(manifest.resources.services).map(([id, service]) => ({
     build: { context: `apps/${packageId}`, dockerfile: service.dockerfile },
     environment: renderEnvironment(service.env, configRows),
     id,
     internalPort: service.internalPort,
-    loopbackPort: loopbackPortFor(packageId, id),
-    ...(id === calledService ? { loopback: true } : {}),
+    ...(servicePorts.has(id) ? { loopbackPort: servicePorts.get(id) } : {}),
     volumes: service.volumes || [],
     ...serviceFolders(manifest, id, folders),
   }));
-  const servicePorts = new Map(services.map((service) => [service.id, service.loopbackPort]));
   const healthService = serviceForHealth(manifest);
   const volumes = [...new Set(services.flatMap((service) => service.volumes.map((volume) => volume.split(':')[0])))].sort();
   const projections = [
@@ -868,7 +880,7 @@ module.exports = {
   integrationValueKey,
   integrationSlots,
   isRecord,
-  loopbackPortFor,
+  loopbackPortsFor,
   managedEnvNames,
   materializeRuntimeCaddy,
   materializeRuntimeCompose,

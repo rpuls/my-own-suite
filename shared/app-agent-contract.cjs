@@ -3,7 +3,10 @@
 // a managed update that applied half of itself (`AGENTS.md` rule 7), not a tier
 // to negotiate: every operation that changes a runtime refuses it and names both
 // numbers, and the update preview reports it on the app card.
-const APP_AGENT_CONTRACT_VERSION = 19;
+const APP_AGENT_CONTRACT_VERSION = 20;
+// A sanity bound, not a design limit: apps/manifest.schema.json declares the same numbers.
+const MAX_APP_SERVICES = 32;
+const MAX_APP_ROUTES = 32;
 // A name a service resolves to the host: dotted, last label with a letter, so never an IP or localhost.
 const HOST_ALIAS_PATTERN = /^(?=.{1,253}$)(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+(?=[a-z0-9-]*[a-z])[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/u;
 
@@ -37,4 +40,4 @@ function appAgentContractFailure(agentStatus) {
   };
 }
 
-module.exports = { APP_AGENT_CONTRACT_VERSION, HOST_ALIAS_PATTERN, appAgentContractFailure, appAgentContractVersionOf, appAgentPlatformRevisionOf };
+module.exports = { APP_AGENT_CONTRACT_VERSION, HOST_ALIAS_PATTERN, MAX_APP_ROUTES, MAX_APP_SERVICES, appAgentContractFailure, appAgentContractVersionOf, appAgentPlatformRevisionOf };
