@@ -287,7 +287,7 @@ the list that keeps "we'll harden it at alpha" from being a sentence nobody wrot
 ### Carried in — already tracked above, and alpha gates rather than 1.0 wishes
 
 **B1** human sign-off on privacy reviews · **E3** signed release and installer
-artifacts · **E5** passkeys and the MFA shape · **F1** runtime hardening of app containers. Alpha is
+artifacts · **E5** passkeys for the owner · **F1** runtime hardening of app containers. Alpha is
 where these stop being roadmap and become the bar.
 
 ---
@@ -338,10 +338,14 @@ the update or install path requires SSH.
   shell script is the highest-trust artifact MOS ships, and since `v0.16.0` it is served from object
   storage rather than from the repository people trust. Checksums now ship on the release page; what is
   missing is a signature and build provenance from the release pipeline. *(Medium)*
-- **E5 — Passkeys, and decide the MFA shape.** `#238`, after `#237`. Research
-  passkey-as-second-factor vs passkey-as-sole-credential and bring a recommendation before
-  building. The deciding constraint is that the relying-party ID is the Home host, which changes
-  when an owner applies HTTPS and will change again under **B2**. *(Medium)*
+- **E5 — Passkeys for the owner.** `#238`. Shape decided: a passkey signs the owner in on its own
+  and the password stays as the fallback, offered only on the owner's own domain with trusted HTTPS.
+  The relying-party ID is that registrable domain, so host renames under it (**B2**) keep passkeys,
+  and a move to another domain deletes them openly. Authenticator codes (TOTP) are declined.
+  *(Medium)*
+- **E6 — Owner sign-in through their own OpenID Connect provider.** `#394`. Optional upstream
+  provider for the owner's sign-in to MOS, linked by issuer and `sub`. MOS stays the provider for
+  its apps (chaining, not pass-through) and the password always stays. *(Medium)*
 
 ### F. Runtime hardening
 

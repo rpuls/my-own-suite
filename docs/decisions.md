@@ -27,6 +27,7 @@ Consequences:
 - **An app whose sign-in the owner had turned off is signed in again** at its next apply, which the re-apply after the platform update performs.
 - **A package with `oidc` keeps password sign-in first-class**: it never redirects to MOS by itself and never turns password login off, so phone and TV apps, watches and scripts keep working.
 - **Household members use the app's own accounts.** Signing anyone but the owner in through MOS is a separate change of position.
+- **An app's own session may outlive a MOS sign-out** (decided 2026-12-22). Each app keeps the session it made until that session ends by the app's own rules; there is no back-channel logout. With one owner and the app's password always kept, this is accepted, not a gap to close before release.
 - **Containment is a package update plus revocation**: a stopped or uninstalled app's client is revoked, and a stopped app is refused until it starts again.
 - **An http suite address is not handled by this decision**; an app that refuses an http issuer is a state MOS should detect and explain, decided separately.
 
