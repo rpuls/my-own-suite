@@ -42,6 +42,8 @@ Suite Manager shows these entries on its update screen, and `npm run release:che
 - **An app package can run up to 32 services.** Packages were held to eight services and eight routes, which stopped apps that bring several background workers. Only services that a route, the health check or Suite Manager reaches now get a port on the server, and two of them can no longer fail an install by landing on the same port.
   - **Compatibility:** a package with more than eight services or routes must set `minimumMosVersion` to `0.25.0`; the manifest schema now caps both at 32. App agent contract 20.
 
+- **Caddy is rebuilt with Go 1.27.5.** The web server in front of your apps stays on 2.11.9 and picks up Go's latest security fixes, including in its HTTP code. Nothing you see changes.
+
 - **Suite Manager is built with newer tools.** Vite 8.4.2, `@vitejs/plugin-react` 6.3.1 and CodeMirror's editor view 6.44.3. Nothing you see changes.
 
 ### Removed
