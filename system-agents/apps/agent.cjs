@@ -9,6 +9,7 @@ const { CodedError } = require('../../shared/coded-error.cjs');
 const { AiTunnel, aiTunnelRoutes } = require('./ai-tunnel.cjs');
 const { DriveFiles, filesRoutes } = require('./files.cjs');
 const { StorageError } = require('./storage.cjs');
+const { TerminalAccess, terminalAccessRoutes } = require('./terminal-access.cjs');
 
 const socketPath = process.env.MOS_APP_AGENT_SOCKET || '/run/mos-app-agent/agent.sock';
 const SHARE_RECONNECT_INTERVAL_MS = 60_000;
@@ -31,6 +32,7 @@ const server = routeTable({
   'POST /v1/storage/shares': (body) => core.saveShare(body),
   ...filesRoutes(files),
   ...aiTunnelRoutes(new AiTunnel({ execute: adapter.execute })),
+  ...terminalAccessRoutes(new TerminalAccess({ execute: adapter.execute })),
   'POST /v1/apps/apply': (body) => core.apply(body),
   'GET /v1/apps/starting': () => core.startsInProgress(),
   'POST /v1/apps/start/cancel': (body) => core.cancelStart(body),

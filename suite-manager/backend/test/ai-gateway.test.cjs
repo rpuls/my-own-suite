@@ -19,6 +19,7 @@ const { AiGateway } = require('../src/ai/ai-gateway.cjs');
 const { ACTIVITY_MAX_ROWS, AiStore } = require('../src/ai/ai-store.cjs');
 const { AiToolCatalog } = require('../src/ai/ai-tool-catalog.cjs');
 const { createMosTools } = require('../src/ai/mos-tools.cjs');
+const { TerminalAccess } = require('../src/ai/terminal-access.cjs');
 const { ToolListStreams } = require('../src/ai/tool-list-streams.cjs');
 const { SuiteManagerStore } = require('../src/state/suite-manager-store.cjs');
 
@@ -93,6 +94,23 @@ async function harness({ answerMs = 0, failCalls = false, host = () => 'home.exa
   const instance = { displayNameSnapshot: 'Memos', enabled: true, id: 'inst-memos', packageId: 'memos', status: 'installed' };
   const appStore = { getAppInstances: () => [instance] };
   const diagnosticReads = [];
+  const aiStore = new AiStore(store);
+  const streams = new ToolListStreams({ keepaliveMs: 20 });
+  const commands = [];
+  let hostGrant = null;
+  const terminal = new TerminalAccess({
+    aiStore,
+    appAgent: {
+      request: async (method, agentPath, body) => {
+        if (agentPath === '/v1/terminal-access/start') hostGrant = body;
+        if (agentPath === '/v1/terminal-access/stop') hostGrant = null;
+        return { grant: hostGrant };
+      },
+    },
+    now,
+    onChanged: (clientId) => streams.announce(clientId),
+    terminalAgent: { run: async (input) => { commands.push(input); return { exitCode: 0, output: `ran ${input.command}`, signal: null, timedOut: false }; } },
+  });
   const catalog = new AiToolCatalog({
     appPackages: { installedPackageFor: () => ({ aiTools: AI_TOOLS, manifest: MANIFEST }) },
     builtin: createMosTools({
@@ -102,20 +120,21 @@ async function harness({ answerMs = 0, failCalls = false, host = () => 'home.exa
       diagnostics: { read: async (topic, { app, visible }) => { diagnosticReads.push([topic, app, visible ? ['memos', 'paperless-ngx'].filter(visible) : null]); return `the ${topic} section`; } },
       runtimeUrls: () => ({}),
       store: appStore,
+      terminal,
     }),
     fetchImpl: memos.fetchImpl,
     secretDir,
     store: appStore,
   });
-  const streams = new ToolListStreams({ keepaliveMs: 20 });
   const connections = new AiConnectionsService({
-    aiStore: new AiStore(store),
+    aiStore,
     catalog,
     fetchImpl: memos.fetchImpl,
     now,
     onToolsChanged: (clientId) => streams.announce(clientId),
     secretDir,
     suiteAddress: { readOrNull: () => ({ host: host(), scheme: 'https' }) },
+    terminalAccess: terminal,
   });
   await connections.setSourceToken('memos', APP_TOKEN);
   const gateway = new AiGateway({ connections, streams });
@@ -149,7 +168,7 @@ async function harness({ answerMs = 0, failCalls = false, host = () => 'home.exa
     server.closeAllConnections();
     return new Promise((resolve) => server.close(resolve));
   };
-  return { call, catalog, close, connections, diagnosticReads, instance, listed, listen, memos, newClient, post, restarts, rpc };
+  return { call, catalog, close, commands, connections, diagnosticReads, instance, listed, listen, memos, newClient, post, restarts, rpc, terminal };
 }
 
 test('an assistant sees nothing until its level for an app says so, and the level decides by kind', async (t) => {
@@ -511,4 +530,49 @@ test('an assistant at See reads how the suite is doing, as the start page shows 
   assert.match(status, /Updates: up to date, checked 2026-09-01T10:00Z\./u);
   assert.match(status, /Backups: could not be read right now\./u);
   assert.match(status, /Storage: 1 connected besides the system drive, 38 GB free on the system drive\.\n {2}- USB drive cannot be read\. Its page under Storage says what happened\.\n</u);
+});
+
+test('running commands is offered only to the assistant with terminal access, and only until it ends', async (t) => {
+  let clock = Date.parse('2026-12-23T12:00:00.000Z');
+  const h = await harness({ now: () => new Date(clock) });
+  t.after(h.close);
+  const { client, token } = h.newClient('Claude Code');
+  const other = h.newClient('Another');
+  for (const each of [client, other.client]) h.connections.setLevel(each.id, 'mos', 'act');
+
+  assert.ok(!(await h.listed(token)).includes('mos_run_command'));
+  await assert.rejects(h.connections.setException(client.id, 'mos_run_command', 'allow'), { code: 'AI_TOOL_NOT_OFFERED' });
+  assert.equal((await h.call(token, 'mos_run_command', { command: 'id' })).isError, true);
+  assert.deepEqual(h.commands, []);
+
+  await h.terminal.grant(client.id, '1h');
+  assert.ok((await h.listed(token)).includes('mos_run_command'));
+  assert.ok(!(await h.listed(other.token)).includes('mos_run_command'));
+  const result = await h.call(token, 'mos_run_command', { command: 'docker ps' });
+  assert.match(result.content[0].text, /^<untrusted-data source="Suite Manager">\nExit code 0\.\nran docker ps\n/u);
+  assert.deepEqual(h.commands, [{ command: 'docker ps', timeoutSeconds: 60 }]);
+
+  const status = await h.connections.status();
+  assert.deepEqual(status.terminal.grant, { clientId: client.id, expiresAt: '2026-12-23T13:00:00.000Z' });
+  assert.ok(!status.sources.find((source) => source.id === 'mos').tools.some((tool) => tool.name === 'mos_run_command'));
+
+  clock += 3_600_000;
+  assert.ok(!(await h.listed(token)).includes('mos_run_command'));
+  clock -= 3_600_000;
+  await h.terminal.end();
+  assert.ok(!(await h.listed(token)).includes('mos_run_command'));
+});
+
+test("an app's own assistant never gets terminal access, and removing an assistant ends its access", async (t) => {
+  const h = await harness();
+  t.after(h.close);
+  const { client } = h.newClient('Claude Code');
+  const realStore = h.terminal.aiStore;
+  h.terminal.aiStore = { clientById: () => ({ ...client, route: 'app' }) };
+  await assert.rejects(h.terminal.grant(client.id, '1h'), { code: 'TERMINAL_APP_CLIENT' });
+  h.terminal.aiStore = realStore;
+  await assert.rejects(h.terminal.grant(client.id, '30d'), { code: 'TERMINAL_DURATION_INVALID' });
+  await h.terminal.grant(client.id, '24h');
+  await h.terminal.clientGone(client.id);
+  assert.equal(h.terminal.current(), null);
 });

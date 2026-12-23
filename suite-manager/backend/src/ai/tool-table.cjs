@@ -20,6 +20,7 @@ function schemaOf(args = {}) {
 
 function hintsOf({ idempotent = false, kind }) {
   if (kind === 'read') return { readOnlyHint: true };
+  if (kind === 'terminal') return { destructiveHint: true, idempotentHint: false, readOnlyHint: false };
   return { destructiveHint: false, idempotentHint: idempotent, readOnlyHint: false };
 }
 

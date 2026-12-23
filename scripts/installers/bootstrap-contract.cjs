@@ -404,6 +404,10 @@ MOS_HOMEPAGE_UNIT
 cat > /etc/systemd/system/${AI_TUNNEL_UNIT} <<MOS_AI_TUNNEL_UNIT
 ${renderAiTunnelUnit({ root: '$MOS_STATE_ROOT/ai-tunnel' })}MOS_AI_TUNNEL_UNIT
 
+# Never enabled: started only with an owner's grant, which a restart ends.
+cat > /etc/systemd/system/${TERMINAL_AGENT_UNIT} <<MOS_TERMINAL_AGENT_UNIT
+${renderTerminalAgentUnit({ mosRoot: '$MOS_INSTALL_ROOT/repo' })}MOS_TERMINAL_AGENT_UNIT
+
 cat > /etc/systemd/system/mos-suite-manager.service <<MOS_SUITE_MANAGER_UNIT
 [Unit]
 Description=MOS Suite Manager
@@ -856,3 +860,4 @@ const {
   UNAVAILABLE_PAGE_ROOT,
 } = require('../../infrastructure/control-plane-runtime.cjs');
 const { AI_TUNNEL_UNIT, renderAiTunnelUnit } = require('../../shared/ai-tunnel.cjs');
+const { TERMINAL_AGENT_UNIT, renderTerminalAgentUnit } = require('../../shared/terminal-access.cjs');

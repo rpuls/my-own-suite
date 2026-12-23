@@ -17,6 +17,8 @@ const WRITES_PER_HOUR = 30;
 const CLIENT_NAME_MAX = 60;
 const PRESET_PATTERN = /^[a-z0-9-]{1,40}$/u;
 const ROUTES = new Set(['direct']);
+const TERMINAL_KIND = 'terminal';
+const CHANGE_KINDS = new Set(['add', 'change']);
 
 class AiConnectionsError extends CodedError {
   constructor(code, message, statusCode = 400) {
@@ -81,7 +83,7 @@ function reviewStateOf(tool, pins) {
 }
 
 class AiConnectionsService {
-  constructor({ aiStore, appAssistants = null, appTokens = null, appUrlOf = () => null, catalog, fetchImpl = fetch, now = () => new Date(), onToolsChanged = () => {}, restartApp = async () => {}, secretDir, store = null, suiteAddress }) {
+  constructor({ aiStore, appAssistants = null, appTokens = null, appUrlOf = () => null, catalog, fetchImpl = fetch, now = () => new Date(), onToolsChanged = () => {}, restartApp = async () => {}, secretDir, store = null, suiteAddress, terminalAccess = null }) {
     this.aiStore = aiStore;
     this.appAssistants = appAssistants;
     this.appTokens = appTokens;
@@ -94,6 +96,7 @@ class AiConnectionsService {
     this.secretDir = secretDir;
     this.store = store;
     this.suiteAddress = suiteAddress;
+    this.terminalAccess = terminalAccess;
     // A change is logged only once the app answers, so changes still running count towards the limit too.
     this.changesRunning = new Map();
   }
@@ -163,7 +166,7 @@ class AiConnectionsService {
         name: source.name,
         running: source.running,
         token: !ownerToken ? null : { configured: Boolean(this.catalog.ownerTokenOf(source)), hint: source.mcp.hint, issued: Boolean(source.mcp.issuer), tokenPageUrl: this.tokenPageUrlFor(source.id, source.mcp.tokenPage), verifiedAt: this.catalog.tokenConfiguredAt(source) },
-        tools: catalog.filter((entry) => entry.source.id === source.id).map(({ review, tool }) => ({
+        tools: catalog.filter((entry) => entry.source.id === source.id && entry.tool.kind !== TERMINAL_KIND).map(({ review, tool }) => ({
           description: tool.description,
           kind: tool.kind,
           name: tool.name,
@@ -173,7 +176,7 @@ class AiConnectionsService {
         })),
       });
     }
-    return { clients: this.clients(), mcpUrl: this.mcpUrl(), sources };
+    return { clients: this.clients(), mcpUrl: this.mcpUrl(), sources, terminal: this.terminalAccess?.status() ?? null };
   }
 
   summary() {
@@ -387,7 +390,9 @@ class AiConnectionsService {
 
   // The one place a call is decided. It answers allow or refuse; a future
   // "ask the owner" verdict belongs here and nowhere else.
+  // Terminal access is its own grant, so no level or exception ever reaches that tool.
   decide(client, { review, source, tool }) {
+    if (tool.kind === TERMINAL_KIND) return this.terminalAccess?.allows(client) ? { verdict: 'allow' } : { verdict: 'refuse', outcome: 'not-allowed' };
     if (!OFFERABLE_KINDS.has(tool.kind)) return { verdict: 'refuse', outcome: 'never-offered' };
     if (review !== 'pinned') return { verdict: 'refuse', outcome: 'needs-review' };
     const exception = this.aiStore.exceptionFor(client.id, tool.name);
@@ -449,7 +454,7 @@ class AiConnectionsService {
     if (Buffer.byteLength(JSON.stringify(args ?? {})) > MAX_ARGUMENT_BYTES) {
       return refuse('too-large', 'My Own Suite: that request is too large.', entry);
     }
-    const changes = tool.kind !== 'read';
+    const changes = CHANGE_KINDS.has(tool.kind);
     if (changes) {
       const since = new Date(this.now().getTime() - 3_600_000).toISOString();
       const running = this.changesRunning.get(client.id) || 0;
@@ -499,4 +504,4 @@ class AiConnectionsService {
   }
 }
 
-module.exports = { APP_ROUTE, AiConnectionsError, AiConnectionsService, WRITES_PER_HOUR, hashToken, mcpUrlOf, newClientToken, untrustedResult, withFixedArguments };
+module.exports = { APP_ROUTE, AiConnectionsError, AiConnectionsService, TERMINAL_KIND, WRITES_PER_HOUR, hashToken, mcpUrlOf, newClientToken, untrustedResult, withFixedArguments };

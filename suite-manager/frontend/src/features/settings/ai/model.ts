@@ -46,10 +46,14 @@ export type AiClient = {
 export type TunnelState = 'connected' | 'off' | 'refused' | 'starting';
 export type AiTunnel = { clientId: string; state: TunnelState; tunnelId: string };
 
+export type TerminalDuration = '1h' | '24h' | '7d';
+export type AiTerminal = { durations: TerminalDuration[]; grant: { clientId: string; expiresAt: string } | null };
+
 export type AiStatus = {
   clients: AiClient[];
   mcpUrl: string | null;
   sources: AiSource[];
+  terminal: AiTerminal | null;
   tunnel: AiTunnel | null;
 };
 

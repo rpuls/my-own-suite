@@ -1707,3 +1707,17 @@ Consequences:
 - A tile written before this is on the suite from the first start of the new release, in the same write and independent of the app re-apply: an app tile that still carries the bare name MOS gave it moves to its package's own icon, read from the installed snapshot, and every other icon goes through the translation, so one the owner changed keeps its set picture.
 - Removing a tile deletes no artwork: the set is installed whole, not per tile, and an earlier pin's set is removed once the new one is in place.
 - The set is about 70 MB on disk and is downloaded again only when the pin moves. A download that fails never fails an install or update: the picker shows names without pictures and says so, tiles still save, and the next update tries again.
+
+## 2026-12-23: One AI Assistant May Run Commands As Root Until A Set Time, And Only The Host Holds That Grant
+
+Decision: the owner can give one connected AI assistant terminal access for 1 hour, 24 hours or 7 days, under Settings → AI assistants with Developer mode on. Granting it needs the Suite Manager password and an acknowledgement. While it lasts, that assistant alone sees the Suite Manager tool `run_command`, which runs a bash command as root and returns its output and exit code. The tool's kind is `terminal`: no level or exception reaches it, the gateway decides it only by the grant, and it does not count towards the 30 changes an hour. An assistant that is an installed app never gets it. The grant exists only on the host: the app agent writes it as a systemd runtime drop-in under `/run` and starts `mos-terminal-agent.service`, a root agent on `/run/mos-terminal-agent/agent.sock`. The unit is never enabled, starts only while the drop-in exists, does not restart, and is stopped by `RuntimeMaxSec` at the end of the grant; the agent also refuses every command after that time on its own. Suite Manager only mirrors the grant in memory.
+
+Reason: the owner works with an AI assistant on the server itself, and SSH access meant keys, passwords and pasting into a terminal. The assistant is already connected through the gateway with its own token, so the gateway is the shortest safe path. A command runner is root whatever its filters, so the safety lies in who may use it and for how long, not in which commands it takes. Keeping the grant on the host means no backup, restore or second machine can bring root access back, and a restart always ends it. Putting the runner in the diagnostics agent was rejected: that agent's contract is that it reads no request body.
+
+Consequences:
+
+- Anything that steers the assistant while the grant lasts can run commands as root, including instructions hidden in content it reads. The grant dialog says so, the grant is limited to one assistant and ends by itself, and an open grant is shown on that assistant's row whatever Developer mode says, with a button to end it.
+- The activity log records each run like any tool call, never the command or its output. The terminal agent writes each command to its journal and never its output.
+- Removing the assistant ends its access. A platform update restarts a running terminal agent onto the new code, and the agent keeps the end time it was given.
+- There is no live session: stdin is closed, so interactive programs do not work. A command is stopped after 60 seconds unless the assistant asks for up to 300, and output keeps its last 64 KB.
+

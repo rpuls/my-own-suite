@@ -12,6 +12,7 @@ const { AiStore } = require('../ai/ai-store.cjs');
 const { AppAssistants } = require('../ai/app-assistants.cjs');
 const { AiToolCatalog } = require('../ai/ai-tool-catalog.cjs');
 const { createMosTools } = require('../ai/mos-tools.cjs');
+const { TerminalAccess } = require('../ai/terminal-access.cjs');
 const { AttentionService } = require('../attention/attention-service.cjs');
 const { createDiagnostics } = require('../diagnostics/support-bundle.cjs');
 const { SuiteAddressFile, suiteAddressDir } = require('../../../../shared/suite-address.cjs');
@@ -230,6 +231,7 @@ function createServices({
     store: setup.store,
   });
   const toolListStreams = new ToolListStreams();
+  const terminalAccess = new TerminalAccess({ aiStore, appAgent, onChanged: (clientId) => toolListStreams.announce(clientId) });
   const aiConnections = new AiConnectionsService({
     appAssistants,
     appTokens: { issue: (packageId) => appPackages.issueAiToken(packageId), revoke: (packageId, token) => appPackages.revokeAiToken(packageId, token) },
@@ -246,6 +248,7 @@ function createServices({
         homepage: homepageConfig,
         runtimeUrls: (packageId) => ({ ...appUrls.publicUrlOf(packageId), publicUrlFor: appUrls.publicUrls() }),
         store: setup.store,
+        terminal: terminalAccess,
       }),
       secretDir: appPackages.secretDir,
       store: setup.store,
@@ -255,6 +258,7 @@ function createServices({
     secretDir: appPackages.secretDir,
     store: setup.store,
     suiteAddress,
+    terminalAccess,
   });
   const aiGateway = new AiGateway({ connections: aiConnections, streams: toolListStreams });
   const chatGptTunnel = new ChatGptTunnel({
@@ -349,6 +353,7 @@ function createServices({
     smtpSettings,
     storage,
     suiteAddress,
+    terminalAccess,
     updateJobs,
     updates,
     vault,
@@ -363,7 +368,7 @@ async function startCatalogRefresh(catalogService) {
 }
 
 // Candidates left by a Suite Manager killed mid-download belong to nobody once it restarts.
-async function startServices({ addressService, appPackages, appUrls, attention, catalogService, files, homepageConfig, logger, setup }) {
+async function startServices({ addressService, appPackages, appUrls, attention, catalogService, files, homepageConfig, logger, setup, terminalAccess }) {
   const recoveries = await appPackages.recoverInterruptedUpdates({ publicUrlFor: appUrls.publicUrls() });
   await homepageConfig.serveIconsFromSuite({ appTileIcons: appPackages.appTileIconMoves() }).catch((error) => logger?.warn('homepage-icons-not-served', { error: error.message }));
   // Not awaited: the Updates screen polls this while the apps come back, so HTTP must be up.
@@ -374,6 +379,7 @@ async function startServices({ addressService, appPackages, appUrls, attention, 
   void startCatalogRefresh(catalogService);
   addressService.watchEasyDoor();
   attention.watch();
+  void terminalAccess.refresh();
   return { recoveries, sweptCandidates };
 }
 

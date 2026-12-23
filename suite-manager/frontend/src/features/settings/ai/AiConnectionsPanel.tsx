@@ -6,7 +6,8 @@ import { navigateOnClick } from '../../../lib/navigation';
 import { ADDRESS_SETTINGS_PATH, AddAssistantDialog } from './AddAssistantDialog';
 import { ClientItem, NewTokenDialog, RemoveClientDialog, RotateTokenDialog, type ClientActions, type FailureSpot } from './AiParts';
 import { examplePrompts, headLead } from './assistant-words';
-import { aiRequest, connectSource, levelOf, nameList, saveSourceAccess, type AiClient, type AiException, type AiLevel, type AiSource, type AiStatus, type IssuedToken } from './model';
+import { TerminalAccessDialog } from './TerminalAccess';
+import { aiRequest, connectSource, levelOf, nameList, saveSourceAccess, type AiClient, type AiException, type AiLevel, type AiSource, type AiStatus, type IssuedToken, type TerminalDuration } from './model';
 
 const REFRESH_MS = 15_000;
 // While the connect dialog waits for the assistant's first contact.
@@ -14,7 +15,7 @@ const CONNECT_POLL_MS = 3_000;
 const AI_ACTIVITY_PATH = '/suite-manager/ai-activity';
 const LEAD_FIRST_SENTENCE = 'Ask your AI chat to look things up or make changes for you.';
 
-type Failure = { clientId: string; message: string; spot: FailureSpot | 'remove' | 'rotate' };
+type Failure = { clientId: string; message: string; spot: FailureSpot | 'remove' | 'rotate' | 'terminal' };
 
 function errorText(caught: unknown, fallback: string) {
   return caught instanceof Error ? caught.message : fallback;
@@ -99,6 +100,7 @@ export function AiConnectionsPanel() {
   const [rotated, setRotated] = useState<{ client: AiClient; token: string } | null>(null);
   const [removing, setRemoving] = useState<AiClient | null>(null);
   const [rotating, setRotating] = useState<AiClient | null>(null);
+  const [grantingTerminal, setGrantingTerminal] = useState<AiClient | null>(null);
   const loadedOnce = useRef(false);
 
   // A failed background refresh keeps what is on screen; only a card with nothing loaded yet reports it.
@@ -217,9 +219,11 @@ export function AiConnectionsPanel() {
         }
         return aiRequest('PUT', clientPath(client), 'The setting could not be changed.', { defaultLevel: level });
       }),
+      onEndTerminal: () => void run(client, 'row', 'Terminal access could not be ended.', () => aiRequest('DELETE', '/terminal', 'Terminal access could not be ended.')),
       onRemove: () => { setFailure(null); setRemoving(client); },
       onReset: (sourceId) => void change(`tools:${sourceId}`, 'The tools could not be reset.', () => aiRequest('DELETE', levelPath(sourceId, '/exceptions'), 'The tools could not be reset.')),
       onRotate: () => { setFailure(null); setRotating(client); },
+      onStartTerminal: () => { setFailure(null); setGrantingTerminal(client); },
       onStartTunnel: () => void run(client, 'row', 'The tunnel could not be turned on.', () => aiRequest('POST', '/tunnel/start', 'The tunnel could not be turned on.')),
       onToggleEnabled: () => void run(client, 'row', 'The assistant could not be changed.', () => aiRequest('PUT', clientPath(client), 'The assistant could not be changed.', { enabled: !client.enabled })),
     };
@@ -238,13 +242,18 @@ export function AiConnectionsPanel() {
     if (token) setRotated({ client, token });
   }
 
+  async function grantTerminal(client: AiClient, duration: TerminalDuration, ownerPassword: string) {
+    const fallback = 'Terminal access could not be given.';
+    if (await run(client, 'terminal', fallback, () => aiRequest('POST', clientPath(client, '/terminal'), fallback, { duration, ownerPassword }))) setGrantingTerminal(null);
+  }
+
   async function removeClient(client: AiClient) {
     if (await run(client, 'remove', 'The assistant could not be removed.', () => aiRequest('DELETE', clientPath(client), 'The assistant could not be removed.'))) setRemoving(null);
   }
 
   if (!status) return loadFailed ? <UnloadedAssistants onRetry={() => void load()} /> : <PendingAssistants />;
 
-  const { clients, mcpUrl, sources, tunnel } = status;
+  const { clients, mcpUrl, sources, terminal, tunnel } = status;
   const failuresOf = (client: AiClient) => (failure?.clientId === client.id ? { [failure.spot]: failure.message } : {});
   const issuedClient = clients.find((client) => client.id === (addIssued?.clientId ?? chatGptAdded));
   const add = <PanelHeadButton accessibleLabel="Add an AI assistant" disabled={Boolean(busy) || (!mcpUrl && Boolean(tunnel))} onClick={() => { setAddError(''); setAdding(true); }}>Add</PanelHeadButton>;
@@ -264,6 +273,7 @@ export function AiConnectionsPanel() {
         mcpUrl={mcpUrl}
         onToggle={() => setOpenClient(openClient === client.id ? '' : client.id)}
         sources={sources}
+        terminal={terminal}
         tunnel={tunnel?.clientId === client.id ? tunnel : null}
       />)}
     </PanelList> : <NoAssistantYet sources={sources} />}
@@ -271,6 +281,7 @@ export function AiConnectionsPanel() {
     {adding ? <AddAssistantDialog busy={busy === 'add'} chatGptAdded={Boolean(chatGptAdded)} connected={Boolean(issuedClient?.lastUsedAt)} error={addError} issued={addIssued?.token ?? null} mcpUrl={mcpUrl} onAbort={() => void abortAdd()} onClose={closeAdd} onConnectChatGpt={(tunnelId, apiKey, ownerPassword) => void connectChatGpt(tunnelId, apiKey, ownerPassword)} onCreate={(name, ownerPassword) => void addClient(name, ownerPassword)} onDone={closeAdd} tunnel={tunnel} /> : null}
     {rotated && mcpUrl ? <NewTokenDialog client={rotated.client} mcpUrl={mcpUrl} onClose={() => setRotated(null)} token={rotated.token} /> : null}
     {rotating ? <RotateTokenDialog busy={busy === `client:${rotating.id}`} client={rotating} error={failure?.clientId === rotating.id && failure.spot === 'rotate' ? failure.message : ''} onClose={() => setRotating(null)} onRotate={(ownerPassword) => void rotateToken(rotating, ownerPassword)} /> : null}
+    {grantingTerminal && terminal ? <TerminalAccessDialog busy={busy === `client:${grantingTerminal.id}`} client={grantingTerminal} durations={terminal.durations} error={failure?.clientId === grantingTerminal.id && failure.spot === 'terminal' ? failure.message : ''} onClose={() => setGrantingTerminal(null)} onGrant={(duration, ownerPassword) => void grantTerminal(grantingTerminal, duration, ownerPassword)} /> : null}
     {removing ? <RemoveClientDialog busy={busy === `client:${removing.id}`} client={removing} error={failure?.clientId === removing.id && failure.spot === 'remove' ? failure.message : ''} onClose={() => setRemoving(null)} onRemove={() => void removeClient(removing)} /> : null}
   </Panel>;
 }

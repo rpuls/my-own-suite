@@ -122,6 +122,21 @@ test('a managed update installs the diagnostics agent, not just a fresh install'
   assert.ok(reconciler.includes("'mos-diagnostics-agent.service'"));
 });
 
+// Terminal access is root for an AI, so nothing but a grant may start it: not boot, and not an update.
+test('both paths write the terminal access unit, never enabled, and an update only restarts one already running', () => {
+  const installer = renderBootstrapPlan({}).sshBootstrap;
+  const reconciler = fs.readFileSync(path.join(__dirname, '..', '..', 'scripts', 'reconcile-system.cjs'), 'utf8');
+  const unit = renderUnits()['mos-terminal-agent.service'];
+
+  assert.ok(installer.includes('system-agents/terminal/agent.cjs'));
+  assert.match(unit, /^ConditionPathExists=\/run\/systemd\/system\/mos-terminal-agent\.service\.d\/grant\.conf$/mu);
+  assert.match(unit, /^Restart=no$/mu);
+  assert.doesNotMatch(unit, /\[Install\]/u);
+  assert.doesNotMatch(installer, /systemctl (enable|restart|start) mos-terminal-agent/u);
+  assert.doesNotMatch(reconciler, /\['(enable|restart|start)', [^\]]*TERMINAL_AGENT_UNIT/u);
+  assert.match(reconciler, /'try-restart', AI_TUNNEL_UNIT, TERMINAL_AGENT_UNIT/u);
+});
+
 // The mirror of the rule-7 hazard above: a fresh install runs the installer and
 // never the reconciler, so an engine installed only by the reconciler is missing
 // on exactly the machines nobody has updated yet. That shipped — a brand new

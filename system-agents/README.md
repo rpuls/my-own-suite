@@ -110,6 +110,12 @@ Collection is best-effort per source. This runs on a machine that is by definiti
 
 The agent performs no redaction. It returns raw text to Suite Manager, which holds the plaintext of every app secret and is therefore the only component that can mask by exact value. Nothing the agent returns reaches disk or a log line before that redaction runs.
 
+## Terminal Agent
+
+`terminal/agent.cjs` runs over `/run/mos-terminal-agent/agent.sock` only while one AI assistant has terminal access (see the decision of 2026-12-23). `POST /v1/run` takes `{command, timeoutSeconds}` and runs the command with `bash -c` as root in `/root`, with stdin closed, and answers its exit code, signal, whether it ran out of time, and the last 64 KB of its output. It refuses every command once `MOS_TERMINAL_EXPIRES_AT` has passed and exits at that time. Each command is written to the journal, its output never.
+
+The installer and the reconciler write `mos-terminal-agent.service` and never enable it. The app agent's `POST /v1/terminal-access/start` writes the grant (`MOS_TERMINAL_CLIENT`, `MOS_TERMINAL_EXPIRES_AT`, `RuntimeMaxSec`) as the runtime drop-in `/run/systemd/system/mos-terminal-agent.service.d/grant.conf` and starts the unit, `POST /v1/terminal-access/stop` stops it and removes the drop-in, and `GET /v1/terminal-access` answers the grant while the unit runs and has time left. A restart clears `/run`, so it always ends the access.
+
 ## Lab Reset Agent
 
 `lab-reset/agent.cjs` runs over `/run/mos-lab-reset-agent/agent.sock` only on USB/Hyper-V lab installs where `MOS_LAB_RESET_ENABLED=1`. Suite Manager exposes `/suite-manager/api/lab/reset` only when that flag is set; non-lab installs return `LAB_RESET_DISABLED`.

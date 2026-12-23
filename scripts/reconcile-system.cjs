@@ -28,6 +28,7 @@ const {
   writeHomepagePlatformFiles,
 } = require('../infrastructure/control-plane-runtime.cjs');
 const { AI_TUNNEL_UNIT, renderAiTunnelUnit } = require('../shared/ai-tunnel.cjs');
+const { TERMINAL_AGENT_UNIT, renderTerminalAgentUnit } = require('../shared/terminal-access.cjs');
 const { STORAGE_REGISTRY_FILENAME } = require('../shared/storage-contract.cjs');
 const { StorageRegistry } = require('../system-agents/lib/storage-registry.cjs');
 const { detectServerAddress } = require('../shared/easy-door.cjs');
@@ -426,6 +427,7 @@ function renderUnits() {
     }),
     'mos-homepage.service': homepageUnit(),
     [AI_TUNNEL_UNIT]: renderAiTunnelUnit({ root: `${stateRoot}/ai-tunnel` }),
+    [TERMINAL_AGENT_UNIT]: renderTerminalAgentUnit({ mosRoot }),
     'mos-suite-manager.service': suiteManagerUnit(),
     'mos-https-agent.service': agentUnit({
       after: 'network-online.target caddy.service',
@@ -609,8 +611,8 @@ function main() {
     run('systemctl', ['enable', service]);
     run('systemctl', ['restart', service]);
   }
-  // Running only while the owner has ChatGPT connected, so restarted only then, onto the new image.
-  run('systemctl', ['try-restart', AI_TUNNEL_UNIT], { allowFailure: true });
+  // Running only while the owner has ChatGPT connected or an assistant has terminal access, so restarted only then.
+  run('systemctl', ['try-restart', AI_TUNNEL_UNIT, TERMINAL_AGENT_UNIT], { allowFailure: true });
   if (disposableLab === '1') {
     run('systemctl', ['enable', 'mos-lab-reset-agent.service']);
     run('systemctl', ['restart', 'mos-lab-reset-agent.service']);

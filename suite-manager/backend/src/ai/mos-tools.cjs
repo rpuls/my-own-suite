@@ -5,6 +5,7 @@
 // and check those take applies to an AI as well.
 
 const { TOPICS } = require('../diagnostics/support-bundle.cjs');
+const { TERMINAL_COMMAND_TIMEOUT } = require('../../../../shared/terminal-access.cjs');
 const { choice, flag, integer, list, optional, text, toolsFrom } = require('./tool-table.cjs');
 
 const RESTART_WAIT_MS = 45_000;
@@ -155,6 +156,29 @@ const TOOLS = {
     },
   },
 
+  run_command: {
+    kind: 'terminal',
+    title: 'Run a command on the server',
+    says: [
+      'Run a shell command on this My Own Suite server as root, with bash, and get its output and exit code.',
+      'Offered only while the owner has given this assistant terminal access in My Own Suite, which ends by itself.',
+      'There is no terminal: a command that waits for input gets none, so programs such as top, nano or less do not work. Use their batch or non-interactive forms.',
+      `A command is stopped after ${TERMINAL_COMMAND_TIMEOUT.default} seconds unless timeout_seconds says otherwise, at most ${TERMINAL_COMMAND_TIMEOUT.max}. Output longer than 64 KB keeps its last 64 KB.`,
+      'Say what you are about to do before a command that changes something.',
+    ].join(' '),
+    args: {
+      command: text('The command, as it would be typed in bash.'),
+      timeout_seconds: optional(integer(`Seconds before the command is stopped, 1 to ${TERMINAL_COMMAND_TIMEOUT.max}.`)),
+    },
+    run: async ({ terminal }, { command, timeout_seconds: timeoutSeconds }, { client } = {}) => {
+      try {
+        return commandReply(await terminal.run(client, { command, timeoutSeconds }));
+      } catch (error) {
+        return reply(error?.message || 'The command could not be run.', true);
+      }
+    },
+  },
+
   dashboard_get: {
     kind: 'read',
     title: 'Look at the dashboard',
@@ -223,6 +247,12 @@ function reply(value, isError = false) {
   return { content: [{ text: value, type: 'text' }], isError };
 }
 
+function commandReply({ exitCode, output, signal, timedOut }) {
+  const ending = timedOut ? 'It ran out of time and was stopped.' : signal ? `It was stopped by signal ${signal}.` : `Exit code ${exitCode}.`;
+  const text = String(output || '').trimEnd();
+  return reply(`${ending}\n${text || '(no output)'}`, timedOut || Boolean(signal) || exitCode !== 0);
+}
+
 function nameOf(instance) {
   return instance.displayNameSnapshot || instance.packageId;
 }
@@ -268,7 +298,7 @@ function activityLine(entry) {
   return `${String(entry.at).slice(0, 16)}Z · ${entry.clientName || 'a removed assistant'} · ${entry.sourceName || 'unknown app'} · ${entry.toolTitle || entry.tool} · ${entry.outcome}${repeats}`;
 }
 
-function createMosTools({ ai, appPackages, attention, diagnostics, homepage, runtimeUrls, store }) {
+function createMosTools({ ai, appPackages, attention, diagnostics, homepage, runtimeUrls, store, terminal }) {
   const installed = () => store.getAppInstances().filter((instance) => instance.status === 'installed');
   const matches = (wanted) => {
     const needle = String(wanted || '').trim().toLowerCase();
@@ -285,6 +315,7 @@ function createMosTools({ ai, appPackages, attention, diagnostics, homepage, run
     installed,
     runtimeUrls,
     seenBy: (client) => (packageId) => ai.levelFor(client, packageId) !== 'off',
+    terminal,
   };
   return {
     call: async (name, args, call = {}) => TOOLS[name].run(context, args && typeof args === 'object' ? args : {}, call),

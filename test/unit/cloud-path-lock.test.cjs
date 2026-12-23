@@ -159,6 +159,9 @@ const { renderBootstrapPlan } = require('../../scripts/installers/bootstrap-cont
 // Moved 2026-12-21, all four: Dependabot repinned the caddy:2.11.9-builder image
 // digest again (cda07fe to 409a9e5). Only the `docker image rm` line differs; no
 // `echo` line changed.
+//
+// Moved 2026-12-23, all four: the installer writes the terminal access agent's unit,
+// never enabled. No `echo` line changed.
 
 function digest(value) {
   return crypto.createHash('sha256').update(value, 'utf8').digest('hex');
@@ -166,19 +169,19 @@ function digest(value) {
 
 const lockedRenderings = [
   {
-    digest: '3635bbb060d404fd31c7432aa43837743c13d2ede5d4a784022cbe3fa695b3e7',
+    digest: '3a8f95f453f2aeac588b11bc9da5c86daa763039c0c6bbb8513925809339c96e',
     input: { frontDoor: 'public-vps', publicIpv4: '203.0.113.10' },
     name: 'the public VPS one-line installer',
     output: 'sshBootstrap',
   },
   {
-    digest: '4faa8f25a6ad0395fed5589afd83781dd9c407d4adb10b43b94db76d17e1e051',
+    digest: '3c07a8d296554c6f0104183c5f4347480c461970144162bc22c8180881ab81c6',
     input: { frontDoor: 'public-vps', publicIpv4: '203.0.113.10' },
     name: 'the public VPS cloud-init payload',
     output: 'cloudInit',
   },
   {
-    digest: '86be3c4072cfa28c75963384ba9df0ecd60cea29bf834685e5cd74b2e118abd9',
+    digest: '8929f06060f2f02b028d20456ffb5c9fa70c55d3a678f3699d4f2f8ed89f9d0b',
     input: { frontDoor: 'cloud-init', publicIpv4: '203.0.113.10' },
     name: 'the cloud-init front door',
     output: 'cloudInit',
@@ -190,7 +193,7 @@ const lockedRenderings = [
     // and for its install id; nothing the installer prints changed either time.
     // All four moved for the drive coldplug at the end of the bootstrap, and for the
     // unavailable page's light theme; neither prints anything.
-    digest: 'aedd16eec6c9d2650b921b98e7b8ffb0be9a8e0820ad47cc9b9c10a3de7f73a1',
+    digest: 'aedf7583e4cfb62aea0d00c21c830965714cbba9365a9310a1c380c5daaf1b9f',
     input: {},
     name: 'the default SSH bootstrap',
     output: 'sshBootstrap',

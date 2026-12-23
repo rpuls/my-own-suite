@@ -30,6 +30,7 @@ function services(t, { serveIcons }) {
       homepageConfig: { serveIconsFromSuite: async () => { calls.push('icons'); return serveIcons(); } },
       logger: { info() {}, warn: (event) => warnings.push(event) },
       setup: { store: { stateDir } },
+      terminalAccess: { async refresh() {} },
     },
   };
 }

@@ -5,10 +5,11 @@ import { navigateOnClick } from '../../../lib/navigation';
 import { SourceIcon } from '../../ai-activity/SourceIcon';
 import { AssistantAvatar } from '../../ai-activity/AssistantAvatar';
 import { AddressField, AssistantDestination, ChatGptSteps, ConnectDetails, TunnelStatus } from './AddAssistantDialog';
+import { hasTerminalAccess, TerminalAccessSection } from './TerminalAccess';
 import { appHelp, clientMeta, contactWhen, holdsOldAddress, levelLabel, needsToken, oldAddressHelp, reloadHint, rotateWarning, tokenHelp, tunnelBroken } from './assistant-words';
 import {
   customizedTools, isOffered, KIND_GROUPS, LEVEL_OPTIONS, levelOf, toolAllowed,
-  type AiClient, type AiException, type AiLevel, type AiSource, type AiTool, type AiTunnel, type OfferedKind,
+  type AiClient, type AiException, type AiLevel, type AiSource, type AiTerminal, type AiTool, type AiTunnel, type OfferedKind,
 } from './model';
 
 const DASHBOARD_HISTORY_PATH = '/suite-manager/customize#history';
@@ -17,12 +18,14 @@ const AI_ACTIVITY_PATH = '/suite-manager/ai-activity';
 export type ClientActions = {
   onAccept: (sourceId: string, tool: string) => void;
   onDefaultLevel: (level: AiLevel) => void;
+  onEndTerminal: () => void;
   onException: (sourceId: string, tool: string, exception: AiException | null) => void;
   onLevel: (sourceId: string, level: AiLevel) => void;
   onSourceToken: (sourceId: string, token: string) => Promise<string>;
   onRemove: () => void;
   onReset: (sourceId: string) => void;
   onRotate: () => void;
+  onStartTerminal: () => void;
   onStartTunnel: () => void;
   onToggleEnabled: () => void;
 };
@@ -195,14 +198,19 @@ function RowFooter({ busy, client, onToggleEnabled }: { busy: boolean; client: A
   </>;
 }
 
-function rowPills(client: AiClient, sources: AiSource[], tunnel: AiTunnel | null, mcpUrl: string | null) {
+function rowPills(client: AiClient, sources: AiSource[], tunnel: AiTunnel | null, mcpUrl: string | null, terminal: AiTerminal | null) {
   const unreachable = tunnelBroken(client, tunnel) || (client.route !== 'tunnel' && !mcpUrl);
   const reviewWaiting = sources.some((source) => levelOf(client, source.id) !== 'off' && source.tools.some(needsReview));
-  const pills = [unreachable ? 'Not working' : null, !unreachable && holdsOldAddress(client, mcpUrl) ? 'Old address' : null, reviewWaiting ? 'Needs review' : null].filter(Boolean);
+  const pills = [
+    hasTerminalAccess(terminal, client) ? 'Terminal access' : null,
+    unreachable ? 'Not working' : null,
+    !unreachable && holdsOldAddress(client, mcpUrl) ? 'Old address' : null,
+    reviewWaiting ? 'Needs review' : null,
+  ].filter(Boolean);
   return pills.length ? <>{pills.map((pill, index) => <span key={pill}>{index ? ' ' : null}<span className="mos-pill mos-pill-warning">{pill}</span></span>)}</> : undefined;
 }
 
-export function ClientItem({ actions, busy, changed, client, expanded, failures, mcpUrl, onToggle, sources, tunnel }: {
+export function ClientItem({ actions, busy, changed, client, expanded, failures, mcpUrl, onToggle, sources, terminal, tunnel }: {
   actions: ClientActions;
   busy: boolean;
   changed: boolean;
@@ -212,6 +220,7 @@ export function ClientItem({ actions, busy, changed, client, expanded, failures,
   mcpUrl: string | null;
   onToggle: () => void;
   sources: AiSource[];
+  terminal: AiTerminal | null;
   tunnel: AiTunnel | null;
 }) {
   const [customizing, setCustomizing] = useState('');
@@ -232,7 +241,7 @@ export function ClientItem({ actions, busy, changed, client, expanded, failures,
   const turnOnTunnel = tunnel?.state === 'off' ? <button className="mos-btn mos-btn-secondary" disabled={busy} onClick={actions.onStartTunnel} type="button">Turn on the tunnel</button> : undefined;
 
   return <PanelItem flush quiet={!client.enabled}>
-    <DisclosureRow aside={rowPills(client, sources, tunnel, mcpUrl)} expanded={expanded} lead={<AssistantAvatar assistant={client} />} onToggle={onToggle} trailing={menu}>
+    <DisclosureRow aside={rowPills(client, sources, tunnel, mcpUrl, terminal)} expanded={expanded} lead={<AssistantAvatar assistant={client} />} onToggle={onToggle} trailing={menu}>
       <strong>{client.name}</strong>
       <span className="suite-meta">{clientMeta(client, sources, tunnel)}</span>
       {oldAddress ? <span className="suite-meta">{oldAddressHelp(client)}</span> : null}
@@ -255,6 +264,7 @@ export function ClientItem({ actions, busy, changed, client, expanded, failures,
       </Rows>
       <p className="suite-meta suite-ai-reload" role="status">{changed ? reloadHint(client) : null}</p>
       <RowFooter busy={busy} client={client} onToggleEnabled={actions.onToggleEnabled} />
+      <TerminalAccessSection busy={busy} client={client} onEnd={actions.onEndTerminal} onStart={actions.onStartTerminal} terminal={terminal} />
       <FailedChange message={failures.row} />
       <AdvancedPanel facts={connectionFacts(client, sources, mcpUrl, tunnel)} reveal="technical-mode" summary="Connection details" />
     </div> : null}
