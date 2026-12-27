@@ -170,15 +170,18 @@ class NetworkShares {
   // statfs on a mount whose server accepts TCP but never answers blocks in the kernel, so it
   // runs in a child process and is waited for only briefly; a check still stuck is not repeated.
   async space(target) {
-    if (!this.spaceChecks.has(target)) {
-      const check = this.execute('stat', ['-f', '-c', '%a %S %b', target], { timeoutMs: 60_000 })
+    const pending = this.spaceChecks.get(target);
+    if (pending?.stalled) return STALLED;
+    const check = pending || {
+      answer: this.execute('stat', ['-f', '-c', '%a %S %b', target], { timeoutMs: 60_000 })
         .then((answer) => parseSpace(answer?.stdout), () => null)
-        .finally(() => this.spaceChecks.delete(target));
-      this.spaceChecks.set(target, check);
-    }
+        .finally(() => this.spaceChecks.delete(target)),
+      stalled: false,
+    };
+    this.spaceChecks.set(target, check);
     let timer;
-    const late = new Promise((resolve) => { timer = setTimeout(() => resolve(STALLED), SPACE_TIMEOUT_MS); });
-    return Promise.race([this.spaceChecks.get(target), late]).finally(() => clearTimeout(timer));
+    const late = new Promise((resolve) => { timer = setTimeout(() => { check.stalled = true; resolve(STALLED); }, SPACE_TIMEOUT_MS); });
+    return Promise.race([check.answer, late]).finally(() => clearTimeout(timer));
   }
 
   records() {

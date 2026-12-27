@@ -127,8 +127,10 @@ test('a share that accepts connections but never answers is listed as stalled wi
   assert.ok(Date.now() - started < 10_000);
   assert.deepEqual([share.state, share.mountPath, share.availableBytes, share.holdsBackups], ['unreachable', null, null, false]);
   assert.match(share.reason, /^nas accepts connections but does not answer/u);
+  const restarted = Date.now();
   const again = (await nas.storage.drives()).find((drive) => drive.id === id);
   assert.equal(again.state, 'unreachable');
+  assert.ok(Date.now() - restarted < 1_000, 'a check already past its wait answers at once');
   assert.equal(nas.calls.filter(([file]) => file === 'stat').length, 1, 'a check still stuck in the kernel is not started again');
 });
 
