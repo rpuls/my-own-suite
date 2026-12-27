@@ -12,6 +12,7 @@ function fakeServices({ setup = {}, ...services } = {}) {
   return {
     addressService: { allowedHosts: () => new Set([HOST]), httpsRedirectFor: () => null },
     appUrls: { hostFor: () => null, publicUrlOf: () => ({}), publicUrls: () => () => ({}) },
+    appWork: { refuseDuringBackup: async () => {}, refuseWhileAppsBusy: () => {} },
     logger: { error() {}, info() {}, warn() {} },
     ...services,
     setup: { status: (token) => (token === OWNER_SESSION ? { owner: OWNER, status: 'signed-in' } : { owner: null, status: 'needs-login' }), ...setup },

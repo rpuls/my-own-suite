@@ -81,7 +81,7 @@ function catalogRoutes({ appPackages, appUrls, catalogService, externalSourceSer
   ];
 }
 
-function appUpdateRoutes({ appPackages, appUrls, homepageConfig, updateJobs }) {
+function appUpdateRoutes({ appPackages, appUrls, appWork, homepageConfig, updateJobs }) {
   return [
     {
       method: 'POST',
@@ -98,6 +98,7 @@ function appUpdateRoutes({ appPackages, appUrls, homepageConfig, updateJobs }) {
       bodyLimit: 4 * 1024,
       handler: async ({ body, params: [packageId], response }) => {
         const input = await body();
+        await appWork.refuseDuringBackup();
         jsonResponse(response, 202, { updateJob: updateJobs.begin(packageId, input) });
       },
     },
@@ -116,7 +117,7 @@ function appUpdateRoutes({ appPackages, appUrls, homepageConfig, updateJobs }) {
   ];
 }
 
-function packageRoutes({ aiConnections, appPackages, appUrls, homepageConfig, installJobs, oidcClients, setup, updateJobs }) {
+function packageRoutes({ aiConnections, appPackages, appUrls, appWork, homepageConfig, installJobs, oidcClients, setup, updateJobs }) {
   const runtimeUrls = (packageId) => ({ ...appUrls.publicUrlOf(packageId), publicUrlFor: appUrls.publicUrls() });
 
   return [
@@ -140,6 +141,7 @@ function packageRoutes({ aiConnections, appPackages, appUrls, homepageConfig, in
         const config = input.config || {};
         const password = typeof input.account?.password === 'string' ? input.account.password : undefined;
         const account = appPackages.checkInstallAccount(packageId, { config, password }) ? { password } : null;
+        await appWork.refuseDuringBackup();
         jsonResponse(response, 202, { installJob: installJobs.begin(packageId, { account, config, drive: typeof input.drive === 'string' ? input.drive : null, showOnHomepage: input.showOnHomepage === true }) });
       },
     },

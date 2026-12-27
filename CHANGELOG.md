@@ -56,6 +56,7 @@ Suite Manager shows these entries on its update screen, and `npm run release:che
 ### Fixed
 
 - **An update a restart or power cut stopped part-way can be finished.** The Updates screen used to say you were up to date while part of MOS still ran the old version. It now says the last update did not finish and offers Finish update, including for the update from 0.24. An update also waits while an app is being installed or changed, instead of cutting it off.
+- **A backup taken while an app updates can be restored.** Such a backup used to list the app version from before the update while holding the new one, and the restore then refused it. MOS now waits: installs and app updates start once a running backup or restore has finished, and **Back up now** starts once an app install, update or drive change has finished.
 - **Apps from added sources keep the drive you select during installation.** If the app needs a drive and none was selected, Suite Manager tells you before starting it.
 
 - **Raising what an AI assistant may do takes effect straight away.** An assistant, such as an app like Hermes, used to see newly allowed tools only after it restarted. MOS now tells every connected assistant that keeps a line open when its tools change, using the standard MCP notification.

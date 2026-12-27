@@ -18,7 +18,7 @@
 //   snapshotSqlite(databasePath, targetPath)  writeFile(path, content)
 //   restoreStateOwnership()               sourceInfo() -> { branch, commit, repoDir, version }
 //
-// `packages` = { inventory(), validatePayloads(stagedRoot, apps) }
+// `packages` = { inventory(stagedRoot?), validatePayloads(stagedRoot, apps) }
 // `apps`     = { installedInstances() -> [{ enabled, instanceId, packageId }], reconcile(log, progress) -> [{ displayName, packageId }] not started }
 // `homepage` = { rebuild(log) }: re-renders Homepage's projection and routes from
 //   the restored config, on the address this machine is on.
@@ -443,6 +443,8 @@ class BackupAgentCore {
       }
       const stateSnapshot = await this.engine.snapshotTree({ repository, sourceDir: stateStage, tags: { mosjob: started.id, mosrole: 'state' } });
       storedSnapshotIds.push(stateSnapshot.snapshotId);
+      // Read from what was stored: an app update landing between the first inventory and the copy changes it.
+      const storedApps = packages.inventory(stateStage);
 
       jobs.stage(jobFile, 'Storing app volumes');
       const storedVolumes = [];
@@ -482,7 +484,7 @@ class BackupAgentCore {
         },
         contents: {
           ambiguousVolumes: ambiguous,
-          apps: packageInventory,
+          apps: storedApps,
           stateRawBytes,
           stateSnapshot: { snapshotId: stateSnapshot.snapshotId, sourcePath: stateSnapshot.sourcePath },
           volumes: storedVolumes,

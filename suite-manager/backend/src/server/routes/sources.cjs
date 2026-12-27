@@ -3,7 +3,7 @@ const { fileResponse, jsonResponse } = require('../responses.cjs');
 
 const SOURCES = 'Sign in to manage app package sources.';
 
-function sourceRoutes({ appPackages, externalSourceService }) {
+function sourceRoutes({ appPackages, appWork, externalSourceService }) {
   return [
     {
       method: 'GET',
@@ -51,6 +51,7 @@ function sourceRoutes({ appPackages, externalSourceService }) {
       bodyLimit: 16 * 1024,
       handler: async ({ body, response }) => {
         const input = await body();
+        await appWork.refuseDuringBackup();
         jsonResponse(response, 201, await externalSourceService.installUrl(String(input.url || ''), {
           config: input.config,
           packageId: typeof input.packageId === 'string' && input.packageId ? input.packageId : null,

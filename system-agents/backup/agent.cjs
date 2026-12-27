@@ -473,21 +473,23 @@ function progress(file, count) {
     },
   });
 }
-function packageBackupInventory() {
-  const store = new SuiteManagerStore(stateDir);
+// `stagedRoot` reads a backup's staged copy of the state instead of the live one.
+function packageBackupInventory(stagedRoot = null) {
+  const store = new SuiteManagerStore(stagedRoot ? path.join(stagedRoot, 'var-lib-mos', 'suite-manager') : stateDir);
   try {
     return store.getAppInstances().map((instance) => {
-      readAppPackageManifest(instance.snapshotPath);
-      const manifest = verifySnapshotIdentity(instance.snapshotPath, { errorMessage: `Installed package snapshot is invalid for ${instance.packageId}.`, expectedDigest: instance.packageDigest, packageId: instance.packageId });
       const expected = path.join(stateRoot, 'app-packages', instance.id, 'installed');
       if (path.resolve(instance.snapshotPath) !== path.resolve(expected)) throw new Error(`Installed package snapshot path is invalid for ${instance.packageId}.`);
+      const snapshotPath = stagedRoot ? path.join(stagedRoot, 'var-lib-mos', 'app-packages', instance.id, 'installed') : instance.snapshotPath;
+      readAppPackageManifest(snapshotPath);
+      const manifest = verifySnapshotIdentity(snapshotPath, { errorMessage: `Installed package snapshot is invalid for ${instance.packageId}.`, expectedDigest: instance.packageDigest, packageId: instance.packageId });
       return {
         instanceId: instance.id,
         manifestDigest: instance.manifestDigest,
         packageDigest: instance.packageDigest,
         packageId: instance.packageId,
         packageVersion: instance.packageVersion,
-        payload: collectPackageFiles(instance.snapshotPath, { manifest }).map((file) => ({ bytes: file.size, path: file.relativePath, sha256: sha256(file.absolutePath) })),
+        payload: collectPackageFiles(snapshotPath, { manifest }).map((file) => ({ bytes: file.size, path: file.relativePath, sha256: sha256(file.absolutePath) })),
         source: { kind: instance.sourceKind, path: instance.sourcePath, repository: instance.sourceRepository, revision: instance.sourceRevision, trust: instance.sourceTrust },
       };
     });

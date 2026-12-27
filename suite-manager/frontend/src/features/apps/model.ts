@@ -226,6 +226,7 @@ export function statusFor(app: AppPackageSummary, { paused = false } = {}) {
   if (runtimeApplied(app) && app.starting) return { className: 'is-progress', label: awaitsCertificate(app) ? 'Waiting for certificate' : 'Starting', tone: 'info' };
   if (runtimeApplied(app)) return { className: 'is-ready', label: 'Running', tone: 'success' };
   if (installIncomplete(app)) return { className: 'is-attention', label: 'Install incomplete', tone: 'warning' };
+  if (app.unmetRequirements?.length) return { className: 'is-attention', label: 'Cannot install yet', tone: 'warning' };
   return { className: 'is-available', label: 'Available', tone: 'info' };
 }
 
@@ -309,7 +310,7 @@ function installStepTemplates(appName: string): InstallStep[] {
     { detail: 'Saving the app choice and generating any safe defaults.', id: 'prepare', label: 'Preparing app', status: 'pending' },
     { detail: 'Building and starting the app. Its first start can take a few minutes.', id: 'runtime', label: 'Starting app', reason: 'apps', status: 'pending' },
     { detail: `Setting up the username and password you chose inside ${appName}.`, id: 'account', label: 'Creating your user', reason: 'network', status: 'pending' },
-    { detail: `Waiting until ${appName}'s own page loads at its address, certificate included.`, id: 'address', label: `Checking ${appName} is ready`, reason: 'network', status: 'pending' },
+    { detail: `Waiting until ${appName}'s own page loads at its address.`, id: 'address', label: `Checking ${appName} is ready`, reason: 'network', status: 'pending' },
     { detail: 'Adding a clean shortcut to your private Homepage.', id: 'homepage', label: 'Adding Homepage shortcut', reason: 'network', status: 'pending' },
     { detail: `${appName} is installed.`, id: 'ready', label: 'Finished', status: 'pending' },
   ];

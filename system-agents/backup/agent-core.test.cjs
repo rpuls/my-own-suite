@@ -1299,3 +1299,26 @@ test('a restore point in a bucket is found through its archive, not through the 
   const { destination, pointId } = core.resolveBackup('object:0123456789ab/archive-0000beef#job-1');
   assert.deepEqual([destination.id, pointId, resolved], ['object:0123456789ab/archive-0000beef', 'job-1', ['object:0123456789ab/archive-0000beef']]);
 });
+
+test('a backup describes the app packages it stored, even when an app update lands between its first look and the copy', async () => {
+  const w = await world();
+  await w.installApp(STIRLING);
+  const core = w.core();
+  const looked = [];
+  const original = core.packages.inventory;
+  core.packages = {
+    ...core.packages,
+    inventory: (stagedRoot) => {
+      looked.push(stagedRoot || null);
+      return original().map((app) => ({ ...app, packageVersion: stagedRoot ? '1.2.0' : '1.0.0' }));
+    },
+  };
+
+  const backupJob = w.createJob('backup', { destinationId: w.driveId });
+  await core.backup(backupJob);
+
+  assert.equal(readJson(backupJob).status, 'succeeded');
+  assert.equal(looked[0], null);
+  assert.match(String(looked.at(-1)), /backup-stage-/u);
+  assert.deepEqual(restorePointManifest(backupJob).contents.apps.map((app) => app.packageVersion), ['1.2.0']);
+});

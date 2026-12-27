@@ -199,6 +199,8 @@ export function AppDetail({
   const updateDrive = useDriveChoice(updateStorage, Boolean(updateStorage));
   // An app reading a drive that did not open looks healthy everywhere else.
   const placedFolders = app.instance?.folders || [];
+  // The drive picker lives in the settings dialog, so a Finish install still missing its drive opens there.
+  const drivePending = app.storage?.required === true && Boolean(app.storage.folders.length) && !placedFolders.length;
   const { storage: serverStorage } = useStorage(placedFolders.length > 0);
   const driveNotice = placedFolders.length ? appDriveNotice(app, serverStorage?.find((item) => item.id === placedFolders[0]!.driveId), folderList(placedFolders)) : null;
   const ready = runtimeApplied(app);
@@ -396,7 +398,7 @@ export function AppDetail({
           {waitingForSignIn ? <button className="mos-btn mos-btn-primary" disabled={installing} onClick={() => setConfigOpen(true)} type="button">{installing ? <><Spinner reason="apps" />Setting up</> : 'Choose your sign-in'}</button> : updateWaiting ? <>
             <button className="mos-btn mos-btn-primary" disabled={comparisonLoading || updateRunning} onClick={() => void prepareUpdate()} type="button">{updateRunning ? <><Spinner reason="apps" />Updating</> : comparisonLoading ? <><Spinner />Checking update</> : 'Review update'}</button>
             {primaryDestination ? <a className="mos-btn mos-btn-secondary" href={url}>Open {app.name}</a> : null}
-          </> : ready && primaryDestination ? (app.starting ? <button className="mos-btn mos-btn-primary" disabled type="button">Open {app.name}</button> : <a className="mos-btn mos-btn-primary" href={url}>Open {app.name}</a>) : ready && isCompanionApp(app) && installedCompatiblePeers.length ? <button className="mos-btn mos-btn-primary" onClick={() => onSelect(installedCompatiblePeers[0]!)} type="button">View compatible app</button> : ready && isCompanionApp(app) ? <button className="mos-btn mos-btn-primary" disabled type="button">Install compatible app</button> : disabled ? <button className="mos-btn mos-btn-primary" disabled={installing} onClick={() => onLifecycle(app, 'enable')} type="button">{installing ? <><Spinner reason="apps" />Starting</> : 'Start'}</button> : incomplete ? <InstallButton disabled={installing} installing={installing} label="Finish install" onClick={() => onInstall(app, { showOnHomepage: resumeHomepage })} unmet={app.unmetRequirements} /> : <InstallButton disabled={!app.validation.valid || installing} installing={installing} onClick={() => setConfigOpen(true)} unmet={app.unmetRequirements} />}
+          </> : ready && primaryDestination ? (app.starting ? <button className="mos-btn mos-btn-primary" disabled type="button">Open {app.name}</button> : <a className="mos-btn mos-btn-primary" href={url}>Open {app.name}</a>) : ready && isCompanionApp(app) && installedCompatiblePeers.length ? <button className="mos-btn mos-btn-primary" onClick={() => onSelect(installedCompatiblePeers[0]!)} type="button">View compatible app</button> : ready && isCompanionApp(app) ? <button className="mos-btn mos-btn-primary" disabled type="button">Install compatible app</button> : disabled ? <button className="mos-btn mos-btn-primary" disabled={installing} onClick={() => onLifecycle(app, 'enable')} type="button">{installing ? <><Spinner reason="apps" />Starting</> : 'Start'}</button> : incomplete ? <InstallButton disabled={installing} installing={installing} label="Finish install" onClick={() => (drivePending ? setConfigOpen(true) : onInstall(app, { showOnHomepage: resumeHomepage }))} unmet={app.unmetRequirements} /> : <InstallButton disabled={!app.validation.valid || installing} installing={installing} onClick={() => setConfigOpen(true)} unmet={app.unmetRequirements} />}
           {ready && !waitingForSignIn && hasGuide(app) && !guideCompleted ? <button className="mos-btn mos-btn-secondary" disabled={guideUpdating} onClick={openGuide} type="button">{guideStatusLabel(app)}</button> : null}
           <span className="suite-app-action-spacer" />
           {maintenanceActions.length ? <ActionMenu ariaLabel="More app actions" disabled={installing || guideUpdating || updateRunning} items={maintenanceActions} /> : null}
@@ -416,6 +418,9 @@ export function AppDetail({
       </header>
 
       <div className="suite-app-detail-scroll">
+        {!ready && app.unmetRequirements.length ? <Notice title={`${app.name} cannot be installed yet`} variant="info">
+          <p>{app.unmetRequirements.map((item) => item.reason).join(' ')}</p>
+        </Notice> : null}
         {app.instance?.updateRecovery ? <Notice title="App update needs attention" variant="warning">
           <p>{app.instance.updateRecovery.state === 'retry-safe'
             ? 'The update stopped before changing the running app. Review the latest update and try again.'

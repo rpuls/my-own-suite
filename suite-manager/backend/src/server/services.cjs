@@ -21,6 +21,7 @@ const { createAppPublicUrls } = require('../address/app-public-urls.cjs');
 const { SuiteAddressService } = require('../address/suite-address-service.cjs');
 const { AppAgentClient } = require('../apps/app-agent-client.cjs');
 const { AppInstallJobs } = require('../apps/app-install-jobs.cjs');
+const { createAppWork } = require('../apps/app-work.cjs');
 const { DriveJobs } = require('../apps/drive-jobs.cjs');
 const { FilesService } = require('../storage/files-service.cjs');
 const { StorageService } = require('../storage/storage-service.cjs');
@@ -316,8 +317,10 @@ function createServices({
   });
   const busyApps = () => {
     const names = appPackages.appNames();
-    return [...new Set([...installJobs.running(), ...updateJobs.running(), ...driveJobs.running()])].map((id) => names.get(id)?.name || id);
+    const apps = [...new Set([...installJobs.running(), ...updateJobs.running()])].map((id) => names.get(id)?.name || id);
+    return driveJobs.running().length ? [...apps, 'a drive'] : apps;
   };
+  const appWork = createAppWork({ backupAgent, busyApps });
   const updates = new UpdateService({ agent: updateAgent, appPackages, backupAgent, busyApps, diagnosticsAgent });
   const attention = new AttentionService({ aiConnections, appPackages, backupAgent, chatGptTunnel, installJobs, storage, store: setup.store, updateJobs, updates });
 
@@ -331,6 +334,7 @@ function createServices({
     chatGptTunnel,
     appPackages,
     appUrls,
+    appWork,
     backupAgent,
     backupInventory,
     catalogService,

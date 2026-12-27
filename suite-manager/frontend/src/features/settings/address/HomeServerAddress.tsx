@@ -38,7 +38,10 @@ function EasyDoorCertificateDetails({ certificate }: { certificate: AddressStatu
   ]} output={certificate.log.join('\n')} reveal="technical-mode" summary="Certificate details" />;
 }
 
-const ADDRESS_INTRO = 'Where every app and your Homepage are published. MOS itself also keeps answering on the Easy Door and the name it was installed with, so you can always get back here.';
+function addressIntro(status: AddressStatus) {
+  const doors = status.easyDoorUrl ? 'the Easy Door and the name it was installed with' : 'the name it was installed with';
+  return `Where every app and your Homepage are published. MOS itself also keeps answering on ${doors}, so you can always get back here.`;
+}
 
 // A server on a home network: the certificate authority cannot reach it, so a
 // domain proves itself through Cloudflare DNS and the owner's own network has
@@ -104,7 +107,7 @@ export function HomeServerAddress({ status, suite }: { status: AddressStatus; su
       actions={applying ? null : <EditToggle editing={editing} label={address.kind === 'domain' ? 'Edit' : 'Use your own domain'} onToggle={() => { setEditing(!editing); setError(''); }} />}
       heading="h3"
       title="Suite address"
-    ><p>{ADDRESS_INTRO}</p></PanelHead>
+    ><p>{addressIntro(status)}</p></PanelHead>
     <AddressBand note={ADDRESS_KIND_SENTENCES[address.kind]} status={status} suite={suite} />
     {!applying && address.kind === 'easy-door' && !status.drifted?.addressMoved && status.easyDoorCertificate.state !== 'not-applicable' ? <EasyDoorLockBand certificate={status.easyDoorCertificate} /> : null}
     {outcome || notices.length || editing || contact !== 'ok' ? <PanelBody>
