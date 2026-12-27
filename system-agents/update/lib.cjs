@@ -394,6 +394,19 @@ function changesShippedCode(repoRoot, fromCommit, toCommit) {
 
 // The commit the last update finished applying. A checkout that moved past it without the
 // build and reconcile finishing is an update still owed, never "up to date" (AGENTS.md rule 7).
+// No release before 0.25 records the commit it applied, so a server coming from
+// one counts as unfinished when its latest update job failed after all.
+function latestJobFailed(paths) {
+  let latest = null;
+  for (const name of fs.readdirSync(paths.jobsDir, { withFileTypes: true }).filter((entry) => entry.isFile() && entry.name.endsWith('.json')).map((entry) => entry.name)) {
+    try {
+      const job = JSON.parse(fs.readFileSync(path.join(paths.jobsDir, name), 'utf8'));
+      if (!latest || Date.parse(job.updatedAt || 0) > Date.parse(latest.updatedAt || 0)) latest = job;
+    } catch {}
+  }
+  return latest?.status === 'failed';
+}
+
 function readAppliedCommit(paths) {
   try { return fs.readFileSync(paths.appliedCommitPath, 'utf8').trim() || null; } catch { return null; }
 }
@@ -420,7 +433,9 @@ async function collectStatus(paths = buildPaths(), { releaseLookup = fetchLatest
   }
 
   const appliedCommit = readAppliedCommit(paths);
-  const unfinished = Boolean(appliedCommit && track.currentCommit && appliedCommit !== track.currentCommit);
+  const unfinished = appliedCommit
+    ? Boolean(track.currentCommit && appliedCommit !== track.currentCommit)
+    : fs.existsSync(paths.jobsDir) && latestJobFailed(paths);
   const updateAvailable = checkFailure
     ? null
     : unfinished || (track.type === 'branch'

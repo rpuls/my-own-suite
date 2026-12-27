@@ -370,12 +370,20 @@ test('a checkout an update moved without finishing its build and reconcile is an
   }
 });
 
-test('a server no update has finished on yet is never told an update is owed', async () => {
+test('a server with no record of an applied commit owes an update only when its latest update job failed', async () => {
   const repo = makeRepo();
   const paths = buildPaths(repo, fs.mkdtempSync(path.join(os.tmpdir(), 'mos-update-state-')));
   process.env.MOS_UPDATE_SKIP_RELEASE_LOOKUP = '1';
   try {
     assert.equal((await collectStatus(paths)).unfinished, false);
+
+    write(path.join(paths.jobsDir, 'a.json'), JSON.stringify({ id: 'a', status: 'succeeded', updatedAt: '2026-12-01T10:00:00.000Z' }));
+    assert.equal((await collectStatus(paths)).unfinished, false);
+
+    write(path.join(paths.jobsDir, 'b.json'), JSON.stringify({ id: 'b', status: 'failed', updatedAt: '2026-12-27T03:21:00.000Z' }));
+    const owed = await collectStatus(paths);
+    assert.equal(owed.unfinished, true);
+    assert.equal(owed.updateAvailable, true);
   } finally {
     delete process.env.MOS_UPDATE_SKIP_RELEASE_LOOKUP;
   }

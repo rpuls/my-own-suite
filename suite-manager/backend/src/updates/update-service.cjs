@@ -182,6 +182,7 @@ function normalizeStatus(agentPayload, serviceAvailable, summary = null, hostPat
       type: track.type === 'branch' || track.type === 'stable' ? track.type : null,
     },
     trackConfigurationAvailable: capabilityAvailable(agentPayload?.capabilities, 'updates', 'configure-track'),
+    unfinished: updaterStatus.unfinished === true,
     updateAvailable: checkFailure ? null : updaterStatus.updateAvailable === true ? true : updaterStatus.updateAvailable === false ? false : null,
   };
 }

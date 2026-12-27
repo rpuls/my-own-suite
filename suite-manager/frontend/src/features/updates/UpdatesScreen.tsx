@@ -23,6 +23,8 @@ type UpdateStatus = {
   serviceAvailable: boolean;
   track: { currentBranch: string | null; currentCommit: string | null; label: string | null; ref: string | null; type: 'branch' | 'stable' | null };
   trackConfigurationAvailable: boolean;
+  // The checked-out code is newer than the last update that finished, after a restart or a failure part-way.
+  unfinished: boolean;
   updateAvailable: boolean | null;
 };
 
@@ -97,6 +99,7 @@ function summarize(status: UpdateStatus, updating: boolean): Summary {
   if (updating) return { icon: 'refresh', meta: 'Keep this page open. Suite Manager reloads by itself when MOS is back.', title: `Updating to ${target}` };
   if (!status.serviceAvailable) return { icon: 'update', meta: 'The update agent is not reachable from Suite Manager.', title: 'Updates are unavailable' };
   if (status.updateAvailable === null) return { icon: 'update', meta: checked, title: 'Could not check for updates' };
+  if (status.unfinished) return { icon: 'update', meta: `Part of MOS still runs the version before it. Finish the update to bring every part onto the same version · ${checked}`, title: 'The last update did not finish' };
   if (status.updateAvailable) {
     return branch
       ? { icon: 'download', meta: `Newest commit on ${status.track.ref || 'the branch'} · ${checked}`, title: 'A newer commit is available' }
@@ -332,7 +335,7 @@ export function UpdatesScreen() {
             <div className="suite-updates-actions">
               <div className="suite-updates-buttons">
                 {status.updateAvailable && !updating ? <button className="mos-btn mos-btn-primary" disabled={!status.managedApplyAvailable || Boolean(busy) || checking} onClick={() => void startUpdate()} type="button">
-                  {status.track.type === 'stable' && status.latestRelease.version ? `Update to ${status.latestRelease.version}` : 'Update now'}
+                  {status.unfinished ? 'Finish update' : status.track.type === 'stable' && status.latestRelease.version ? `Update to ${status.latestRelease.version}` : 'Update now'}
                 </button> : null}
                 <button className="mos-btn mos-btn-secondary" disabled={Boolean(busy) || running || checking} onClick={() => void checkAgain()} type="button">
                   {checking || busy === 'track' ? <><Spinner />Checking</> : <><Icon name="refresh" />Check again</>}
