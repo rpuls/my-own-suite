@@ -628,14 +628,18 @@ class SystemAppAdapter {
     }
   }
 
+  // An external package is installed as `x-<source>-<manifest id>`, which no
+  // snapshot records, so it is named only when a single snapshot fits.
   installedAppName(packageId) {
+    const sourced = [];
     for (const instance of fs.readdirSync(this.appPackageRoot, { withFileTypes: true }).filter((entry) => entry.isDirectory())) {
       try {
         const manifest = JSON.parse(fs.readFileSync(path.join(this.appPackageRoot, instance.name, 'installed', 'manifest.json'), 'utf8'));
         if (manifest.id === packageId || instance.name === packageId) return manifest.name;
+        if (new RegExp(`^x-[a-z0-9]+-${manifest.id}$`, 'u').test(packageId)) sourced.push(manifest.name);
       } catch {}
     }
-    return null;
+    return sourced.length === 1 ? sourced[0] : null;
   }
 
   // Only the services given folders carry the drive's label, so an app's other

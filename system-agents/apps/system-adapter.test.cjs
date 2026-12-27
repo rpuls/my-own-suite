@@ -2029,3 +2029,21 @@ test('uninstalling during a build stops the start before it creates any containe
   assert.equal(commands.filter((command) => command.startsWith('run ') || command.startsWith('network create')).length, 0);
   assert.deepEqual(adapter.startsInProgress(), {});
 });
+
+test('an app is named by its installed snapshot, an external one when a single snapshot fits its id', async () => {
+  const appPackageRoot = await tempDir();
+  const install = async (instanceId, manifest) => {
+    await fsp.mkdir(path.join(appPackageRoot, instanceId, 'installed'), { recursive: true });
+    await fsp.writeFile(path.join(appPackageRoot, instanceId, 'installed', 'manifest.json'), JSON.stringify(manifest));
+  };
+  await install('11111111-1111-4111-8111-111111111111', { id: 'memos', name: 'Memos' });
+  await install('22222222-2222-4222-8222-222222222222', { id: 'qa-writer', name: 'QA Writer' });
+  const adapter = new SystemAppAdapter({ appPackageRoot });
+
+  assert.equal(adapter.installedAppName('memos'), 'Memos');
+  assert.equal(adapter.installedAppName('x-2ad0be2c-qa-writer'), 'QA Writer');
+  assert.equal(adapter.installedAppName('x-2ad0be2c-writer'), null);
+
+  await install('33333333-3333-4333-8333-333333333333', { id: 'qa-writer', name: 'Another Writer' });
+  assert.equal(adapter.installedAppName('x-2ad0be2c-qa-writer'), null);
+});
