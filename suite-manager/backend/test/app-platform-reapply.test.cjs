@@ -221,6 +221,19 @@ test('an app that saves to a drive that can only be read is skipped, and a reade
   assert.match(result.apps.find((app) => app.packageId === 'radicale').reason, /can only be read right now/u);
 });
 
+test('an app whose folders are on a drive this server has never seen is held as paused, but not while the drives are unknown', async (t) => {
+  const { agent, service, store } = await twoApps(t);
+  const radicale = store.getAppInstanceByPackageId('radicale');
+  store.insertAppInstanceFolders(radicale.id, [{ driveId: 'restored-drive', name: 'Calendars' }], new Date().toISOString());
+
+  assert.match(await service.pausedDriveReason('radicale'), /^The drive this app keeps its files on is not connected to this server/u);
+  assert.equal(await service.pausedDriveReason('stirling-pdf'), null);
+  agent.drives = [{ apps: ['radicale'], name: 'Backup disk', state: 'ready' }];
+  assert.equal(await service.pausedDriveReason('radicale'), null);
+  agent.storageInventory = async () => { throw new Error('agent restarting'); };
+  assert.equal(await service.pausedDriveReason('radicale'), null);
+});
+
 test('the Updates screen reads the apps coming back from the update service', async (t) => {
   const apps = await twoApps(t);
   apps.agent.revision = NEW;

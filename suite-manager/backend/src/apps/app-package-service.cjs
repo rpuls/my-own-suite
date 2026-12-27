@@ -90,6 +90,8 @@ const OWNER_ENV_HEALTH_TIMEOUT_MS = 90_000;
 const OWNER_ENV_HEALTH_BACKOFF_MS = [2_000, 4_000, 8_000, 10_000];
 const DRIVE_FACTS_TTL_MS = 15_000;
 
+const DRIVE_NOT_CONNECTED = 'The drive this app keeps its files on is not connected to this server. Plug it in, or choose another drive in its Settings.';
+
 class AppPackageService {
   constructor({
     agent = null,
@@ -940,14 +942,22 @@ class AppPackageService {
 
   // Why the app cannot run now, when the drive its folders are on is unplugged or ejected.
   async pausedDriveReason(packageId) {
-    const drives = await this.storageDrives() || [];
+    const known = await this.storageDrives();
+    const drives = known || [];
     if (drives.some((drive) => drive.state === 'read-only' && (drive.writers || []).includes(packageId))) {
       return 'This app saves files to its drive, which can only be read right now, so it stays stopped. It starts by itself once the drive can be written again.';
     }
     const pausedOn = drives.find((drive) => (drive.apps || []).includes(packageId) && ['away', 'ejected'].includes(drive.state));
-    if (!pausedOn) return null;
+    if (!pausedOn) return known && this.foldersOnUnknownDrive(packageId, drives) ? DRIVE_NOT_CONNECTED : null;
     const drive = pausedOn.name || pausedOn.label || 'its drive';
     return `This app is paused while ${drive} is ${pausedOn.state === 'away' ? 'unplugged' : 'ejected'}. Plug it in and choose Use it again in Settings → Storage.`;
+  }
+
+  // A server restored from a backup may never have seen the drive the app's folders are on.
+  foldersOnUnknownDrive(packageId, drives) {
+    const instance = this.store.getAppInstanceByPackageId(packageId);
+    if (!instance || !this.store.getAppInstanceFolders(instance.id).length) return false;
+    return !drives.some((drive) => (drive.apps || []).includes(packageId));
   }
 
   async performRestartPackageRuntime(packageId, requestContext = {}) {
