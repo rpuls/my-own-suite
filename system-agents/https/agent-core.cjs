@@ -1,6 +1,7 @@
 const crypto = require('node:crypto');
 
-const { hostingTrack, renderMachineCaddyfile } = require('../../infrastructure/control-plane-runtime.cjs');
+const { bridgesHostCertificates, hostingTrack, renderMachineCaddyfile } = require('../../infrastructure/control-plane-runtime.cjs');
+const { storedCertificateNames } = require('../../shared/caddy-certificates.cjs');
 const { detectServerAddress, easyDoorBaseDomain, easyDoorId } = require('../../shared/easy-door.cjs');
 const { normalizeBaseDomain, validBaseDomain, validateHttpsInput } = require('../../shared/https-contract.cjs');
 const { SuiteAddressFile } = require('../../shared/suite-address.cjs');
@@ -47,6 +48,7 @@ function machineFacts() {
     frontDoor: process.env.MOS_FRONT_DOOR || 'ssh-bootstrap',
     liveAddress: detectServerAddress(),
     recorded: new SuiteAddressFile().readOrNull(),
+    storedCertificates: storedCertificateNames(),
     suiteManagerPort: suiteManagerPort(),
   };
 }
@@ -60,6 +62,7 @@ class HttpsAgentCore {
     this.adapter = adapter;
     this.facts = facts;
     this.queue = Promise.resolve();
+    this.applyPending = false;
   }
 
   // One Caddyfile, one writer at a time: an ensure landing in the middle of an
@@ -91,6 +94,15 @@ class HttpsAgentCore {
       const facts = this.facts();
       const changed = await this.adapter.ensureCaddyfile(renderMachineCaddyfile(facts));
       return { changed, easyDoorBase: easyDoorBaseOf(facts) };
+    });
+  }
+
+  // Lets go of the hosts' own certificates once the domain's wildcard is stored.
+  // Never between an apply and its commit, whose rendering the recorded address does not describe yet.
+  settleCertificates() {
+    return this.exclusive(async () => {
+      if (this.applyPending || !bridgesHostCertificates(await this.adapter.currentCaddyfile())) return { changed: false };
+      return { changed: await this.adapter.ensureCaddyfile(renderMachineCaddyfile(this.facts())) };
     });
   }
 
@@ -153,6 +165,7 @@ class HttpsAgentCore {
       await this.adapter.validateCandidate(cloudflareApiToken);
       await this.adapter.reload(cloudflareApiToken);
       await this.adapter.awaitCertificate(`home.${domain.baseDomain}`, cloudflareApiToken);
+      this.applyPending = true;
       return { rollbackId, status: 'applied' };
     } catch (caught) {
       const error = await this.restore(rollbackId, asAgentError(caught, 'Applying the HTTPS configuration'));
@@ -185,6 +198,7 @@ class HttpsAgentCore {
   commit(rollbackId) {
     return this.exclusive(async () => {
       await this.adapter.commitCheckpoint(rollbackId);
+      this.applyPending = false;
       await this.adapter.ensureCaddyfile(renderMachineCaddyfile(this.facts()));
       return { status: 'committed' };
     });
@@ -195,6 +209,7 @@ class HttpsAgentCore {
       await this.adapter.restoreCheckpoint(rollbackId);
       await this.adapter.reloadPrevious();
       await this.adapter.removeCheckpoint(rollbackId);
+      this.applyPending = false;
       return { status: 'rolled-back' };
     });
   }

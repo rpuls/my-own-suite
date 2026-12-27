@@ -347,3 +347,36 @@ test('a command line inside an apply step keeps the job on that step', () => {
   assert.equal(stageForLog('node scripts/reconcile-system.cjs'), null);
   assert.equal(stageForLog('Reconciling MOS host services and agents'), 'reconciling-system');
 });
+
+test('a checkout an update moved without finishing its build and reconcile is an update still owed', async () => {
+  const repo = makeRepo();
+  const stateRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'mos-update-state-'));
+  const paths = buildPaths(repo, stateRoot);
+  const applied = run(repo, ['rev-parse', 'HEAD']);
+  write(paths.appliedCommitPath, `${applied}\n`);
+  process.env.MOS_UPDATE_SKIP_RELEASE_LOOKUP = '1';
+  try {
+    assert.equal((await collectStatus(paths)).updateAvailable, false);
+
+    write(path.join(repo, 'next.txt'), 'checked out, never built');
+    run(repo, ['add', '.']);
+    run(repo, ['commit', '-m', 'next']);
+    run(repo, ['update-ref', 'refs/remotes/origin/staging', 'HEAD']);
+    const owed = await collectStatus(paths);
+    assert.equal(owed.updateAvailable, true);
+    assert.equal(owed.unfinished, true);
+  } finally {
+    delete process.env.MOS_UPDATE_SKIP_RELEASE_LOOKUP;
+  }
+});
+
+test('a server no update has finished on yet is never told an update is owed', async () => {
+  const repo = makeRepo();
+  const paths = buildPaths(repo, fs.mkdtempSync(path.join(os.tmpdir(), 'mos-update-state-')));
+  process.env.MOS_UPDATE_SKIP_RELEASE_LOOKUP = '1';
+  try {
+    assert.equal((await collectStatus(paths)).unfinished, false);
+  } finally {
+    delete process.env.MOS_UPDATE_SKIP_RELEASE_LOOKUP;
+  }
+});

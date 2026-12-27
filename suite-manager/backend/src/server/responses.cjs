@@ -41,6 +41,12 @@ function textResponse(response, statusCode, text) {
   response.end(text);
 }
 
+// For art a third party made: shown as an image, never run as a page on Suite Manager's origin.
+const UNTRUSTED_IMAGE_HEADERS = Object.freeze({
+  'Content-Security-Policy': "default-src 'none'; style-src 'unsafe-inline'; sandbox",
+  'X-Content-Type-Options': 'nosniff',
+});
+
 function fileResponse(response, filePath, headers = {}) {
   const extension = path.extname(filePath).toLowerCase();
   response.writeHead(200, {
@@ -81,6 +87,7 @@ function respondError(response, error, { logger, method, requestPath }) {
 }
 
 module.exports = {
+  UNTRUSTED_IMAGE_HEADERS,
   fileResponse,
   htmlResponse,
   jsonResponse,

@@ -10,7 +10,7 @@
 //   volumeMountpoint(name) -> path        createVolume(name, labels)
 //   removeVolume(name)                    listAppContainers({ runningOnly })
 //   stopContainer(name)  startContainer(name)  removeContainer(name)
-//   stopService(name)  startService(name)  reloadCaddy()
+//   stopService(name)  startService(name)  reloadCaddy()  endTerminalAccess()
 //   archiveTree(sourceDir, archivePath)   assertArchiveReadable(archivePath)
 //   copyTree(source, target, { excludeNames })  removeTree(target)
 //   availableBytes(dir) -> bytes|null     pathBytes(target) -> bytes|null
@@ -759,6 +759,8 @@ class BackupAgentCore {
       for (const container of await system.listAppContainers({ runningOnly: false })) await system.removeContainer(container);
       await system.stopService('mos-suite-manager.service');
       await system.stopService('mos-homepage.service');
+      // The grant names an assistant from the state this restore replaces.
+      await system.endTerminalAccess();
       runtimeStopped = true;
 
       this.advanceJournal('rescue');

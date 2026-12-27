@@ -71,11 +71,16 @@ class TerminalAccess {
     for (const clientId of new Set([before, after])) if (clientId) this.onChanged(clientId);
   }
 
+  // A grant for an assistant MOS no longer has is ended, since no row could offer to end it.
   async refresh() {
     let grant = null;
     try {
       grant = (await this.appAgent.request('GET', '/v1/terminal-access'))?.grant ?? null;
     } catch {}
+    if (grant?.clientId && !this.aiStore.clientById(grant.clientId)) {
+      await this.end().catch(() => {});
+      return;
+    }
     this.mirror(grant);
   }
 
@@ -85,6 +90,8 @@ class TerminalAccess {
     if (client.route === 'app') throw new TerminalAccessError('TERMINAL_APP_CLIENT', 'An assistant installed in your suite never gets terminal access.', 409);
     if (!client.enabled) throw new TerminalAccessError('TERMINAL_CLIENT_OFF', `Turn ${client.name} on first.`, 409);
     if (!Object.hasOwn(TERMINAL_DURATIONS, duration)) throw new TerminalAccessError('TERMINAL_DURATION_INVALID', 'Choose how long the access lasts.');
+    const held = this.current();
+    if (held && held.clientId !== clientId) throw new TerminalAccessError('TERMINAL_HELD_BY_OTHER', `Another assistant has terminal access right now. End it there to give it to ${client.name}.`, 409);
     const expiresAt = new Date(this.now().getTime() + TERMINAL_DURATIONS[duration] * 1_000).toISOString();
     const answer = await this.appAgent.request('POST', '/v1/terminal-access/start', { clientId, expiresAt });
     this.mirror(answer.grant);

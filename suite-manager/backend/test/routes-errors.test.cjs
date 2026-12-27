@@ -165,3 +165,16 @@ test('a malformed or oversized body is a client error, answered without a log li
     assert.deepEqual(lines.filter((line) => line.event === 'request-failed'), []);
   });
 });
+
+test('a JSON body that is not an object is refused before any handler reads it', async () => {
+  const { lines, logger } = capturedLogger();
+
+  await withRoutes({ logger }, async (call) => {
+    for (const body of ['null', '"hello"', '12345', '[]']) {
+      const response = await call('POST', '/setup/owner', { body, signedIn: false });
+      assert.equal(response.status, 400, body);
+      assert.equal(response.json().code, 'REQUEST_BODY_INVALID');
+    }
+    assert.deepEqual(lines.filter((line) => line.event === 'request-failed'), []);
+  });
+});

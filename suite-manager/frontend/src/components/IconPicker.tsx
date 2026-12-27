@@ -155,7 +155,7 @@ export function IconPicker({ helperText, label, onChange, search, value }: {
         >
           <IconArt onFail={() => setArtFailed(true)} src={option.src} />
           <span className="mos-icon-picker-name">{option.name}{' '}<small>{option.id}</small></span>
-        </li>) : <li className="mos-icon-picker-empty" role="presentation">{searchFailed ? 'No icon list to search.' : 'No icon matches. Any name or image path you type is still used.'}</li>}
+        </li>) : <li className="mos-icon-picker-empty" role="presentation">{searchFailed ? 'No icon list to search.' : 'No icon matches, so this name shows no icon. An image address, or a name starting with mdi- or si-, is used as you type it.'}</li>}
       </ul>,
       document.body,
     ) : null}

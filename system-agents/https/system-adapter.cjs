@@ -169,6 +169,10 @@ class SystemHttpsAdapter {
   // previous file back if Caddy will not reload with it. `adapt` checks the
   // syntax without provisioning the Cloudflare module, which needs the token;
   // the reload is what proves the rest.
+  async currentCaddyfile() {
+    return fs.existsSync(this.caddyfilePath) ? fsp.readFile(this.caddyfilePath, 'utf8') : null;
+  }
+
   async ensureCaddyfile(caddyfile) {
     const current = fs.existsSync(this.caddyfilePath) ? await fsp.readFile(this.caddyfilePath, 'utf8') : null;
     if (current === caddyfile) return false;

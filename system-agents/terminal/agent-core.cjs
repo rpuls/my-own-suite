@@ -12,6 +12,11 @@ const COMMAND_ENV = Object.freeze({
   TERM: 'dumb',
 });
 
+// The unit runs with group mos-agent and umask 0007 only so Suite Manager can reach its socket;
+// a command is root's own, so the files it makes are root:root and readable as usual.
+const ROOT_GID = 0;
+const ROOT_UMASK = 'umask 022';
+
 function refusal(message) {
   return new CodedError('TERMINAL_REQUEST_INVALID', message, { statusCode: 400 });
 }
@@ -54,7 +59,7 @@ class TerminalAgentCore {
     if (this.msLeft() === 0) throw new CodedError('TERMINAL_ACCESS_ENDED', 'Terminal access has ended.', { statusCode: 403 });
     this.log(`[mos-terminal-agent] ${this.clientId} ran ${JSON.stringify(command)}`);
     try {
-      const { output } = await this.run('/bin/bash', ['-c', command], { cwd: '/root', env: COMMAND_ENV, fullOutput: true, timeoutMs: timeoutSeconds * 1_000 });
+      const { output } = await this.run('/bin/bash', ['-c', `${ROOT_UMASK}\n${command}`], { cwd: '/root', env: COMMAND_ENV, fullOutput: true, gid: ROOT_GID, timeoutMs: timeoutSeconds * 1_000 });
       return { exitCode: 0, output, signal: null, timedOut: false };
     } catch (error) {
       if (!(error instanceof CommandFailure)) throw error;

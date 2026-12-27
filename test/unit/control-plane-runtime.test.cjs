@@ -16,6 +16,7 @@ const {
   renderUnavailablePage,
   renderUnavailablePageScript,
   renderHomepageSystemdUnit,
+  bridgesHostCertificates,
   renderMachineCaddyfile,
 } = require('../../infrastructure/control-plane-runtime.cjs');
 
@@ -131,6 +132,19 @@ test('a home server on a domain orders one wildcard for the whole domain and ser
   assert.deepEqual(applying.match(/tls_automate_names .*/gu), ['tls_automate_names *.new.example']);
   const reapplying = renderMachineCaddyfile({ ...facts, domain: { acmeEmail: 'owner@example.com', baseDomain: 'example.com' }, recorded: { baseDomain: 'example.com', kind: 'domain' } });
   assert.doesNotMatch(reapplying, /redir https:\/\/\{labels/u, 'a domain applied again redirects nothing to itself');
+});
+
+test('until the domain wildcard is stored, the hosts already holding a certificate stay automated beside it', () => {
+  const facts = { bootstrapHost: 'home.mos.home', easyDoorId: 'kqmzrt', frontDoor: 'usb-autoinstall', liveAddress: '192.168.1.9', recorded: { acmeEmail: 'owner@example.com', baseDomain: 'example.com', host: 'home.example.com', kind: 'domain', scheme: 'https' }, suiteManagerPort: '3100' };
+  const stored = ['home.example.com', 'memos.example.com', 'a.b.example.com', 'home.other.example', '*.1-9-kqmzrt.local.myownsuite.org'];
+
+  const bridging = renderMachineCaddyfile({ ...facts, storedCertificates: stored });
+  assert.deepEqual(bridging.match(/tls_automate_names .*/gu), ['tls_automate_names *.example.com home.example.com memos.example.com']);
+  assert.equal(bridgesHostCertificates(bridging), true);
+
+  const settled = renderMachineCaddyfile({ ...facts, storedCertificates: [...stored, '*.example.com'] });
+  assert.deepEqual(settled.match(/tls_automate_names .*/gu), ['tls_automate_names *.example.com']);
+  assert.equal(bridgesHostCertificates(settled), false);
 });
 
 test('the Easy Door and a public server on a domain order no domain wildcard', () => {

@@ -576,3 +576,31 @@ test("an app's own assistant never gets terminal access, and removing an assista
   await h.terminal.clientGone(client.id);
   assert.equal(h.terminal.current(), null);
 });
+
+test('a second assistant cannot take terminal access while another holds it', async (t) => {
+  const h = await harness();
+  t.after(h.close);
+  const first = h.newClient('Claude Code');
+  const second = h.newClient('Another');
+  await h.terminal.grant(first.client.id, '1h');
+  await assert.rejects(h.terminal.grant(second.client.id, '1h'), { code: 'TERMINAL_HELD_BY_OTHER', statusCode: 409 });
+  assert.equal(h.terminal.current().clientId, first.client.id);
+  await h.terminal.grant(first.client.id, '24h');
+});
+
+test('a grant the host still holds for an assistant MOS no longer has is ended, not shown', async (t) => {
+  const h = await harness();
+  t.after(h.close);
+  const stops = [];
+  h.terminal.appAgent = {
+    request: async (method, agentPath) => {
+      if (agentPath === '/v1/terminal-access/stop') { stops.push(agentPath); return { grant: null }; }
+      return { grant: { clientId: '9e0c3a0e-0000-4000-8000-000000000000', expiresAt: '2099-01-01T00:00:00.000Z' } };
+    },
+  };
+
+  await h.terminal.refresh();
+
+  assert.equal(h.terminal.current(), null);
+  assert.equal(stops.length, 1);
+});

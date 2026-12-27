@@ -48,6 +48,7 @@ function buildPaths(repoRoot = repoRootFrom(process.cwd()), stateRoot = process.
   const updateStateDir = process.env.MOS_UPDATE_AGENT_STATE_DIR || path.join(stateRoot, 'update-agent');
   return {
     changelogPath: path.join(repoRoot, 'CHANGELOG.md'),
+    appliedCommitPath: path.join(updateStateDir, 'applied-commit'),
     configPath: path.join(updateStateDir, 'config.json'),
     currentJobPath: path.join(updateStateDir, 'current-job.json'),
     jobsDir: path.join(updateStateDir, 'jobs'),
@@ -391,6 +392,12 @@ function changesShippedCode(repoRoot, fromCommit, toCommit) {
   return diff.value.split('\n').filter(Boolean).some((file) => !UNSHIPPED_PATHS.some((pattern) => pattern.test(file)));
 }
 
+// The commit the last update finished applying. A checkout that moved past it without the
+// build and reconcile finishing is an update still owed, never "up to date" (AGENTS.md rule 7).
+function readAppliedCommit(paths) {
+  try { return fs.readFileSync(paths.appliedCommitPath, 'utf8').trim() || null; } catch { return null; }
+}
+
 async function collectStatus(paths = buildPaths(), { releaseLookup = fetchLatestRelease, retryDelaysMs } = {}) {
   ensurePrerequisites(paths);
   const track = resolveTrack(paths);
@@ -412,13 +419,16 @@ async function collectStatus(paths = buildPaths(), { releaseLookup = fetchLatest
     }
   }
 
+  const appliedCommit = readAppliedCommit(paths);
+  const unfinished = Boolean(appliedCommit && track.currentCommit && appliedCommit !== track.currentCommit);
   const updateAvailable = checkFailure
     ? null
-    : track.type === 'branch'
+    : unfinished || (track.type === 'branch'
       ? Boolean(track.currentCommit && latestRevision && track.currentCommit !== latestRevision && changesShippedCode(paths.repoRoot, track.currentCommit, latestRevision))
-      : Boolean(latestRelease?.version && latestRelease.version !== installedVersion);
+      : Boolean(latestRelease?.version && latestRelease.version !== installedVersion));
   if (updateAvailable && track.type === 'stable') await fetchReleaseTag(paths, latestRelease.version);
   const status = {
+    unfinished,
     checkFailure: checkFailure ? { at: now(), ...checkFailure } : null,
     checkedAt: now(),
     changeSummary: buildChangeSummary(paths, { installedVersion, latestRelease, latestRevision, track, updateAvailable }),
@@ -501,6 +511,8 @@ async function runApply(paths, { log = () => {}, releaseLookup } = {}) {
   await runNpm(paths, ['run', 'build:client'], log);
   log('Reconciling MOS host services and agents');
   await runNode(paths, path.join('scripts', 'reconcile-system.cjs'), [], log);
+  fs.mkdirSync(path.dirname(paths.appliedCommitPath), { recursive: true });
+  fs.writeFileSync(paths.appliedCommitPath, `${currentGitState(paths.repoRoot).commit}\n`);
   log('Managed core update completed; installed app runtimes remain bound to their package snapshots');
   return collectStatus(paths, { releaseLookup });
 }

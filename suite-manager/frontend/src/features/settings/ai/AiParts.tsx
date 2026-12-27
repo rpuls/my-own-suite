@@ -243,7 +243,7 @@ export function ClientItem({ actions, busy, changed, client, expanded, failures,
   return <PanelItem flush quiet={!client.enabled}>
     <DisclosureRow aside={rowPills(client, sources, tunnel, mcpUrl, terminal)} expanded={expanded} lead={<AssistantAvatar assistant={client} />} onToggle={onToggle} trailing={menu}>
       <strong>{client.name}</strong>
-      <span className="suite-meta">{clientMeta(client, sources, tunnel)}</span>
+      <span className="suite-meta">{clientMeta(client, sources, tunnel, hasTerminalAccess(terminal, client))}</span>
       {oldAddress ? <span className="suite-meta">{oldAddressHelp(client)}</span> : null}
     </DisclosureRow>
     {expanded ? <div className="suite-ai-grants">

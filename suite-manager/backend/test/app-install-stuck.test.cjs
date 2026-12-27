@@ -71,7 +71,7 @@ async function stuckApp({ deadlineMs = 60_000, failures = Infinity } = {}) {
     start: async () => { await adapter.applyAppService(request); progress.runtimeApplied = true; },
     waitForAddress: async () => READY,
   });
-  const page = (jobs) => jobs.view('stuck', { runtimeApplied: progress.runtimeApplied, start: adapter.startsInProgress().stuck || null });
+  const page = (jobs) => jobs.view('stuck', { adoptable: !progress.runtimeApplied, start: adapter.startsInProgress().stuck || null });
   const cleanup = async () => { await health.close(); await fsp.rm(root, { force: true, recursive: true }); };
   return { adapter, cleanup, docker, health, page, suiteManager };
 }

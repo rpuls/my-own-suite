@@ -449,6 +449,7 @@ export type AccountRules = { maxBytes: number | null; minLength: number; usernam
 // The same checks the server makes before anything is built, so a refusal shows while typing.
 export function accountProblem(rules: AccountRules, { password, username }: { password: string; username: string }) {
   if (rules.usernameField && !username.trim()) return { field: 'username', message: 'Choose a sign-in name.' };
+  if (rules.usernameField && username !== username.trim()) return { field: 'username', message: 'Type the sign-in name without spaces before or after it.' };
   if (rules.usernameField && rules.usernamePattern && username && !new RegExp(`^(?:${rules.usernamePattern})$`, 'u').test(username)) {
     return { field: 'username', message: 'This app does not accept that sign-in name.' };
   }

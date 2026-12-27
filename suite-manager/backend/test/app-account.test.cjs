@@ -116,6 +116,7 @@ test('the password reaches only the claim: no config row, no projection, no secr
 
   assert.throws(() => h.service.checkInstallAccount('paperless-ngx', { config: { adminUsername: 'owner' }, password: 'short' }), { code: 'APP_ACCOUNT_INPUT_INVALID' });
   assert.throws(() => h.service.checkInstallAccount('paperless-ngx', { config: { adminUsername: 'not allowed!' }, password: PASSWORD }), { code: 'APP_ACCOUNT_INPUT_INVALID' });
+  assert.throws(() => h.service.checkInstallAccount('paperless-ngx', { config: { adminUsername: '  owner  ' }, password: PASSWORD }), { code: 'APP_ACCOUNT_INPUT_INVALID', message: /without spaces/u });
   assert.ok(h.service.checkInstallAccount('paperless-ngx', { config: { adminUsername: 'owner' }, password: PASSWORD }));
 
   await h.service.installPackage('paperless-ngx', { config: { adminUsername: 'owner' } });

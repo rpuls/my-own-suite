@@ -275,3 +275,14 @@ test("at start, an app tile still on the name MOS gave it gets the package's own
   await changed.homepage.serveIconsFromSuite({ appTileIcons: [{ from: 'jellyfin', id: APP_ID, to: ownIcon }] });
   assert.equal(iconOf(changed.agent.files['services.template.yaml'], 'Jellyfin'), '/suite-manager/api/customize/icons/plex');
 });
+
+test("going back to a dashboard from before icons came from the suite gives app tiles the package's own icon", async () => {
+  const ownIcon = '/suite-manager/api/apps/packages/jellyfin/icon';
+  const { agent, homepage, store } = service({ 'services.template.yaml': services.replace('/suite-manager/api/customize/icons/jellyfin', 'jellyfin') });
+  await homepage.changeDashboard({ actor: 'You', operations: [{ op: 'move', tile: 'Docs', to: 'Home' }] });
+  homepage.appTileIcons = () => [{ from: 'jellyfin', id: APP_ID, to: ownIcon }];
+
+  await homepage.restore(store.rows[0].id);
+
+  assert.equal(iconOf(agent.files['services.template.yaml'], 'Jellyfin'), ownIcon);
+});

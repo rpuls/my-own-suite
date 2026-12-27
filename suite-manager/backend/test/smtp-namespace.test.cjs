@@ -154,3 +154,23 @@ test('readStoredRelay reports unconfigured, then the relay with its password rea
   assert.equal(result.relay.allowInvalidCert, true);
   assert.deepEqual(reads, ['/secrets/_settings/smtp-password.secret']);
 });
+
+test('a value the owner typed reaches the app verbatim, even when it reads like a template', () => {
+  const typed = 'Cal ${config.adminUsername} ${secret.aiKey} ${smtp.password} $(id)';
+  const configRows = [
+    { key: 'adminUsername', value: 'owner' },
+    { key: 'calendarName', value: typed },
+    { key: 'aiKey', rawValue: 'generated-ai-key', secret: true },
+  ];
+  const manifest = {
+    health: { type: 'http', url: 'http://app:5232/' },
+    id: 'example-cal',
+    resources: { services: { app: { dockerfile: 'Dockerfile', env: { CALENDAR: '${config.calendarName}', USER: '${config.adminUsername}' }, internalPort: 5232 } } },
+    routes: [{ host: 'cal', service: 'app' }],
+  };
+  const stored = renderDryRunProjections(manifest, configRows).find((projection) => projection.kind === 'compose').content;
+  const runtime = materializeRuntimeCompose(stored, configRows, [], { smtp: smtpTemplateValues(relay) });
+
+  assert.deepEqual(runtime.services[0].environment, { CALENDAR: typed, USER: 'owner' });
+  assert.equal(resolveConfigTemplate('${config.calendarName}!', configRows, { includeSecrets: true }), `${typed}!`);
+});

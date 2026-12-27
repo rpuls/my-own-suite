@@ -556,6 +556,7 @@ class SystemAppAdapter {
     this.pausedPages = pausedPages || new PausedPages({ appNameOf: (packageId) => this.installedAppName(packageId), routesPath });
     this.reopening = Promise.resolve();
     this.starting = new Map();
+    this.readOnlyHeld = new Map();
     this.storage = storage || new AppStorage({
       registryPath: path.join(path.dirname(appPackageRoot), STORAGE_REGISTRY_FILENAME),
       execute: this.execute,
@@ -606,6 +607,7 @@ class SystemAppAdapter {
       await this.syncPausedPages();
       throw error;
     }
+    this.readOnlyHeld.delete(driveId);
     if (!this.storage.isRemembered(driveId)) return { attached: true, restarted: 0 };
     const held = readOnly ? await this.driveContainers(driveId, { writers: true }) : [];
     const containers = (await this.driveContainers(driveId)).filter((id) => !held.includes(id));
@@ -638,9 +640,10 @@ class SystemAppAdapter {
 
   // Only the services given folders carry the drive's label, so an app's other
   // containers keep running while its drive is away. A writer's label says `write`.
-  async driveContainers(driveId, { writers = false } = {}) {
+  async driveContainers(driveId, { running = false, writers = false } = {}) {
     const label = `${STORAGE_DRIVE_LABEL}.${driveId}${writers ? '=write' : ''}`;
-    const output = await this.executeCapture(this.dockerBinary, ['ps', '--all', '--quiet', '--filter', `label=${label}`], { timeoutMs: 30_000 });
+    const filters = running ? ['--filter', 'status=running'] : ['--all'];
+    const output = await this.executeCapture(this.dockerBinary, ['ps', ...filters, '--quiet', '--filter', `label=${label}`], { timeoutMs: 30_000 });
     return String(output || '').split(/\s+/u).filter(Boolean);
   }
 
@@ -691,6 +694,28 @@ class SystemAppAdapter {
       }
     } finally {
       this.reconnecting = false;
+    }
+  }
+
+  // The kernel turns a drive read-only after an I/O error without any event, so a
+  // minute check stops the apps saving to it and starts them once it is writable.
+  async holdReadOnlyWriters() {
+    for (const drive of await this.storage.drives()) {
+      const held = this.readOnlyHeld.get(drive.id) || [];
+      if (drive.state === 'read-only') {
+        const running = await this.driveContainers(drive.id, { running: true, writers: true });
+        if (!running.length) continue;
+        await this.execute(this.dockerBinary, ['stop', ...running], { timeoutMs: 180_000 });
+        this.readOnlyHeld.set(drive.id, [...new Set([...held, ...running])]);
+        await this.logDriveEvent(`drive ${drive.id} turned read-only; stopped ${running.length} container(s) that save to it`);
+      } else if (held.length) {
+        this.readOnlyHeld.delete(drive.id);
+        if (drive.state !== 'ready') continue;
+        await this.execute(this.dockerBinary, ['start', ...held], { timeoutMs: 180_000 }).then(
+          () => this.logDriveEvent(`drive ${drive.id} can be written again; started ${held.length} container(s)`),
+          (error) => this.logDriveEvent(`drive ${drive.id} can be written again; not every app started: ${error.message}`),
+        );
+      }
     }
   }
 
@@ -1441,6 +1466,7 @@ class SystemAppAdapter {
       activity = STAGE_ACTIVITY.storage;
       const mounts = await this.containerMountArgs(packageId, services);
 
+      if (progress.controller.signal.aborted) throw new AppApplyError('cancelled', ['Stopped before starting the app, because it is being uninstalled.']);
       stage = 'run';
       activity = STAGE_ACTIVITY.run;
       progress.enter('start');
@@ -1742,6 +1768,12 @@ class SystemAppAdapter {
   }
 
   async removeAppService({ installedSourceRevision, instanceId, packageId }) {
+    // A start still running would otherwise create the app again around the removal.
+    const start = this.starting.get(packageId);
+    if (start) {
+      start.controller.abort();
+      await start.settled;
+    }
     const routeSnapshot = `${this.routesPath}.before-${process.pid}`;
     let routesChanged = false;
     let activity = STAGE_ACTIVITY.remove;

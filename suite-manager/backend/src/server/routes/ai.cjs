@@ -60,7 +60,10 @@ function aiRoutes({ aiConnections, chatGptTunnel, setup, terminalAccess }) {
       signIn: SIGN_IN,
       bodyLimit: 4 * 1024,
       handler: async ({ body, params: [clientId], response }) => {
-        await aiConnections.updateClient(clientId, await body());
+        const input = await body();
+        await aiConnections.updateClient(clientId, input);
+        // An assistant turned off loses terminal access, so turning it on again never restores root without the password.
+        if (input?.enabled === false) await terminalAccess.clientGone(clientId);
         await answerStatus(response);
       },
     },
@@ -93,6 +96,10 @@ function aiRoutes({ aiConnections, chatGptTunnel, setup, terminalAccess }) {
       bodyLimit: 4 * 1024,
       handler: async ({ body, params: [clientId], response }) => {
         const input = await body();
+        if (!setup.preferences().technicalControls) {
+          jsonResponse(response, 409, { code: 'TERMINAL_NEEDS_DEVELOPER_MODE', error: 'Turn on Developer mode in Settings to give an assistant terminal access.' });
+          return;
+        }
         if (!await ownerConfirmed(setup, input, response)) return;
         await terminalAccess.grant(clientId, input?.duration);
         await answerStatus(response);

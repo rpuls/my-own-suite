@@ -182,21 +182,17 @@ function configValueMap(configRows, { includeSecrets = false } = {}) {
 // `ai` is the AI service the owner chose for this app, resolved the same way.
 // `integration` holds what the app's connections hand it, read from each provider
 // as it is now, so a provider that is gone simply hands nothing.
+const TEMPLATE_REFERENCE = /\$\{(ai|app|config|integration|mcp|oidc|ownerEnv|secret|smtp)\.([A-Za-z_][A-Za-z0-9_]*)\}/gu;
+
 function resolveConfigTemplate(value, configRows, { ai = null, app = {}, includeSecrets = false, integration = null, mcp = null, oidc = null, ownerEnv = null, smtp = null } = {}) {
   if (typeof value !== 'string') return value;
   const values = configValueMap(configRows, { includeSecrets });
-  return value
-    .replace(/\$\{app\.publicUrl\}/gu, () => (typeof app.publicUrl === 'string' ? app.publicUrl : '${app.publicUrl}'))
-    .replace(/\$\{app\.host\}/gu, () => (typeof app.host === 'string' ? app.host : '${app.host}'))
-    .replace(/\$\{app\.scheme\}/gu, () => (typeof app.scheme === 'string' ? app.scheme : '${app.scheme}'))
-    .replace(/\$\{config\.([a-z][A-Za-z0-9]*)\}/gu, (match, key) => (values.has(key) ? String(values.get(key)) : match))
-    .replace(/\$\{secret\.([a-z][A-Za-z0-9]*)\}/gu, (match, key) => (values.has(key) ? String(values.get(key)) : match))
-    .replace(/\$\{smtp\.([a-z][A-Za-z0-9]*)\}/gu, (match, key) => (smtp?.has(key) ? String(smtp.get(key)) : match))
-    .replace(/\$\{ai\.([a-z][A-Za-z0-9]*)\}/gu, (match, key) => (ai?.has(key) ? String(ai.get(key)) : match))
-    .replace(/\$\{oidc\.([a-z][A-Za-z0-9]*)\}/gu, (match, key) => (oidc?.has(key) ? String(oidc.get(key)) : match))
-    .replace(/\$\{mcp\.([a-z][A-Za-z0-9]*)\}/gu, (match, key) => (mcp?.has(key) ? String(mcp.get(key)) : match))
-    .replace(/\$\{integration\.([a-z][A-Za-z0-9]*)\}/gu, (match, key) => (integration?.has(key) ? String(integration.get(key)) : match))
-    .replace(/\$\{ownerEnv\.([A-Za-z_][A-Za-z0-9_]*)\}/gu, (match, name) => (ownerEnv?.has(name) ? String(ownerEnv.get(name)) : match));
+  const appValues = new Map(Object.entries(app).filter(([, field]) => typeof field === 'string'));
+  // The store-time render keeps a value that itself reads like a template as its
+  // reference, so the materialize render inserts it verbatim instead of re-reading it.
+  const config = new Map([...values].filter(([, field]) => includeSecrets || !String(field).includes('${')));
+  const namespaces = { ai, app: appValues, config, integration, mcp, oidc, ownerEnv, secret: values, smtp };
+  return value.replace(TEMPLATE_REFERENCE, (match, namespace, key) => (namespaces[namespace]?.has(key) ? String(namespaces[namespace].get(key)) : match));
 }
 
 // When a relay is present but unconfigured, an env var that references ${smtp.*}
@@ -833,13 +829,13 @@ function renderInstanceProjections(manifest, configRows = [], { folders = [], in
 }
 
 // A rendered projection with what the host was last told about it. Only an
-// applied digest equal to the rendered one counts as applied: anything else is
-// a projection the running code has rendered and nobody has applied yet.
-function withAppliedIdentity(projection, applied, fallbackUpdatedAt) {
-  const current = applied?.digest === projection.digest;
+// applied digest equal to the rendered one counts as applied, except for one an
+// earlier platform applied: its containers run, and the platform re-apply brings it over.
+function withAppliedIdentity(projection, applied, fallbackUpdatedAt, platformRevision = null) {
+  const current = applied?.digest === projection.digest || Boolean(applied?.digest && applied.platformRevision !== platformRevision);
   return {
     ...projection,
-    appliedDigest: current ? applied.digest : null,
+    appliedDigest: current ? projection.digest : null,
     status: current ? applied.status : 'rendered',
     updatedAt: applied?.updatedAt ?? fallbackUpdatedAt,
   };

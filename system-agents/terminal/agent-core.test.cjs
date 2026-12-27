@@ -20,12 +20,13 @@ function harness({ expiresAt = '2026-12-23T13:00:00.000Z', run } = {}) {
   return { calls, core, logged };
 }
 
-test('a command runs in bash as given, and the journal records the command but not its output', async () => {
+test('a command runs in bash as given, as root\'s own group with the usual umask, and the journal records the command but not its output', async () => {
   const h = harness();
   const answer = await h.core.runCommand({ command: 'echo hello', timeoutSeconds: 5 });
   assert.deepEqual(answer, { exitCode: 0, output: 'printed-by-the-command\n', signal: null, timedOut: false });
   assert.equal(h.calls[0].file, '/bin/bash');
-  assert.deepEqual(h.calls[0].args, ['-c', 'echo hello']);
+  assert.deepEqual(h.calls[0].args, ['-c', 'umask 022\necho hello']);
+  assert.equal(h.calls[0].options.gid, 0, 'never the unit\'s mos-agent group, which Suite Manager\'s user is in');
   assert.equal(h.calls[0].options.timeoutMs, 5_000);
   assert.equal(h.calls[0].options.fullOutput, true);
   assert.equal(h.logged.length, 1);

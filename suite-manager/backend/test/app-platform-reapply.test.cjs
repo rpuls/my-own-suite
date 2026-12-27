@@ -181,13 +181,13 @@ test('a link between apps that cannot be put back keeps every app\'s own result,
   const service = restartedOn(apps, NEW);
   const radicale = store.getAppInstanceByPackageId('radicale');
   store.getAppIntegrations = () => [{ consumerInstanceId: radicale.id, id: 'link-1', providerInstanceId: 'gone', status: 'connected' }];
-  service.reapplyIntegrationRelationship = async () => { throw new Error('provider missing'); };
+  service.reapplyIntegrationRelationship = async () => ({ relationshipId: 'link-1', status: 'failed' });
 
   const result = await service.reapplyPlatformRuntimes({ ...requestContext, homepageService });
 
   assert.equal(result.status, 'partial');
   assert.deepEqual(result.apps.map(({ packageId, state }) => [packageId, state]), [['radicale', 'done'], ['stirling-pdf', 'done']]);
-  assert.match(result.reason, /integration link-1: provider missing/u);
+  assert.match(result.reason, /Radicale and an app could not be connected again/u);
   assert.deepEqual((await attentionFor(service, store).issues()).filter((issue) => issue.check === 'app-platform-reapply').map((issue) => issue.text), [
     'Your apps came back, but MOS could not finish connecting them',
   ]);
@@ -207,6 +207,18 @@ test('an app paused on an unplugged drive is skipped with the reason', async (t)
   assert.equal(skipped.state, 'skipped');
   assert.match(skipped.reason, /paused while Backup disk is unplugged/u);
   assert.equal(result.status, 'applied');
+});
+
+test('an app that saves to a drive that can only be read is skipped, and a reader on it is applied', async (t) => {
+  const apps = await twoApps(t);
+  const { agent } = apps;
+  agent.revision = NEW;
+  agent.drives = [{ apps: ['radicale', 'stirling-pdf'], name: 'Backup disk', state: 'read-only', writers: ['radicale'] }];
+
+  const result = await restartedOn(apps, NEW).reapplyPlatformRuntimes({ ...requestContext, homepageService });
+
+  assert.deepEqual(agent.applies, ['stirling-pdf']);
+  assert.match(result.apps.find((app) => app.packageId === 'radicale').reason, /can only be read right now/u);
 });
 
 test('the Updates screen reads the apps coming back from the update service', async (t) => {
@@ -238,3 +250,61 @@ function attentionFor(service, store) {
     updates: { lastKnown: async () => ({ serviceAvailable: false }) },
   });
 }
+
+test('an app another platform applied counts as running until the re-apply reaches it', async (t) => {
+  const apps = await twoApps(t);
+  apps.store.database.prepare("UPDATE app_applied_runtime SET digest = 'rendered-by-the-old-platform'").run();
+
+  assert.equal(restartedOn(apps, NEW).installProgressOf('radicale').runtimeApplied, true);
+  assert.equal(restartedOn(apps, OLD).installProgressOf('radicale').runtimeApplied, false);
+});
+
+test('a start this Suite Manager makes is never taken for an install lost in a restart', async (t) => {
+  const apps = await twoApps(t);
+  const service = restartedOn(apps, NEW);
+  const seenDuringApply = [];
+  const apply = apps.agent.apply;
+  apps.agent.apply = async (input) => { seenDuringApply.push(service.startIsUnclaimed(input.packageId)); return apply(input); };
+
+  await service.applyPackageRuntime('radicale', requestContext.publicUrlFor('radicale'));
+
+  assert.deepEqual(seenDuringApply, [false]);
+  assert.equal(service.applying.size, 0);
+});
+
+test('an app turned off or restarted by the owner before its turn is not reported as failed', async (t) => {
+  const apps = await twoApps(t);
+  const { agent, store } = apps;
+  agent.revision = NEW;
+  const service = restartedOn(apps, NEW);
+  const apply = agent.apply;
+  agent.apply = async (input) => {
+    if (!agent.applies.length) {
+      const other = input.packageId === 'radicale' ? 'stirling-pdf' : 'radicale';
+      store.database.prepare("UPDATE app_instances SET status = 'disabled' WHERE package_id = ?").run(other);
+    }
+    return apply(input);
+  };
+
+  const result = await service.reapplyPlatformRuntimes({ ...requestContext, homepageService });
+
+  assert.equal(agent.applies.length, 1);
+  assert.equal(result.status, 'applied');
+  assert.deepEqual(result.apps.map((app) => app.state).sort(), ['done', 'skipped']);
+});
+
+test('a connected app the update already brought back only rejoins its provider', async (t) => {
+  const apps = await twoApps(t);
+  const { agent, store } = apps;
+  agent.revision = NEW;
+  const service = restartedOn(apps, NEW);
+  const radicale = store.getAppInstanceByPackageId('radicale');
+  const stirling = store.getAppInstanceByPackageId('stirling-pdf');
+  store.getAppIntegrations = () => [{ consumerInstanceId: radicale.id, id: 'link-1', providerInstanceId: stirling.id, status: 'connected' }];
+  const seen = [];
+  service.reapplyIntegrationRelationship = async (_relationship, _context, options) => { seen.push(options); return { status: 'active' }; };
+
+  await service.reapplyPlatformRuntimes({ ...requestContext, homepageService });
+
+  assert.deepEqual(seen, [{ consumerApplied: true }]);
+});

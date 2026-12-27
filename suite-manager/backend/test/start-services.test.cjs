@@ -17,7 +17,7 @@ function services(t, { serveIcons }) {
     calls,
     warnings,
     services: {
-      addressService: { watchEasyDoor() {} },
+      addressService: { resumeInterruptedMove() { return null; }, watchEasyDoor() {} },
       appPackages: {
         async recoverInterruptedUpdates() { calls.push('recover'); return []; },
         appTileIconMoves: () => [],

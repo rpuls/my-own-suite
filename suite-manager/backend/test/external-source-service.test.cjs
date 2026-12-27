@@ -186,6 +186,22 @@ test('installing from a compromised source is blocked and installs nothing', asy
   store.close();
 });
 
+test('a branch link onto a source that follows another branch is refused, so the app never updates from a branch it was not installed from', async () => {
+  const store = await tempStore();
+  const svc = new ExternalSourceService({
+    appPackages: { async installExternalPackage() { throw new Error('should not be called'); } },
+    client: fakeClient(),
+    now,
+    officialPackageIds: ['immich'],
+    platformVersion: '0.11.0',
+    store,
+  });
+  await svc.addSource({ catalogPath: '.mos', repository: 'https://github.com/community/community-notes', trust: 'unverified' });
+
+  await assert.rejects(() => svc.installUrl('https://github.com/community/community-notes/tree/dev'), { code: 'SOURCE_FOLLOWS_OTHER_BRANCH', statusCode: 409 });
+  store.close();
+});
+
 test('installing a URL from an unsupported host fails before any network access or persistence', async () => {
   const store = await tempStore();
   const svc = new ExternalSourceService({

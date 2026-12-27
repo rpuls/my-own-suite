@@ -172,6 +172,7 @@ function createServices({
   const homepageConfig = new HomepageService({
     agent: homepageAgent,
     appHosts: () => appPackages.appRouteHosts(),
+    appTileIcons: () => appPackages.appTileIconMoves(),
     installedAppIds: () => appIdsWithTiles(setup.store.getAppInstances()),
     store: setup.store,
     suiteAddress,
@@ -372,8 +373,10 @@ async function startServices({ addressService, appPackages, appUrls, attention, 
   const recoveries = await appPackages.recoverInterruptedUpdates({ publicUrlFor: appUrls.publicUrls() });
   await homepageConfig.serveIconsFromSuite({ appTileIcons: appPackages.appTileIconMoves() }).catch((error) => logger?.warn('homepage-icons-not-served', { error: error.message }));
   // Not awaited: the Updates screen polls this while the apps come back, so HTTP must be up.
-  void appPackages.reapplyPlatformRuntimes({ homepageService: homepageConfig, publicUrlFor: appUrls.publicUrls() })
+  const reapplied = appPackages.reapplyPlatformRuntimes({ homepageService: homepageConfig, publicUrlFor: appUrls.publicUrls() })
     .then((result) => logger?.info('apps-reapplied', { platformRevision: result.platformRevision ?? null, status: result.status }));
+  // Before the watch starts, which would otherwise render the web server from the new address alone.
+  void addressService.resumeInterruptedMove(reapplied);
   const sweptCandidates = sweepCandidateRoot(setup.store.stateDir);
   await files.sweep().catch(() => {});
   void startCatalogRefresh(catalogService);

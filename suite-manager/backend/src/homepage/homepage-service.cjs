@@ -52,9 +52,10 @@ function parsedOrNothing(content) {
 
 class HomepageService {
   // `appHosts` names the installed app on each subdomain an app is served at.
-  constructor({ agent, appHosts = () => new Map(), installedAppIds = () => new Set(), now = () => new Date(), store, suiteAddress }) {
+  constructor({ agent, appHosts = () => new Map(), appTileIcons = () => [], installedAppIds = () => new Set(), now = () => new Date(), store, suiteAddress }) {
     this.agent = agent;
     this.appHosts = appHosts;
+    this.appTileIcons = appTileIcons;
     this.installedAppIds = installedAppIds;
     this.now = now;
     this.store = store;
@@ -251,11 +252,12 @@ class HomepageService {
     for (const file of HOMEPAGE_FILES) current[file] = await this.agent.read(file);
     const target = { ...saved };
     if (typeof target['services.template.yaml'] === 'string') {
-      target['services.template.yaml'] = reconcileAppTiles({
+      // A checkpoint from before MOS served icons from the suite still names the icon set's picture for app tiles.
+      target['services.template.yaml'] = withAppTileIcons(reconcileAppTiles({
         current: current['services.template.yaml'].content,
         installedIds: this.installedAppIds(),
         restored: target['services.template.yaml'],
-      });
+      }), this.appTileIcons());
       const now = homeServiceSubdomains(current['services.template.yaml'].content);
       const reopened = [...homeServiceSubdomains(target['services.template.yaml'])].filter((subdomain) => !now.has(subdomain));
       for (const subdomain of reopened) this.assertSubdomainFree(subdomain);

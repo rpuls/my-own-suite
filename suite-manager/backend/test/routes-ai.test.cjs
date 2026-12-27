@@ -40,3 +40,39 @@ test('adding an assistant asks for the Suite Manager password', async () => {
   });
   assert.deepEqual(calls, [['create', 'Laptop']]);
 });
+
+function terminalServices(calls, { developerMode }) {
+  return {
+    ...services(calls),
+    aiConnections: { ...services(calls).aiConnections, updateClient: async (clientId, input) => { calls.push(['update', clientId, input.enabled]); } },
+    setup: { preferences: () => ({ technicalControls: developerMode }), verifyOwnerPassword: async (password) => password === PASSWORD },
+    terminalAccess: {
+      clientGone: async (clientId) => { calls.push(['gone', clientId]); },
+      grant: async (clientId, duration) => { calls.push(['grant', clientId, duration]); },
+      status: () => null,
+    },
+  };
+}
+
+test('terminal access is given only with Developer mode on and the Suite Manager password', async () => {
+  const calls = [];
+  await withRoutes(terminalServices(calls, { developerMode: false }), async (call) => {
+    const off = await call('POST', '/settings/ai/clients/cc/terminal', { body: { duration: '1h', ownerPassword: PASSWORD } });
+    assert.deepEqual([off.status, off.json().code], [409, 'TERMINAL_NEEDS_DEVELOPER_MODE']);
+  });
+  await withRoutes(terminalServices(calls, { developerMode: true }), async (call) => {
+    const wrong = await call('POST', '/settings/ai/clients/cc/terminal', { body: { duration: '1h', ownerPassword: 'guess' } });
+    assert.equal(wrong.status, 400);
+    assert.equal((await call('POST', '/settings/ai/clients/cc/terminal', { body: { duration: '1h', ownerPassword: PASSWORD } })).status, 200);
+  });
+  assert.deepEqual(calls, [['grant', 'cc', '1h']]);
+});
+
+test('turning an assistant off ends its terminal access, and turning it on does not give it back', async () => {
+  const calls = [];
+  await withRoutes(terminalServices(calls, { developerMode: true }), async (call) => {
+    await call('PUT', '/settings/ai/clients/cc', { body: { enabled: false } });
+    await call('PUT', '/settings/ai/clients/cc', { body: { enabled: true } });
+  });
+  assert.deepEqual(calls, [['update', 'cc', false], ['gone', 'cc'], ['update', 'cc', true]]);
+});

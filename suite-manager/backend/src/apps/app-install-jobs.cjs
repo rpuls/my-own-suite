@@ -31,10 +31,10 @@ class AppInstallJobs extends AppJobs {
   // The job as the page sees it, with `start`, what the app agent reports doing for this
   // app right now. An install Suite Manager lost in a restart while the agent still runs it
   // is followed from that alone, and refuses a second install until the agent lets go.
-  view(packageId, { runtimeApplied, start = null }) {
+  view(packageId, { adoptable = false, start = null }) {
     const held = this.jobs.get(packageId);
     if (held?.adopted && !start) this.jobs.delete(packageId);
-    if (!this.jobs.has(packageId) && start && !runtimeApplied) {
+    if (!this.jobs.has(packageId) && start && adoptable) {
       const startedAt = new Date(this.now() - start.seconds * 1000).toISOString();
       this.jobs.set(packageId, { adopted: true, error: null, notice: null, startedAt, status: 'running', steps: [{ id: 'runtime', startedAt, status: 'running' }] });
     }

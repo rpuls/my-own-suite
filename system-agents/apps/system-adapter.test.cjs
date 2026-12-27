@@ -1901,6 +1901,31 @@ test('a drive that opens read-only keeps the apps writing to it stopped until it
   assert.deepEqual(readOnly.commands(), ['stop w1', 'restart c1']);
 });
 
+test('a drive that turns read-only while open stops its writers, and starts them once it can be written again', async () => {
+  let state = 'read-only';
+  const { adapter, commands, logged } = driveAdapter({ drives: async () => [{ id: '1A2B-3C4D', state }] }, { writers: ['w1'] });
+
+  await adapter.holdReadOnlyWriters();
+  state = 'ready';
+  await adapter.holdReadOnlyWriters();
+  await adapter.holdReadOnlyWriters();
+
+  assert.deepEqual(commands(), ['stop w1', 'start w1']);
+  assert.match(logged()[0], /turned read-only; stopped 1 container\(s\) that save to it/u);
+  assert.match(logged().at(-1), /can be written again; started 1 container\(s\)/u);
+});
+
+test('writers held for a read-only drive stay stopped when the drive goes away instead', async () => {
+  let state = 'read-only';
+  const { adapter, commands } = driveAdapter({ drives: async () => [{ id: '1A2B-3C4D', state }] }, { writers: ['w1'] });
+
+  await adapter.holdReadOnlyWriters();
+  state = 'away';
+  await adapter.holdReadOnlyWriters();
+
+  assert.deepEqual(commands(), ['stop w1']);
+});
+
 test('containers carry no platform-revision label when the agent could not learn its revision', () => {
   assert.deepEqual(new SystemAppAdapter({ platformRevision: null }).platformRevisionLabelArgs(), []);
   assert.deepEqual(new SystemAppAdapter({ platformRevision: 'a'.repeat(40) }).platformRevisionLabelArgs(), ['--label', `mos.platform-revision=${'a'.repeat(40)}`]);
@@ -1986,5 +2011,21 @@ test('a start says what it is doing, refuses a second start, and can be stopped 
   assert.equal(error.code, 'APP_START_CANCELLED');
   assert.deepEqual(error.details, ['Stopped after 2 minutes 5 seconds of waiting; the last probe got: HTTP 503.']);
   assert.deepEqual(commands.slice(ranBeforeStop), ['stop mos-app-example-tool', 'rm -f'], 'its containers are stopped and removed, its volumes kept');
+  assert.deepEqual(adapter.startsInProgress(), {});
+});
+
+test('uninstalling during a build stops the start before it creates any container', async () => {
+  const { adapter, commands, openBuild, request } = await stoppableStart();
+  const started = adapter.applyAppService(request).then(() => null, (failure) => failure);
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(adapter.startsInProgress()['example-tool'].phase, 'build');
+
+  const removed = adapter.removeAppService({ instanceId: request.instanceId, packageId: 'example-tool' }).catch(() => null);
+  openBuild();
+  const error = await started;
+  await removed;
+
+  assert.match(error.details.join(' '), /being uninstalled/u);
+  assert.equal(commands.filter((command) => command.startsWith('run ') || command.startsWith('network create')).length, 0);
   assert.deepEqual(adapter.startsInProgress(), {});
 });

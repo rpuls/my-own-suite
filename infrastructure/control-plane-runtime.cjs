@@ -484,6 +484,7 @@ function heldDomainRedirectSite(heldBase, base) {
 // their devices learn the new name. A public cloud install never has a door.
 function renderCaddyfile({
   bootstrapHost = '$MOS_HOME_HOST',
+  bridgedHosts = [],
   domain = null,
   easyDoorBases = [],
   heldBaseDomain = null,
@@ -509,13 +510,27 @@ function renderCaddyfile({
   // One certificate for every host under the domain: Caddy skips a name a managed
   // wildcard covers, so app names never reach the CA or the public CT logs.
   const wildcards = [...new Set([domain?.baseDomain, heldBaseDomain].filter(Boolean))].map((base) => `*.${base}`);
-  const wildcard = domain && !publicCloud ? `  tls_automate_names ${wildcards.join(' ')}\n` : '';
+  const wildcard = domain && !publicCloud ? `  tls_automate_names ${[...wildcards, ...bridgedHosts].join(' ')}\n` : '';
   const globals = email || dnsChallenge ? `{\n${email}${dnsChallenge}${wildcard}}\n\n` : '';
   return `${globals}${sites.join('\n\n')}
 
 import /etc/caddy/mos-homepage-routes.caddy
 import /etc/caddy/mos-app-routes.caddy
 `;
+}
+
+// Caddy serves no stored certificate for a host its managed wildcard covers, so
+// until that wildcard is stored, the hosts' own certificates stay automated
+// beside it: the update from per-host certificates never leaves a host without one.
+function hostsAwaitingWildcard(baseDomain, storedCertificates) {
+  if (!baseDomain || storedCertificates.includes(`*.${baseDomain}`)) return [];
+  return storedCertificates.filter((name) => name.endsWith(`.${baseDomain}`) && /^[^.*]+$/u.test(name.slice(0, -baseDomain.length - 1)));
+}
+
+// Whether a rendered Caddyfile still serves hosts on their own certificates.
+function bridgesHostCertificates(caddyfile) {
+  const line = String(caddyfile || '').match(/^\s*tls_automate_names (.*)$/mu);
+  return Boolean(line && line[1].split(/\s+/u).some((name) => name && !name.startsWith('*.')));
 }
 
 // An installed machine's Caddyfile from where its facts live: the install
@@ -531,13 +546,15 @@ import /etc/caddy/mos-app-routes.caddy
 // Until then the apps' routes still name hosts under the recorded domain, so its
 // wildcard stays automated beside the new one and Caddy orders none of those
 // hosts on its own; the agent's commit renders without it once they have moved.
-function renderMachineCaddyfile({ bootstrapHost, domain, easyDoorId: id = easyDoorId, frontDoor, liveAddress, recorded, suiteManagerPort }) {
+function renderMachineCaddyfile({ bootstrapHost, domain, easyDoorId: id = easyDoorId, frontDoor, liveAddress, recorded, storedCertificates = [], suiteManagerPort }) {
   const publicCloud = hostingTrack(frontDoor) === 'public-server';
   const recordedDomain = recorded?.kind === 'domain' ? { acmeEmail: recorded.acmeEmail, baseDomain: recorded.baseDomain } : null;
   const recordedEasyDoor = recorded?.kind === 'easy-door' ? baseHostOf(recorded) : null;
+  const served = domain === undefined ? recordedDomain : domain;
   return renderCaddyfile({
     bootstrapHost,
-    domain: domain === undefined ? recordedDomain : domain,
+    bridgedHosts: publicCloud ? [] : hostsAwaitingWildcard(served?.baseDomain, storedCertificates),
+    domain: served,
     easyDoorBases: publicCloud ? [] : [easyDoorBaseDomain(liveAddress, id), recordedEasyDoor],
     heldBaseDomain: domain === undefined ? null : recordedDomain?.baseDomain,
     publicCloud,
@@ -698,6 +715,7 @@ module.exports = {
   unavailableHandler,
   renderUnavailablePageScript,
   renderJournaldConfig,
+  bridgesHostCertificates,
   renderMachineCaddyfile,
   renderHomepageSystemdUnit,
   hostingTrack,

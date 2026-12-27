@@ -234,7 +234,9 @@ export function AppsScreen({ owner }: { owner: Owner }) {
       // performInstall still needs them to pass its required-field check before
       // it applies the runtime. Without them it returns silently and the app
       // never starts.
-      if (app) await performInstall(app, { config });
+      // The preview card has no drive picker, so an app that needs a drive opens on its page, where Finish install asks for one.
+      if (app?.storage?.required) setSelectedId(app.id);
+      else if (app) await performInstall(app, { config });
     } catch (caught) {
       setExternalInstallError(caught instanceof Error ? caught.message : `Unable to install ${card.name}.`);
     } finally {

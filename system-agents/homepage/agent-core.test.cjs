@@ -78,6 +78,8 @@ test('guided package links can include a constrained calendar widget', () => {
 test('a guided link takes only an icon Homepage can draw', () => {
   for (const icon of ['mdi-link', 'firefox.png', '/images/github.svg', 'https://example.com/icon.png']) addEntry(seed, { ...link, icon }, { id });
   assert.throws(() => addEntry(seed, { ...link, icon: 'mdi:link' }, { id }), { code: 'INVALID_GUIDED_FIELD' });
+  assert.throws(() => addEntry(seed, { ...link, name: 'x'.repeat(161) }, { id }), /name can be at most 160 characters/u);
+  assert.throws(() => addEntry(seed, { ...link, description: 'one\ntwo' }, { id }), /description must fit on one line/u);
 });
 
 test('guided link removal uses stable MOS IDs and leaves other entries alone', () => {

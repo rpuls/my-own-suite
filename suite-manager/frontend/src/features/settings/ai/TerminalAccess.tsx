@@ -20,7 +20,7 @@ export function TerminalAccessSection({ busy, client, onEnd, onStart, terminal }
   if (!terminal || client.route === 'app') return null;
   if (hasTerminalAccess(terminal, client)) {
     return <Notice title={`${client.name} can run commands on this server`} variant="warning">
-      <p>As root, until {untilText(terminal.grant!.expiresAt)}. It then ends by itself, and a restart of the server ends it too. Every command it runs shows up under AI activity.</p>
+      <p>As root, until {untilText(terminal.grant!.expiresAt)}. It then ends by itself, and a restart of the server ends it too. AI activity shows when it runs commands, but not the commands themselves.</p>
       <p><button className="mos-btn mos-btn-secondary" disabled={busy} onClick={onEnd} type="button">End terminal access</button></p>
     </Notice>;
   }

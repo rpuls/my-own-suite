@@ -20,6 +20,7 @@ function adapter(failures = {}, { parkedToken = 'parked_token_value_0987654321' 
     awaitCertificate: make('awaitCertificate'),
     commitCheckpoint: make('commitCheckpoint'),
     createCheckpoint: make('createCheckpoint'),
+    currentCaddyfile: make('currentCaddyfile', '{\n  tls_automate_names *.mos.example.com home.mos.example.com\n}\n'),
     discardParkedCredential: make('discardParkedCredential'),
     caddyModules: make('caddyModules', ['dns.providers.acmedns', 'dns.providers.cloudflare', 'http.handlers.reverse_proxy']),
     certificateLog: make('certificateLog', ['{"msg":"will retry","identifier":"*.1-5-kqmzrt.local.myownsuite.org"}']),
@@ -94,6 +95,28 @@ test('a move between owned domains keeps the old wildcard until the commit, whic
   const committed = fake.calls.find(([name]) => name === 'ensureCaddyfile')[1];
   assert.match(committed, /tls_automate_names \*\.mos\.example\.com\n/u);
   assert.doesNotMatch(committed, /old\.example\.com/u);
+});
+
+test('once the wildcard is stored the agent lets go of the hosts own certificates, but never between an apply and its commit', async () => {
+  const fake = adapter();
+  const recorded = { acmeEmail: 'owner@example.com', baseDomain: 'mos.example.com', host: 'home.mos.example.com', kind: 'domain', scheme: 'https' };
+  const core = new HttpsAgentCore(fake, { facts: lanFacts({ recorded, storedCertificates: ['*.mos.example.com', 'home.mos.example.com'] }) });
+
+  const { rollbackId } = await core.apply(validInput);
+  assert.deepEqual(await core.settleCertificates(), { changed: false });
+  assert.equal(fake.calls.some(([name]) => name === 'ensureCaddyfile'), false);
+
+  await core.commit(rollbackId);
+  fake.calls.length = 0;
+  assert.deepEqual(await core.settleCertificates(), { changed: true });
+  assert.match(fake.calls.find(([name]) => name === 'ensureCaddyfile')[1], /tls_automate_names \*\.mos\.example\.com\n/u);
+});
+
+test('a Caddyfile serving no host on its own certificate is left alone', async () => {
+  const fake = adapter();
+  fake.currentCaddyfile = async () => '{\n  tls_automate_names *.mos.example.com\n}\n';
+  assert.deepEqual(await new HttpsAgentCore(fake, { facts: lanFacts() }).settleCertificates(), { changed: false });
+  assert.equal(fake.calls.some(([name]) => name === 'ensureCaddyfile'), false);
 });
 
 test('a public server holds no wildcard while it moves', async () => {

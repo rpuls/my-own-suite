@@ -57,7 +57,9 @@ class AppPlatformReapply {
     for (const relationship of this.apps.store.getAppIntegrations()) {
       if (relationship.status === 'removed') continue;
       if (reapplied.includes(relationship.consumerInstanceId) || reapplied.includes(relationship.providerInstanceId)) {
-        await this.apps.reapplyIntegrationRelationship(relationship, requestContext).catch((error) => followUps.push(`integration ${relationship.id}: ${error.message}`));
+        const consumerApplied = reapplied.includes(relationship.consumerInstanceId);
+        const result = await this.apps.reapplyIntegrationRelationship(relationship, requestContext, { consumerApplied }).catch(() => ({ status: 'failed' }));
+        if (result.status === 'failed') followUps.push(`${this.connectionName(relationship)} could not be connected again.`);
       }
     }
     if (reapplied.length) await this.apps.reconcileHomepageUrls(requestContext.homepageService, requestContext).catch((error) => followUps.push(`Homepage: ${error.message}`));
@@ -91,10 +93,27 @@ class AppPlatformReapply {
     return RUNTIME_KINDS.some((kind) => applied.get(kind)?.platformRevision !== revision);
   }
 
+  // The queue is taken once and runs for minutes, so the owner may have uninstalled or restarted an app before its turn.
   async reapply(instance, requestContext) {
+    const now = this.apps.store.getAppInstances().find((item) => item.id === instance.id);
+    if (now?.status !== 'installed') return { skipped: 'It was uninstalled or turned off before its turn.' };
+    if (!this.appliedByAnotherPlatform(now, this.platformRevision)) return { status: 'applied' };
     const paused = await this.apps.pausedDriveReason(instance.packageId);
     if (paused) return { skipped: paused };
-    return this.apps.limiter.runExclusive(instance.packageId, () => this.apps.applyPackageRuntime(instance.packageId, requestContextForPackage(instance.packageId, requestContext)));
+    try {
+      return await this.apps.limiter.runExclusive(instance.packageId, () => this.apps.applyPackageRuntime(instance.packageId, requestContextForPackage(instance.packageId, requestContext)));
+    } catch (error) {
+      if (error?.code === 'APP_OPERATION_IN_PROGRESS') return { skipped: 'You were changing it at the same time, which brings it onto this version.' };
+      throw error;
+    }
+  }
+
+  connectionName(relationship) {
+    const nameOf = (id) => {
+      const instance = this.apps.store.getAppInstances().find((item) => item.id === id);
+      return instance?.displayNameSnapshot || instance?.packageId || 'an app';
+    };
+    return `${nameOf(relationship.consumerInstanceId)} and ${nameOf(relationship.providerInstanceId)}`;
   }
 
   finish(current, result) {

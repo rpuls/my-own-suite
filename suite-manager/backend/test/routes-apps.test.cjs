@@ -25,7 +25,7 @@ test('the app list carries each app its public URL and jobs, and checks sources 
     appPackages: {
       runtimeStates: async () => (id) => (id === 'notes' ? 'down' : 'starting'),
       hostFacts: async () => ({ architecture: 'amd64' }),
-      installProgressOf: () => ({ runtimeApplied: false }),
+      startIsUnclaimed: () => true,
       listPackages: () => [{ id: 'notes', instance: { status: 'installed' } }, { id: 'vaultwarden' }],
       startsInProgress: async () => ({ notes: { phase: 'health' }, vaultwarden: { phase: 'build' } }),
     },
@@ -136,10 +136,13 @@ test('App package icon and screenshot APIs serve the files the package service n
     assert.equal(icon.status, 200);
     assert.equal(icon.headers['content-type'], 'image/png');
     assert.equal(icon.body, 'png bytes');
+    assert.match(icon.headers['content-security-policy'], /sandbox/u, 'a package\'s art never runs as a page on Suite Manager\'s origin');
+    assert.equal(icon.headers['x-content-type-options'], 'nosniff');
 
     const screenshot = await call('GET', '/apps/packages/stirling-pdf/screenshots/2');
     assert.equal(screenshot.status, 200);
     assert.equal(screenshot.body, 'webp bytes');
+    assert.match(screenshot.headers['content-security-policy'], /sandbox/u);
     assert.equal((await call('GET', '/apps/packages/stirling-pdf/screenshots/1000')).status, 404);
   });
 

@@ -1,6 +1,6 @@
 const { CodedError } = require('../../../../../shared/coded-error.cjs');
 const { OfficialCatalogError } = require('../../apps/official-catalog-service.cjs');
-const { fileResponse, jsonResponse } = require('../responses.cjs');
+const { UNTRUSTED_IMAGE_HEADERS, fileResponse, jsonResponse } = require('../responses.cjs');
 
 const REVIEW = 'Sign in to review app packages.';
 const INSTALL = 'Sign in to install app packages.';
@@ -33,7 +33,7 @@ function catalogRoutes({ appPackages, appUrls, catalogService, externalSourceSer
               containersDown: state === 'down',
               starting: state === 'starting' || state === 'certificate',
               ...(state === 'certificate' ? { awaiting: 'certificate' } : {}),
-              installJob: installJobs.view(app.id, { runtimeApplied: Boolean(start) && appPackages.installProgressOf(app.id).runtimeApplied, start }),
+              installJob: installJobs.view(app.id, { adoptable: Boolean(start) && appPackages.startIsUnclaimed(app.id), start }),
               updateJob: updateJobs.get(app.id),
             };
           }),
@@ -67,7 +67,7 @@ function catalogRoutes({ appPackages, appUrls, catalogService, externalSourceSer
       pattern: packageRoute('icon'),
       signIn: REVIEW,
       handler: async ({ params: [packageId], response }) => {
-        fileResponse(response, appPackages.iconPath(packageId));
+        fileResponse(response, appPackages.iconPath(packageId), UNTRUSTED_IMAGE_HEADERS);
       },
     },
     {
@@ -75,7 +75,7 @@ function catalogRoutes({ appPackages, appUrls, catalogService, externalSourceSer
       pattern: packageRoute('screenshots/(\\d{1,3})'),
       signIn: REVIEW,
       handler: async ({ params: [packageId, index], response }) => {
-        fileResponse(response, appPackages.screenshotPath(packageId, Number(index)));
+        fileResponse(response, appPackages.screenshotPath(packageId, Number(index)), UNTRUSTED_IMAGE_HEADERS);
       },
     },
   ];

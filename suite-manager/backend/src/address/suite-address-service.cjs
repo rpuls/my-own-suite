@@ -118,6 +118,7 @@ class SuiteAddressService {
     this.store = store;
     this.suiteAddress = suiteAddress;
     this.running = null;
+    this.interruptedMove = false;
     this.probeCertificate = probeCertificate;
     this.watchIntervalMs = watchIntervalMs;
     this.certificate = { host: null, notAfter: null, state: 'pending' };
@@ -131,10 +132,32 @@ class SuiteAddressService {
     if (!this.suiteAddress.exists()) {
       this.suiteAddress.write(addressForHost(this.bootstrapHost, { scheme: this.bootstrapScheme }), { at: this.now().toISOString(), by: 'install' });
     }
-    if (this.store.getAddressChange().status === 'applying') {
-      this.store.failAddressChange({ at: this.now().toISOString(), diagnostics: 'Suite Manager restarted while the address was being changed, so the change did not finish. The address it reached is the one recorded now.', errorCode: 'ADDRESS_CHANGE_INTERRUPTED' });
+    const change = this.store.getAddressChange();
+    if (change.status === 'applying') {
+      // Past `recorded` the suite is already on the new address, and only some apps have moved with it.
+      this.interruptedMove = ['recorded', 'apps'].includes(change.stage);
+      const diagnostics = this.interruptedMove
+        ? 'Suite Manager restarted while your apps were moving to the new address. It moves the rest now.'
+        : 'Suite Manager restarted while the address was being changed, so the change did not finish. The address it reached is the one recorded now.';
+      this.store.failAddressChange({ at: this.now().toISOString(), diagnostics, errorCode: 'ADDRESS_CHANGE_INTERRUPTED' });
     }
     return this.address();
+  }
+
+  // Finishes the apps stage of a move a restart cut short, after `before` (the platform re-apply).
+  // It holds the watch off until done: rendering from the new address alone would drop the old
+  // domain's certificate while apps still have routes on it.
+  resumeInterruptedMove(before = Promise.resolve()) {
+    if (!this.interruptedMove) return null;
+    this.interruptedMove = false;
+    this.running = (async () => {
+      await before;
+      await this.rebake(this.address(), {});
+      await this.agent.ensure();
+    })()
+      .catch((error) => this.logger?.error('suite-address-resume-failed', { code: error?.code, error }))
+      .finally(() => { this.running = null; });
+    return this.running;
   }
 
   address() {
@@ -310,7 +333,7 @@ class SuiteAddressService {
     // The scheme travels with the target, because the screen has to be able to
     // link to where the suite went and only the address module decides whether
     // a kind is served over TLS.
-    if (!this.store.beginAddressChange({ at: startedAt, target: { host: target.host, kind: target.kind, scheme: target.scheme, ...(target.baseDomain ? { baseDomain: target.baseDomain } : {}) } })) {
+    if (this.running || !this.store.beginAddressChange({ at: startedAt, target: { host: target.host, kind: target.kind, scheme: target.scheme, ...(target.baseDomain ? { baseDomain: target.baseDomain } : {}) } })) {
       throw new HttpsSettingsError('ADDRESS_CHANGE_IN_PROGRESS', 'The suite address is already being changed. Wait for that change to finish.', 409);
     }
     this.live = {};

@@ -98,7 +98,9 @@ export function CustomizeScreen() {
     setBusy(true); setError(null); setSteps([]);
     try {
       const value = await api<ApplyResult>('/file/apply', { content, expectedRevision: revision, file });
-      setRevision(value.revision); setSavedContent(content); setSteps(value.steps || ['written']); setHistoryKey((key) => key + 1);
+      // Read back, because MOS serves icons from the suite: what it wrote can differ from what was typed.
+      const written = await api<FileResult>('/file/read', { file });
+      setContent(written.content); setSavedContent(written.content); setRevision(written.revision); setSteps(value.steps || ['written']); setHistoryKey((key) => key + 1);
     } catch (caught) { setError(caught as ApiError); }
     finally { setBusy(false); }
   }

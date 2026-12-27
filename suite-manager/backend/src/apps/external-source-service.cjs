@@ -320,6 +320,10 @@ class ExternalSourceService {
     if (existing && !sourceInstallable(existing)) {
       throw new ExternalSourceError('SOURCE_NOT_INSTALLABLE', 'This source is not active, so new installs are blocked.');
     }
+    if (existing && (existing.ref || null) !== (parsed.ref || null)) {
+      const follows = existing.ref ? `the ${existing.ref} branch` : 'its default branch';
+      throw new ExternalSourceError('SOURCE_FOLLOWS_OTHER_BRANCH', `You added this source on ${follows}, so its apps install and update from there. Install from that link, or remove the source and add it from the other branch.`);
+    }
     const resolved = await this.client.resolveRevision(existing || record, parsed.ref);
     const candidate = await this.client.downloadCandidate(resolved, { packageId });
     try {

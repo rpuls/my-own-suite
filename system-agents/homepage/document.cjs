@@ -115,6 +115,8 @@ function validateWidget(widget) {
   };
 }
 
+const TILE_TEXT_LIMIT = 160;
+
 // What Homepage can draw: an icon name, or an image by path or address.
 // Anything else, `mdi:link` for one, is a broken image and a failed request on every load.
 const ICON_PATTERN = /^(?:https?:\/\/\S+|\/\S+|[a-z0-9][a-z0-9._-]*)$/iu;
@@ -131,9 +133,11 @@ function normalizeDashboardInput(input, homeService) {
   const text = {};
   for (const key of ['name', 'description', 'group']) {
     text[key] = String(input[key] || '').trim();
-    if (!text[key] || text[key].length > 160 || /[\r\n]/u.test(text[key])) {
-      throw new HomepageConfigError('INVALID_GUIDED_FIELD', `${key} is required and must be plain text.`);
+    if (!text[key]) throw new HomepageConfigError('INVALID_GUIDED_FIELD', `${key} is required.`);
+    if (text[key].length > TILE_TEXT_LIMIT) {
+      throw new HomepageConfigError('INVALID_GUIDED_FIELD', `${key} can be at most ${TILE_TEXT_LIMIT} characters.`);
     }
+    if (/[\r\n]/u.test(text[key])) throw new HomepageConfigError('INVALID_GUIDED_FIELD', `${key} must fit on one line.`);
   }
   if (input.icon !== undefined) {
     text.icon = String(input.icon).trim();

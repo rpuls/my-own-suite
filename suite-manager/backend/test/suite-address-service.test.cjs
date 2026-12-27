@@ -84,6 +84,35 @@ test('a change that was running when Suite Manager died is closed as failed on t
   assert.equal(change.errorCode, 'ADDRESS_CHANGE_INTERRUPTED');
 });
 
+test('a move cut short while its apps moved finishes them after the restart, before the old certificate is let go', async () => {
+  const order = [];
+  const agent = fakeAgent({ ensure: async () => { order.push('ensure'); return { changed: true }; } });
+  const { service, store } = makeService({ agent, rebake: async (address) => { order.push(`rebake ${address.host}`); return { status: 'applied' }; } });
+  store.beginAddressChange({ at: 'one', target: { host: 'home.mos.example.com', kind: 'domain' } });
+  store.advanceAddressChange({ stage: 'recorded' });
+  service.suiteAddress.write(addressForHost('home.mos.example.com', { scheme: 'https' }), { by: 'test' });
+  service.start();
+  let platformDone;
+  const platform = new Promise((resolve) => { platformDone = resolve; });
+
+  const resumed = service.resumeInterruptedMove(platform);
+  await service.watchTick();
+  assert.deepEqual(order, [], 'neither the watch nor the move runs before the platform re-apply is done');
+  platformDone();
+  await resumed;
+
+  assert.deepEqual(order, ['rebake home.mos.example.com', 'ensure']);
+  assert.equal(service.resumeInterruptedMove(), null, 'it runs once');
+});
+
+test('a move cut short before it recorded the new address moves no app', () => {
+  const { service, store } = makeService();
+  store.beginAddressChange({ at: 'one', target: { host: 'home.mos.example.com', kind: 'domain' } });
+  store.advanceAddressChange({ stage: 'caddy' });
+  service.start();
+  assert.equal(service.resumeInterruptedMove(), null);
+});
+
 // A door is not an address: whatever is recorded, Suite Manager answers on the
 // install-time name and on the live Easy Door, and on the name a change in
 // flight is moving to.

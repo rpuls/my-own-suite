@@ -12,7 +12,7 @@ const { StorageError } = require('./storage.cjs');
 const { TerminalAccess, terminalAccessRoutes } = require('./terminal-access.cjs');
 
 const socketPath = process.env.MOS_APP_AGENT_SOCKET || '/run/mos-app-agent/agent.sock';
-const SHARE_RECONNECT_INTERVAL_MS = 60_000;
+const STORAGE_WATCH_INTERVAL_MS = 60_000;
 const adapter = new SystemAppAdapter({ runtimeDir: path.dirname(socketPath) });
 const core = new AppAgentCore(adapter);
 const files = new DriveFiles({ execute: adapter.execute, executeCapture: adapter.executeCapture, registry: adapter.storage.registry });
@@ -78,6 +78,10 @@ adapter.sweepInterruptedPromotions()
     adapter.reopenOutdatedMounts().catch(() => {});
     // A record this MOS cannot read refuses requests by name; it must not end the agent.
     const reportFailure = (error) => process.stderr.write(`[mos-app-agent] ${error.message}\n`);
-    void adapter.reconnectShares().catch(reportFailure);
-    setInterval(() => void adapter.reconnectShares().catch(reportFailure), SHARE_RECONNECT_INTERVAL_MS);
+    const watchStorage = () => {
+      void adapter.reconnectShares().catch(reportFailure);
+      void adapter.holdReadOnlyWriters().catch(reportFailure);
+    };
+    watchStorage();
+    setInterval(watchStorage, STORAGE_WATCH_INTERVAL_MS);
   });

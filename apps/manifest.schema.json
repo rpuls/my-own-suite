@@ -292,7 +292,7 @@
         }
       },
       "required": ["redirectPaths"],
-      "description": "Present when the app can sign the owner in with their My Own Suite account over OpenID Connect. MOS registers the app as a client and fills ${oidc.*} in its service environment while the owner allows it; official apps are allowed by default, external ones only once the owner turns it on."
+      "description": "Present when the app can sign the owner in with their My Own Suite account over OpenID Connect. MOS registers the app as a client and fills ${oidc.*} in its service environment while the app is installed and running and the suite uses HTTPS, whatever the app's source; there is no switch."
     },
     "assistant": {
       "type": "object",

@@ -1,13 +1,8 @@
 const { searchIcons } = require('../../homepage/dashboard-icons.cjs');
-const { fileResponse, jsonResponse } = require('../responses.cjs');
+const { UNTRUSTED_IMAGE_HEADERS, fileResponse, jsonResponse } = require('../responses.cjs');
 
 const CUSTOMIZE = 'Sign in to customize Homepage.';
-// The art comes from a third party, so it is an image here and never a page that runs.
-const ICON_HEADERS = {
-  'Cache-Control': 'private, max-age=86400',
-  'Content-Security-Policy': "default-src 'none'; style-src 'unsafe-inline'; sandbox",
-  'X-Content-Type-Options': 'nosniff',
-};
+const ICON_HEADERS = { 'Cache-Control': 'private, max-age=86400', ...UNTRUSTED_IMAGE_HEADERS };
 
 function customizeRoutes({ dashboardIcons, homepageConfig }) {
   const post = (path, operation) => ({

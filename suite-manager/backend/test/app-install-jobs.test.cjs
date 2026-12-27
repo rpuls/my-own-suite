@@ -122,9 +122,9 @@ test('the running start step carries what the agent says it is waiting on', asyn
   jobs.begin('arrchive');
   await new Promise((resolve) => setImmediate(resolve));
 
-  const runtime = jobs.view('arrchive', { runtimeApplied: false, start: WAITING }).steps.find((step) => step.id === 'runtime');
+  const runtime = jobs.view('arrchive', { adoptable: true, start: WAITING }).steps.find((step) => step.id === 'runtime');
   assert.deepEqual(runtime.wait, WAITING);
-  assert.equal(jobs.view('arrchive', { runtimeApplied: false }).steps.find((step) => step.id === 'runtime').wait, undefined);
+  assert.equal(jobs.view('arrchive', {}).steps.find((step) => step.id === 'runtime').wait, undefined);
   release();
   await jobs.lastRun;
 });
@@ -159,26 +159,26 @@ test('after a restart, an install the agent still runs is shown, refuses a secon
   const clock = Date.parse('2026-12-20T15:00:00Z');
   const { jobs } = fakeApp({ now: () => clock });
 
-  const adopted = jobs.view('arrchive', { runtimeApplied: false, start: WAITING });
+  const adopted = jobs.view('arrchive', { adoptable: true, start: WAITING });
   assert.equal(adopted.status, 'running');
   assert.equal(adopted.startedAt, '2026-12-20T14:59:20.000Z');
   assert.deepEqual(adopted.steps.map((step) => [step.id, step.status, step.wait]), [['runtime', 'running', WAITING]]);
   assert.throws(() => jobs.begin('arrchive'), (error) => error.code === 'APP_OPERATION_IN_PROGRESS');
 
-  assert.equal(jobs.view('arrchive', { runtimeApplied: false }), null);
+  assert.equal(jobs.view('arrchive', {}), null);
   assert.equal(jobs.begin('arrchive').status, 'running');
 });
 
 test('a restart of an app that already runs is not taken for an install', () => {
   const { jobs } = fakeApp();
-  assert.equal(jobs.view('memos', { runtimeApplied: true, start: { ...WAITING, cancellable: false, phase: 'build' } }), null);
+  assert.equal(jobs.view('memos', { adoptable: false, start: { ...WAITING, cancellable: false, phase: 'build' } }), null);
 });
 
 test('an install the agent still runs after a restart can be stopped too', async () => {
   const cancelled = [];
   const { jobs } = fakeApp();
   jobs.cancelStart = async (id) => { cancelled.push(id); };
-  jobs.view('arrchive', { runtimeApplied: false, start: WAITING });
+  jobs.view('arrchive', { adoptable: true, start: WAITING });
 
   assert.equal(await jobs.cancel('arrchive'), null);
   assert.deepEqual(cancelled, ['arrchive']);

@@ -879,6 +879,8 @@ label:hover > .mos-switch-input:enabled + .mos-switch-track {
 
 .mos-row {
   display: grid;
+  /* Without it a long nowrap value widens the row past a phone's dialog and hides its buttons. */
+  grid-template-columns: minmax(0, 1fr);
   gap: var(--mos-space-1);
   padding: var(--mos-space-3) 0;
   /* Containing block for the visually hidden switch input, so focusing one

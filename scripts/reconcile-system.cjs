@@ -33,6 +33,7 @@ const { STORAGE_REGISTRY_FILENAME } = require('../shared/storage-contract.cjs');
 const { StorageRegistry } = require('../system-agents/lib/storage-registry.cjs');
 const { detectServerAddress } = require('../shared/easy-door.cjs');
 const { SuiteAddressFile, suiteAddressDir } = require('../shared/suite-address.cjs');
+const { storedCertificateNames } = require('../shared/caddy-certificates.cjs');
 const { missingFromBuild, nextBuildDir } = require('../suite-manager/backend/src/server/frontend-release.cjs');
 
 function parseEnvFile(filePath) {
@@ -187,6 +188,7 @@ function renderInstalledCaddyfile() {
     frontDoor,
     liveAddress: detectServerAddress(),
     recorded: new SuiteAddressFile({ dir: suiteAddressDir(stateRoot) }).readOrNull(),
+    storedCertificates: storedCertificateNames(),
     suiteManagerPort,
   });
   if (dryRun) {

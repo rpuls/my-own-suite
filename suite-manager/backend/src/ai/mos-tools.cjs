@@ -163,6 +163,7 @@ const TOOLS = {
       'Run a shell command on this My Own Suite server as root, with bash, and get its output and exit code.',
       'Offered only while the owner has given this assistant terminal access in My Own Suite, which ends by itself.',
       'There is no terminal: a command that waits for input gets none, so programs such as top, nano or less do not work. Use their batch or non-interactive forms.',
+      'The call waits for everything that holds the command\'s output, so start a background job with its output redirected, such as nohup job >/dev/null 2>&1 &.',
       `A command is stopped after ${TERMINAL_COMMAND_TIMEOUT.default} seconds unless timeout_seconds says otherwise, at most ${TERMINAL_COMMAND_TIMEOUT.max}. Output longer than 64 KB keeps its last 64 KB.`,
       'Say what you are about to do before a command that changes something.',
     ].join(' '),

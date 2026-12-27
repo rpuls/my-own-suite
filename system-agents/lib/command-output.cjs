@@ -91,12 +91,12 @@ function tailOutput(text, { chars = OUTPUT_TAIL_CHARS, lines = OUTPUT_TAIL_LINES
 // read out of /proc. Callers pass the same value in `mask` so it cannot come
 // back out in captured output either. `fullOutput` hands back the whole rolling
 // window on failure too, for a caller that shows the output itself.
-function runCommand(file, args, { cwd = undefined, echo = false, env = undefined, fullOutput = false, input = undefined, mask = [], timeoutMs = 120_000 } = {}) {
+function runCommand(file, args, { cwd = undefined, echo = false, env = undefined, fullOutput = false, gid = undefined, input = undefined, mask = [], timeoutMs = 120_000 } = {}) {
   return new Promise((resolve, reject) => {
     const ownGroup = process.platform !== 'win32';
     let child;
     try {
-      child = spawn(file, args, { cwd, detached: ownGroup, env, stdio: [input === undefined ? 'ignore' : 'pipe', 'pipe', 'pipe'] });
+      child = spawn(file, args, { cwd, detached: ownGroup, env, gid, stdio: [input === undefined ? 'ignore' : 'pipe', 'pipe', 'pipe'] });
     } catch (error) {
       reject(error);
       return;

@@ -232,6 +232,7 @@ export function AppConfigDialog({
   packageId,
   running,
   service,
+  stopped = false,
   storage,
   suiteSignIn,
   webAddress,
@@ -261,6 +262,8 @@ export function AppConfigDialog({
   owner: Owner;
   packageId: string;
   running: boolean;
+  // The owner stopped it: an installed app, not an unfinished install.
+  stopped?: boolean;
   service: string;
   storage: AppStorage | null;
   suiteSignIn: 'on' | 'needs-https' | null;
@@ -285,9 +288,9 @@ export function AppConfigDialog({
   const [shownKeys, setShownKeys] = useState<OwnerKeys>({});
   const [pendingKeys, setPendingKeys] = useState<Record<string, string | null>>({});
   const [copiedKey, setCopiedKey] = useState('');
-  // A drive the app needs is picked at install. One it can do without stays out
-  // of the way until the owner adds it here, in the running app's settings.
-  const choosesDrive = Boolean(storage?.folders.length) && !folders.length && (installed ? running && !storage?.required : storage?.required === true);
+  // A drive the app needs is picked at install, or at Finish install when the install had none. One it
+  // can do without stays out of the way until the owner adds it here, in the running app's settings.
+  const choosesDrive = Boolean(storage?.folders.length) && !folders.length && (installed && running ? !storage?.required : storage?.required === true);
   const { backupsKnown, drive, entries: storageEntries, missing: driveMissing, names, reload: reloadStorage, setDrive } = useDriveChoice(storage, choosesDrive || folders.length > 0);
   const keptDrive = folders.length ? storageEntries?.find((item) => item.id === folders[0]!.driveId) : undefined;
 
@@ -306,17 +309,17 @@ export function AppConfigDialog({
   const signInName = signInField ? (installed ? String(storedFor(signInField.id)?.value ?? '') : setupConfig[signInField.id] || '') : '';
   const signInProblem = account ? accountProblem(account, { password: accountPassword, username: signInName }) : null;
   // Nothing is collected once the values are stored, so nothing can be missing.
-  const canInstall = !signInProblem && (installed || (!requiredSetupMissing({ setup: { fields } }, setupConfig) && !driveMissing));
+  const canInstall = !signInProblem && !(choosesDrive && driveMissing) && (installed || !requiredSetupMissing({ setup: { fields } }, setupConfig));
 
   const asks = ownerFields.length > 0 || Boolean(signInRules) || keyFields.length > 0;
-  const lede = installed
+  const lede = stopped ? `Start ${appName} to change these settings.` : installed
     ? asks ? '' : `Nothing to set. ${appName} looks after its own settings.`
     : asks ? `A few details before ${appName} starts.` : `Nothing to set up. ${appName} is ready to install as it is.`;
 
   // An instance exists but its runtime never came up: the values are already
   // stored, so there is nothing to fill in and the only thing left is to run
   // the install again.
-  const resuming = installed && !running;
+  const resuming = installed && !running && !stopped;
 
   function update(index: number, patch: Partial<EditorRow>) {
     setRows((current) => current.map((row, position) => (position === index ? { ...row, ...patch } : row)));
@@ -471,12 +474,12 @@ export function AppConfigDialog({
       <button className="mos-btn mos-btn-ghost" disabled={busy} onClick={onClose} type="button">
         {result?.status === 'applied' ? 'Done' : 'Cancel'}
       </button>
-      {running
+      {stopped ? null : running
         ? <button className="mos-btn mos-btn-primary" disabled={busy || !unsaved} onClick={() => void save()} type="button">{saving ? <><Spinner reason="apps" />Saving</> : 'Save'}</button>
         : <button className="mos-btn mos-btn-primary" disabled={busy || !canInstall} onClick={() => onInstall({ ...(account ? { account: { password: accountPassword } } : {}), config: { ...setupConfig, ...shownKeys }, drive: choosesDrive && drive ? drive : null, showOnHomepage: homepageAvailable && showOnHomepage })} type="button">{installing ? <><Spinner reason="apps" />Installing</> : resuming ? 'Finish install' : 'Install'}</button>}
     </>}
     onClose={() => { if (!busy) onClose(); }}
-    title={running ? `${appName} settings` : `Install ${appName}`}
+    title={running || stopped ? `${appName} settings` : `Install ${appName}`}
   >
     {lede ? <p className="suite-app-config-lede">{lede}</p> : null}
 
@@ -647,7 +650,7 @@ export function AppConfigDialog({
       {/* Only while installing: turning a shortcut back off again needs a
           remove-from-homepage path MOS does not have yet, and a switch that
           silently only works one way is worse than not offering it. */}
-      {homepageAvailable && !running ? <RowSwitch
+      {homepageAvailable && !running && !stopped ? <RowSwitch
         checked={showOnHomepage}
         disabled={busy}
         label="Show on Homepage"
@@ -763,7 +766,7 @@ export function AppConfigDialog({
       {appName} was set up but never finished starting. Finish install picks up where it stopped &mdash;
       the settings above are already saved and are not asked for twice.
     </p> : null}
-    {!canInstall ? <p className="mos-row-help mos-row-help-permanent">
+    {!canInstall && !stopped ? <p className="mos-row-help mos-row-help-permanent">
       Fill in the highlighted settings to install {appName}.
     </p> : null}
 

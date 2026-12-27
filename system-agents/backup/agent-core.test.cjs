@@ -55,6 +55,7 @@ class FakeSystem {
   async startContainer(name) { this.events.push(['startContainer', name]); }
   async removeContainer(name) { this.events.push(['removeContainer', name]); }
   async stopService(name) { this.events.push(['stopService', name]); }
+  async endTerminalAccess() { this.events.push(['endTerminalAccess']); }
   async startService(name) { this.events.push(['startService', name]); }
   async reloadCaddy() { this.events.push(['reloadCaddy']); }
 
@@ -426,6 +427,7 @@ test('full restore reconciles absence: post-backup app volumes cannot survive or
   assert.equal(finished.verification.apps.matched, true);
   assert.equal(finished.verification.volumes.matched, true);
   assert.equal(finished.validation.checks.checksums, true);
+  assert.ok(w.system.events.some(([event]) => event === 'endTerminalAccess'), 'a terminal grant names an assistant from the state the restore replaces');
 
   // Presence: Stirling is back at the checkpoint.
   assert.equal(fs.readFileSync(path.join(w.system.volumeDir('mos-app-stirling-pdf-configs'), 'data.txt'), 'utf8'), 'stirling-v1');

@@ -40,9 +40,10 @@ function grantGroups(client: AiClient, sources: AiSource[]) {
 }
 
 // At most three app names across the whole line, spent level by level; the rest are counted.
-export function grantsMeta(client: AiClient, sources: AiSource[]) {
+// An assistant holding terminal access is allowed more than any app level, so it is never "nothing".
+export function grantsMeta(client: AiClient, sources: AiSource[], terminalHeld = false) {
   const groups = grantGroups(client, sources);
-  if (!groups.length) return 'Nothing allowed yet';
+  if (!groups.length) return terminalHeld ? null : 'Nothing allowed yet';
   let namesLeft = META_NAMES;
   return groups.map((group) => {
     const names = group.sources.map((source) => source.name);
@@ -53,11 +54,11 @@ export function grantsMeta(client: AiClient, sources: AiSource[]) {
   }).join(' · ');
 }
 
-export function clientMeta(client: AiClient, sources: AiSource[], tunnel: AiTunnel | null) {
+export function clientMeta(client: AiClient, sources: AiSource[], tunnel: AiTunnel | null, terminalHeld = false) {
   if (!client.enabled) return 'Turned off · settings kept';
   if (tunnelBroken(client, tunnel)) return lastConnected(client);
   if (tunnel && tunnel.state !== 'connected') return TUNNEL_WORDS[tunnel.state];
-  return [client.route === 'app' ? 'Installed app' : null, tunnel ? 'Through OpenAI\'s tunnel' : null, lastConnected(client), grantsMeta(client, sources)].filter(Boolean).join(' · ');
+  return [client.route === 'app' ? 'Installed app' : null, tunnel ? 'Through OpenAI\'s tunnel' : null, lastConnected(client), grantsMeta(client, sources, terminalHeld)].filter(Boolean).join(' · ');
 }
 
 export function headLead(sources: AiSource[]) {

@@ -120,6 +120,8 @@ class AppPackageService {
     this.externalClient = externalClient;
     this.homeLinks = homeLinks;
     this.limiter = limiter;
+    // Apps this Suite Manager is applying now, so the Apps screen never takes one for an install lost in a restart.
+    this.applying = new Set();
     this.now = now;
     this.officialRepository = officialRepository;
     this.oidcValues = oidcValues;
@@ -317,7 +319,7 @@ class AppPackageService {
       integrations: this.store.getAppIntegrations(),
       ownerEnv: this.store.getAppEnv(instance.id),
       packageId: instance.packageId,
-    }).map((projection) => withAppliedIdentity(projection, applied.get(projection.kind), instance.updatedAt));
+    }).map((projection) => withAppliedIdentity(projection, applied.get(projection.kind), instance.updatedAt, this.platformRevision));
   }
 
   // The commit this Suite Manager runs from, which derives every app's wiring; null when it cannot say.
@@ -480,6 +482,11 @@ class AppPackageService {
     };
   }
 
+  // A start the agent reports that no request of this Suite Manager made: an install it lost in a restart.
+  startIsUnclaimed(packageId) {
+    return !this.applying.has(packageId) && !this.installProgressOf(packageId).runtimeApplied;
+  }
+
   // The install flow's apply runs for minutes, so a second tab or a reload can
   // ask again mid-build. Its own key refuses that without gating stop or uninstall.
   async startPackageRuntime(packageId, requestContext = {}) {
@@ -515,6 +522,7 @@ class AppPackageService {
     const appUrl = requestContextForPackage(packageId, requestContext);
     const { appHost, publicUrl } = appPublicIdentity(projections, appUrl);
     let result;
+    this.applying.add(packageId);
     try {
       result = await this.agent.apply({
         appHost,
@@ -550,6 +558,8 @@ class AppPackageService {
         });
       } catch { /* the original failure is the one that matters */ }
       throw error;
+    } finally {
+      this.applying.delete(packageId);
     }
 
     const at = this.now().toISOString();
@@ -598,7 +608,9 @@ class AppPackageService {
   accountRequestFor(manifest, { config = {}, password } = {}) {
     const declared = accountOf(manifest);
     if (!declared) return null;
-    const username = declared.usernameField ? String(config[declared.usernameField] ?? '').trim() : '';
+    const username = declared.usernameField ? String(config[declared.usernameField] ?? '') : '';
+    // Refused rather than trimmed: the name is stored as typed, and the app's other settings are built from it.
+    if (username !== username.trim()) throw new AppPackageServiceError('APP_ACCOUNT_INPUT_INVALID', 'Type the sign-in name without spaces before or after it.', 422);
     const problem = accountInputProblem(declared, { password, username });
     if (problem) throw new AppPackageServiceError('APP_ACCOUNT_INPUT_INVALID', problem.message, 422);
     return { email: this.store.getOwner()?.email || '', password, username };
@@ -778,7 +790,8 @@ class AppPackageService {
     return { capabilityId, providerCapability, providerPackage, secrets, values };
   }
 
-  async reapplyIntegrationRelationship(relationship, requestContext = {}) {
+  // `consumerApplied`: the consumer was just applied on this platform, so only its network join is left.
+  async reapplyIntegrationRelationship(relationship, requestContext = {}, { consumerApplied = false } = {}) {
     const provider = this.store.getAppInstances().find((item) => item.id === relationship.providerInstanceId);
     const consumer = this.store.getAppInstances().find((item) => item.id === relationship.consumerInstanceId);
     if (!provider || !consumer) {
@@ -828,7 +841,7 @@ class AppPackageService {
         providerUrl: requestContextForPackage(provider.packageId, requestContext),
         slotId: relationship.consumerIntegrationSlot,
       });
-      await this.applyPackageRuntime(consumer.packageId, requestContextForPackage(consumer.packageId, requestContext));
+      if (!consumerApplied) await this.applyPackageRuntime(consumer.packageId, requestContextForPackage(consumer.packageId, requestContext));
       const network = await this.agent.connectNetwork(networkConnectRequest(
         { manifest: this.installedPackageFor(consumer).manifest, packageId: consumer.packageId },
         { manifest: this.installedPackageFor(provider).manifest, packageId: provider.packageId },
@@ -927,7 +940,11 @@ class AppPackageService {
 
   // Why the app cannot run now, when the drive its folders are on is unplugged or ejected.
   async pausedDriveReason(packageId) {
-    const pausedOn = (await this.storageDrives() || []).find((drive) => (drive.apps || []).includes(packageId) && ['away', 'ejected'].includes(drive.state));
+    const drives = await this.storageDrives() || [];
+    if (drives.some((drive) => drive.state === 'read-only' && (drive.writers || []).includes(packageId))) {
+      return 'This app saves files to its drive, which can only be read right now, so it stays stopped. It starts by itself once the drive can be written again.';
+    }
+    const pausedOn = drives.find((drive) => (drive.apps || []).includes(packageId) && ['away', 'ejected'].includes(drive.state));
     if (!pausedOn) return null;
     const drive = pausedOn.name || pausedOn.label || 'its drive';
     return `This app is paused while ${drive} is ${pausedOn.state === 'away' ? 'unplugged' : 'ejected'}. Plug it in and choose Use it again in Settings → Storage.`;
