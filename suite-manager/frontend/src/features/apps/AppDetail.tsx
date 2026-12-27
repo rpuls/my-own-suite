@@ -1,6 +1,6 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 
-import { ActionMenu, AdvancedPanel, AppConnect, Dialog, Icon, Notice, Rows, Spinner, TextInput, Tooltip } from '../../components/ui';
+import { ActionMenu, AdvancedPanel, AppConnect, Dialog, Icon, Notice, Rows, Spinner, TextInput, Tooltip, useSlideOverFocus } from '../../components/ui';
 import { AiAppAccess } from '../settings/ai/AiAppAccess';
 import { AppConfigDialog, ownerDefault } from './AppConfigDialog';
 import { DriveChoice, driveFoldersLine, folderList, useDriveChoice } from './DriveChoice';
@@ -173,6 +173,8 @@ export function AppDetail({
 }) {
   const [guideOpen, setGuideOpen] = useState(false);
   const [confirmUninstall, setConfirmUninstall] = useState(false);
+  const layerRef = useRef<HTMLDivElement>(null);
+  useSlideOverFocus(layerRef, onClose);
   // One dialog for install and for settings afterwards, so an app is configured
   // in a single place rather than in a "Prepare" panel before and a separate
   // technical dialog after.
@@ -360,10 +362,10 @@ export function AppDetail({
     ...(app.instance ? [{ label: 'Uninstall', onSelect: () => setConfirmUninstall(true) }] : []),
   ];
 
-  return <div className={`suite-app-detail-layer${guideOpen ? ' has-guide' : ''}`}>
+  return <div className={`suite-app-detail-layer${guideOpen ? ' has-guide' : ''}`} ref={layerRef}>
     <button aria-label="Close app details" className="suite-app-detail-backdrop" onClick={onClose} tabIndex={-1} type="button" />
     {guideOpen && hasGuide(app) ? <AppGuidePanel app={app} onClose={() => setGuideOpen(false)} onStatus={(status) => onGuideStatus(app, status)} updating={guideUpdating} /> : null}
-    <aside aria-label={`${app.name} details`} aria-modal="true" className="suite-app-detail" role="dialog">
+    <aside aria-label={`${app.name} details`} aria-modal="true" className="suite-app-detail" role="dialog" tabIndex={-1}>
       {/* The first package screenshot is the hero backdrop, fading into the
           drawer surface behind the name. A package without screenshots keeps
           the same arrangement on the plain drawer surface. */}

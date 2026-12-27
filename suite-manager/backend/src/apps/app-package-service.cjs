@@ -1040,6 +1040,10 @@ class AppPackageService {
         reject(`${name} needs a value.`);
         continue;
       }
+      if (entry.value.includes('\u0000')) {
+        reject(`${name} contains a character apps cannot receive.`);
+        continue;
+      }
       validated.push({ held, name, secret, service, value: entry.value });
     }
     if (details.length) {

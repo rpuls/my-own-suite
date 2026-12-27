@@ -1,4 +1,4 @@
-import { Fragment, createContext, useContext, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ButtonHTMLAttributes, type CSSProperties, type InputHTMLAttributes, type ReactNode, type SelectHTMLAttributes, type TextareaHTMLAttributes } from 'react';
+import { Fragment, createContext, useContext, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ButtonHTMLAttributes, type CSSProperties, type InputHTMLAttributes, type ReactNode, type RefObject, type SelectHTMLAttributes, type TextareaHTMLAttributes } from 'react';
 import { createPortal } from 'react-dom';
 import { AI_DIRECTION_WORDS, AI_ICON_PATHS, AI_PICTURE, AI_PICTURE_VIEWBOX, SUITE_MARK, type AiDirection, type AiIconName, type AiPictureSize } from './ai-drawing';
 
@@ -807,6 +807,29 @@ function focusReturn(opener: Element | null) {
     if (opener instanceof HTMLElement && opener.isConnected) opener.focus();
     if (document.activeElement !== opener && heading?.isConnected) heading.focus();
   };
+}
+
+// A slide-over panel that is not a Dialog, such as an app's details, takes the keyboard the same way:
+// focus moves into it, Tab stays inside, Escape closes it, and focus goes back to what opened it.
+export function useSlideOverFocus(layerRef: RefObject<HTMLElement | null>, onClose: () => void) {
+  const onCloseRef = useRef(onClose);
+  useEffect(() => { onCloseRef.current = onClose; }, [onClose]);
+  useEffect(() => {
+    const restoreFocus = focusReturn(document.activeElement);
+    const layer = layerRef.current;
+    if (layer && !layer.contains(document.activeElement)) layer.querySelector<HTMLElement>('[role="dialog"]')?.focus();
+    const onKeyDown = (event: KeyboardEvent) => {
+      // A dialog or menu opened from the panel owns the keyboard until it closes.
+      if (!layer || document.querySelector('.suite-modal-backdrop, .suite-actions-popover')) return;
+      if (event.key === 'Escape') onCloseRef.current();
+      if (event.key === 'Tab') keepFocusInside(layer, event);
+    };
+    document.addEventListener('keydown', onKeyDown);
+    return () => {
+      document.removeEventListener('keydown', onKeyDown);
+      restoreFocus();
+    };
+  }, [layerRef]);
 }
 
 export function Dialog({ children, className, dismissible = true, footer, header, onClose, status, title }: {

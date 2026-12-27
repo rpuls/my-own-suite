@@ -1778,6 +1778,11 @@ a.suite-files-name {
   backdrop-filter: var(--mos-frost-filter-backdrop);
 }
 
+/* The panel takes focus only so Tab starts inside it; its controls show the ring. */
+.suite-app-detail:focus {
+  outline: none;
+}
+
 .suite-app-detail {
   position: absolute;
   top: 0;

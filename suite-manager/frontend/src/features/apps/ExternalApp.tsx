@@ -1,6 +1,6 @@
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 
-import { AdvancedPanel, DisclosureRow, Icon, Notice } from '../../components/ui';
+import { AdvancedPanel, DisclosureRow, Icon, Notice, useSlideOverFocus } from '../../components/ui';
 import { initialSetupConfig, requiredSetupMissing, setupFieldsNeedInput } from './AppConfigDialog';
 import type { Owner } from '../setup/types';
 import { appSourceLabel } from '../../lib/app-sources';
@@ -32,13 +32,15 @@ export function ExternalAppDetail({ card, installError, installing, onClose, onI
   owner: Owner;
   source: ExternalSourceCoordinates;
 }) {
+  const layerRef = useRef<HTMLDivElement>(null);
+  useSlideOverFocus(layerRef, onClose);
   const permissions = card.permissions;
   const [setupConfig, setSetupConfig] = useState<Record<string, string>>(() => initialSetupConfig(card, owner));
   const inputFields = setupFieldsNeedInput(card);
   const canInstall = card.validation.valid && !card.packageErrors.length && !requiredSetupMissing(card, setupConfig) && !installing;
-  return <div className="suite-app-detail-layer">
+  return <div className="suite-app-detail-layer" ref={layerRef}>
     <button aria-label="Close package details" className="suite-app-detail-backdrop" onClick={onClose} tabIndex={-1} type="button" />
-    <aside aria-label={`${card.name} details`} aria-modal="true" className="suite-app-detail" role="dialog">
+    <aside aria-label={`${card.name} details`} aria-modal="true" className="suite-app-detail" role="dialog" tabIndex={-1}>
       {/* An external package never ships screenshots, so this is the same hero
           without a cover image. */}
       <header className="suite-app-detail-hero">

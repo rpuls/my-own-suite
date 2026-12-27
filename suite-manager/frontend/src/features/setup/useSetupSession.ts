@@ -69,7 +69,7 @@ function errorMessage(body: ApiErrorBody, fallback: string): string {
 
 // An app waiting on "Sign in with My Own Suite" sends the owner here with the
 // provider's own address to return to; only that exact shape is followed.
-function pendingAppSignIn(): string | null {
+export function pendingAppSignIn(): string | null {
   const target = new URLSearchParams(window.location.search).get('continue');
   return target && /^\/oidc\/interaction\/[A-Za-z0-9_-]+$/u.test(target) ? target : null;
 }

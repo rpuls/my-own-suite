@@ -148,6 +148,21 @@ test('owner env survives a restart and a stop-then-start, because every runtime 
   assert.equal(applied().PAPERLESS_OUTLOOK_OAUTH_CLIENT_SECRET, 'client-secret-value');
 });
 
+test('a value with a character no app can receive is refused before anything restarts', async (t) => {
+  const root = await tempStateDir();
+  const store = new SuiteManagerStore(path.join(root, 'state'));
+  t.after(() => store.close());
+  const { service } = await installedPaperless(root, store);
+
+  await assert.rejects(
+    () => service.savePackageEnvironment('paperless-ngx', {
+      entries: [{ name: 'MY_FLAG', secret: false, value: 'a\u0000b' }],
+    }, requestContext().publicUrlFor('paperless-ngx')),
+    (error) => error.code === 'APP_ENV_INVALID' && /MY_FLAG contains a character apps cannot receive\./u.test(error.details[0].message),
+  );
+  assert.deepEqual(store.getAppEnv(store.getAppInstanceByPackageId('paperless-ngx').id), []);
+});
+
 test('a name the app package already sets is refused, and the refusal names it', async (t) => {
   const root = await tempStateDir();
   const store = new SuiteManagerStore(path.join(root, 'state'));

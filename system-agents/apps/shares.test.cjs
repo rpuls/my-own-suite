@@ -66,6 +66,7 @@ function fakeNas({ answering = true, refuse = null } = {}) {
   };
   const execute = async (file, args) => {
     calls.push([file, ...args]);
+    if (file === 'stat' && state.statHangs) return new Promise(() => {});
     if (file === 'mount') {
       const options = args[args.indexOf('-o') + 1];
       credentials.push({ path: options.split('credentials=')[1], text: fs.readFileSync(options.split('credentials=')[1], 'utf8') });
@@ -115,6 +116,20 @@ test('a share that does not answer is listed as such and never looked into', asy
   assert.deepEqual([share.state, share.mountPath, share.availableBytes], ['unreachable', null, null]);
   assert.match(share.reason, /Nothing answered at nas/u);
   assert.deepEqual((await nas.storage.usage()).backups, []);
+});
+
+test('a share that accepts connections but never answers is listed as stalled without holding up the list', async () => {
+  const nas = fakeNas();
+  const id = await connectedShare(nas);
+  nas.state.statHangs = true;
+  const started = Date.now();
+  const share = (await nas.storage.drives()).find((drive) => drive.id === id);
+  assert.ok(Date.now() - started < 10_000);
+  assert.deepEqual([share.state, share.mountPath, share.availableBytes, share.holdsBackups], ['unreachable', null, null, false]);
+  assert.match(share.reason, /^nas accepts connections but does not answer/u);
+  const again = (await nas.storage.drives()).find((drive) => drive.id === id);
+  assert.equal(again.state, 'unreachable');
+  assert.equal(nas.calls.filter(([file]) => file === 'stat').length, 1, 'a check still stuck in the kernel is not started again');
 });
 
 test('the reconnect loop opens a share that should be open, and leaves one the NAS refused', async () => {

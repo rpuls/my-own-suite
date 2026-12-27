@@ -21,6 +21,8 @@ const PROBE_TTL_MS = 5_000;
 // drive's files are, whatever owners the server itself reports.
 const SHARE_MOUNT_OPTIONS = `vers=3,soft,echo_interval=10,uid=${FILES_ID},gid=${FILES_ID},forceuid,forcegid,file_mode=0664,dir_mode=0775,nounix,nodev,nosuid,noexec`;
 const MOUNT_TIMEOUT_MS = 30_000;
+const SPACE_TIMEOUT_MS = 3_000;
+const STALLED = Symbol('stalled');
 
 function shareMountPath(id, root) {
   return path.posix.join(root, id);
@@ -99,6 +101,16 @@ function unreachableReason(server) {
   return `Nothing answered at ${server}. Check that it is switched on and on the same network as this server; an address such as 192.168.1.20 works too.`;
 }
 
+function stalledReason(server) {
+  return `${server} accepts connections but does not answer. It may be busy or starting up; MOS keeps trying every minute.`;
+}
+
+function parseSpace(stdout) {
+  const [available, blockSize, blocks] = String(stdout || '').trim().split(/\s+/u).map(Number);
+  if (![available, blockSize, blocks].every(Number.isFinite) || !blockSize) return null;
+  return { availableBytes: available * blockSize, sizeBytes: blocks * blockSize };
+}
+
 // mount.cifs says what went wrong as a kernel error number. A wrong password is
 // never retried by itself: a NAS can lock an account that keeps failing. A missing
 // folder is, because a NAS can answer before its volume is unlocked.
@@ -152,6 +164,21 @@ class NetworkShares {
     this.runtimeDir = runtimeDir;
     this.probes = new Map();
     this.attaching = new Map();
+    this.spaceChecks = new Map();
+  }
+
+  // statfs on a mount whose server accepts TCP but never answers blocks in the kernel, so it
+  // runs in a child process and is waited for only briefly; a check still stuck is not repeated.
+  async space(target) {
+    if (!this.spaceChecks.has(target)) {
+      const check = this.execute('stat', ['-f', '-c', '%a %S %b', target], { timeoutMs: 60_000 })
+        .then((answer) => parseSpace(answer?.stdout), () => null)
+        .finally(() => this.spaceChecks.delete(target));
+      this.spaceChecks.set(target, check);
+    }
+    let timer;
+    const late = new Promise((resolve) => { timer = setTimeout(() => resolve(STALLED), SPACE_TIMEOUT_MS); });
+    return Promise.race([this.spaceChecks.get(target), late]).finally(() => clearTimeout(timer));
   }
 
   records() {
@@ -196,14 +223,16 @@ class NetworkShares {
     const target = shareMountPath(record.id, this.mountRoot);
     const found = await this.mounted(record);
     const answering = !record.ejected && await this.reachable(record.server);
-    const state = record.ejected ? 'ejected' : !answering ? 'unreachable' : found ? (found.readOnly ? 'read-only' : 'ready') : 'failed';
+    let state = record.ejected ? 'ejected' : !answering ? 'unreachable' : found ? (found.readOnly ? 'read-only' : 'ready') : 'failed';
+    const space = state === 'ready' || state === 'read-only' ? await this.space(target) : null;
+    const stalled = space === STALLED;
+    if (stalled) state = 'unreachable';
     const open = state === 'ready' || state === 'read-only';
-    const space = open ? spaceOf(target) : null;
     const reasons = {
       ejected: 'You disconnected this shared folder. Connect it again to use it.',
       failed: record.problem?.reason || 'MOS has not opened this shared folder yet. It tries again every minute.',
       'read-only': 'Your apps can read this shared folder, but nothing can be saved to it.',
-      unreachable: `${unreachableReason(record.server)} MOS keeps trying every minute.`,
+      unreachable: stalled ? stalledReason(record.server) : `${unreachableReason(record.server)} MOS keeps trying every minute.`,
     };
     return {
       apps: record.apps || [],

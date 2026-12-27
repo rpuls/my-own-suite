@@ -301,7 +301,8 @@ export type AppDriveNotice = { body: string; linkLabel: string; title: string; v
 // What an app's own page says when its drive is not simply working, or null. The
 // link goes to Settings → Storage; the view renders it after the body.
 export function appDriveNotice(app: { id: string; name: string }, entry: StorageEntry | undefined, folders: string): AppDriveNotice | null {
-  if (!entry || entry.state === 'ready') return null;
+  // An available drive is plugged in and opens as the app starts on it.
+  if (!entry || entry.state === 'ready' || entry.state === 'available') return null;
   const appName = app.name;
   const drive = entry.name;
   if (entry.state === 'read-only' && entry.writers.includes(app.id)) {
@@ -312,7 +313,7 @@ export function appDriveNotice(app: { id: string; name: string }, entry: Storage
   switch (entry.state) {
     case 'read-only': return { body: `${appName} can show what is in ${folders}, but nothing can be saved there until ${drive} is checked on a Windows computer.`, linkLabel: 'See how in Settings → Storage', title: `${appName} can read its ${drive} but not save to it`, variant: 'warning' };
     case 'away': return { body: `${appName} cannot show your ${folders} until ${drive} is plugged back in.`, linkLabel: 'See it in Settings → Storage', title: `${appName}'s ${drive} is not connected`, variant: 'warning' };
-    case 'unreachable': return { body: `${appName} cannot show your ${folders} until ${drive} answers again. MOS keeps trying every minute.`, linkLabel: 'See it in Settings → Storage', title: `${appName}'s ${drive} is not answering`, variant: 'warning' };
+    case 'unreachable': return { body: `${appName} cannot ${entry.writers.includes(app.id) ? 'save to' : 'show'} your ${folders} until ${drive} answers again. MOS keeps trying every minute.`, linkLabel: 'See it in Settings → Storage', title: `${appName}'s ${drive} is not answering`, variant: 'warning' };
     case 'ejected': if (entry.kind === 'share') return { body: `Connect ${drive} again and ${appName} returns on its own.`, linkLabel: 'Connect it in Settings → Storage', title: `${appName} is paused — its ${drive} was disconnected`, variant: 'info' };
       return { body: `Plug the drive back in and ${appName} returns on its own. Or use the drive again without touching the cable.`, linkLabel: 'Use it again in Settings → Storage', title: `${appName} is paused — its ${drive} was ejected`, variant: 'info' };
     default: return { body: `${appName} cannot show your ${folders}. ${stateSentence(entry)}`, linkLabel: 'See it in Settings → Storage', title: `${appName}'s ${drive} could not be opened`, variant: 'warning' };
