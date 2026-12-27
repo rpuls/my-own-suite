@@ -252,3 +252,26 @@ test('an update agent that does not answer is reported as unavailable, not as no
   assert.equal(progress.available, false);
   assert.equal(progress.job, null);
 });
+
+test('a platform update waits while an app is being installed or changed, naming it', async () => {
+  let started = false;
+  let busy = ['Stirling PDF'];
+  const service = new UpdateService({
+    agent: {
+      startUpdate: async () => { started = true; return {}; },
+      status: async () => agentPayload({ updateAvailable: true }),
+    },
+    busyApps: () => busy,
+  });
+
+  await assert.rejects(() => service.start(), (error) => {
+    assert.equal(error.code, 'UPDATE_WAITS_FOR_APPS');
+    assert.match(error.message, /installing or changing Stirling PDF/u);
+    return true;
+  });
+  assert.equal(started, false);
+
+  busy = [];
+  await service.start();
+  assert.equal(started, true);
+});

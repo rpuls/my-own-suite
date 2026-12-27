@@ -314,7 +314,11 @@ function createServices({
     stateDir,
     store: setup.store,
   });
-  const updates = new UpdateService({ agent: updateAgent, appPackages, backupAgent, diagnosticsAgent });
+  const busyApps = () => {
+    const names = appPackages.appNames();
+    return [...new Set([...installJobs.running(), ...updateJobs.running(), ...driveJobs.running()])].map((id) => names.get(id)?.name || id);
+  };
+  const updates = new UpdateService({ agent: updateAgent, appPackages, backupAgent, busyApps, diagnosticsAgent });
   const attention = new AttentionService({ aiConnections, appPackages, backupAgent, chatGptTunnel, installJobs, storage, store: setup.store, updateJobs, updates });
 
   const services = {

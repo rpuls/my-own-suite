@@ -1,4 +1,5 @@
 const { buildOperationDiagnostics } = require('../diagnostics/operation-diagnostics.cjs');
+const { CodedError } = require('../../../../shared/coded-error.cjs');
 
 // The update agent already trims a failed step's output to its last lines;
 // this is the ceiling on what a status poll carries should that ever change.
@@ -210,8 +211,9 @@ function unavailableStatus(error, hostPatches) {
 const CHECK_MAX_AGE_MS = 6 * 3_600_000;
 
 class UpdateService {
-  constructor({ agent, appPackages = null, backupAgent = null, diagnosticsAgent = null, now = () => Date.now() }) {
+  constructor({ agent, appPackages = null, backupAgent = null, busyApps = () => [], diagnosticsAgent = null, now = () => Date.now() }) {
     this.agent = agent;
+    this.busyApps = busyApps;
     // The apps a platform update brings onto the new version after it restarts.
     this.appPackages = appPackages;
     this.now = now;
@@ -305,24 +307,21 @@ class UpdateService {
   async start(input = {}) {
     const status = await this.status();
     if (!status.managedApplyAvailable) {
-      const error = new Error('Managed update apply is unavailable on this install.');
-      error.statusCode = 503;
-      throw error;
+      throw new CodedError('UPDATE_APPLY_UNAVAILABLE', 'Managed update apply is unavailable on this install.', { statusCode: 503 });
     }
     if (status.currentJob && (status.currentJob.status === 'queued' || status.currentJob.status === 'running')) {
-      const error = new Error('An update job is already running.');
-      error.statusCode = 409;
-      throw error;
+      throw new CodedError('UPDATE_ALREADY_RUNNING', 'An update job is already running.', { statusCode: 409 });
+    }
+    // The update restarts the app service, which would cut an install or app update off mid-build.
+    const busy = this.busyApps();
+    if (busy.length) {
+      throw new CodedError('UPDATE_WAITS_FOR_APPS', `MOS is still installing or changing ${busy.join(', ')}. Update once that has finished.`, { statusCode: 409 });
     }
     if (status.updateAvailable === null) {
-      const error = new Error(`Could not check for updates: ${status.checkFailure?.reason || 'the last check did not complete.'}`);
-      error.statusCode = 409;
-      throw error;
+      throw new CodedError('UPDATE_CHECK_FAILED', `Could not check for updates: ${status.checkFailure?.reason || 'the last check did not complete.'}`, { statusCode: 409 });
     }
     if (!status.updateAvailable) {
-      const error = new Error('This machine is already up to date on its current track.');
-      error.statusCode = 409;
-      throw error;
+      throw new CodedError('UPDATE_NOT_AVAILABLE', 'This machine is already up to date on its current track.', { statusCode: 409 });
     }
     // The agent refuses to begin on top of backup work, naming what is
     // running; that sentence reaches the owner as it is.

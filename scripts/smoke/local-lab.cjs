@@ -115,8 +115,11 @@ async function install(base) {
   writeHosts(address);
   serveHostsToContainers(address);
   removeForeignEngine();
+  // The bootstrap of <base> itself: a newer one would give the lab host state <base> never had.
+  const baseTree = fs.mkdtempSync(path.join(os.tmpdir(), 'mos-local-lab-base-'));
+  run('bash', ['-c', `sudo git -C ${LAB_REPO} archive ${LAB_BRANCH} | tar -x -C ${baseTree}`]);
   const script = run(process.execPath, [
-    'scripts/installers/render-bootstrap.cjs', '--target', 'shell', '--repo-url', LAB_REPO, '--repo-ref', LAB_BRANCH,
+    path.join(baseTree, 'scripts/installers/render-bootstrap.cjs'), '--target', 'shell', '--repo-url', LAB_REPO, '--repo-ref', LAB_BRANCH,
     '--domain', DOMAIN, '--front-door', 'ssh-bootstrap', '--disposable-lab',
   ], { capture: true });
   const file = path.join(os.tmpdir(), 'mos-local-lab-bootstrap.sh');

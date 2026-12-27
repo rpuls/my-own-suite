@@ -384,6 +384,9 @@ test('a server with no record of an applied commit owes an update only when its 
     const owed = await collectStatus(paths);
     assert.equal(owed.unfinished, true);
     assert.equal(owed.updateAvailable, true);
+
+    write(path.join(paths.jobsDir, 'c.json'), JSON.stringify({ id: 'c', status: 'running', updatedAt: '2026-12-27T05:40:00.000Z' }));
+    assert.equal((await collectStatus(paths)).unfinished, true, 'the job finishing it is not the latest finished job');
   } finally {
     delete process.env.MOS_UPDATE_SKIP_RELEASE_LOOKUP;
   }

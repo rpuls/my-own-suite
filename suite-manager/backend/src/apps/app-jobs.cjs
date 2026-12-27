@@ -17,6 +17,10 @@ class AppJobs {
     this.forgottenWhileRunning = new WeakSet();
   }
 
+  running() {
+    return [...this.jobs].filter(([, job]) => job.status === 'running').map(([packageId]) => packageId);
+  }
+
   // Elapsed by the server's clock, which the polling browser does not share.
   get(packageId) {
     const job = this.jobs.get(packageId);

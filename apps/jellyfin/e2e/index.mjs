@@ -35,14 +35,22 @@ const SIGNED_IN = /Favorites/u;
 
 // A tab that already signed in, as after a drive drill, stays signed in.
 async function signIn(page, setup) {
-  await reloadUntil(page, /Sign In|Please sign in|Manual Login|Favorites/iu, 'Jellyfin should offer its sign-in page');
-  if (SIGNED_IN.test(await page.locator('body').innerText())) return;
-  const manual = page.getByRole('button', { name: /Manual Login/iu });
-  if (await manual.isVisible().catch(() => false)) await manual.click();
-  await page.locator('#txtManualName').fill(setup.adminName);
-  await page.locator('#txtManualPassword').fill(setup.adminPassword);
-  await page.getByRole('button', { exact: true, name: 'Sign In' }).click();
-  await expect(page.locator('body')).toContainText(/My Media|Movies/iu, { timeout: 60000 });
+  for (let attempt = 1; ; attempt += 1) {
+    await reloadUntil(page, /Sign In|Please sign in|Manual Login|Favorites/iu, 'Jellyfin should offer its sign-in page');
+    if (SIGNED_IN.test(await page.locator('body').innerText())) return;
+    // The login page swaps its server-select view for the manual form while it loads, so the button can vanish under the click.
+    const manual = page.getByRole('button', { name: /Manual Login/iu });
+    if (await manual.isVisible().catch(() => false)) await manual.click({ timeout: 5000 }).catch(() => undefined);
+    await page.locator('#txtManualName').fill(setup.adminName);
+    await page.locator('#txtManualPassword').fill(setup.adminPassword);
+    await page.getByRole('button', { exact: true, name: 'Sign In' }).click();
+    try {
+      await expect(page.locator('body')).toContainText(/My Media|Movies/iu, { timeout: 60000 });
+      return;
+    } catch (error) {
+      if (attempt >= 3) throw error;
+    }
+  }
 }
 
 async function filmsNamed(page, setup, name) {
