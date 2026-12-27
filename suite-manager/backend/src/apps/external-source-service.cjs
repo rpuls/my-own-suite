@@ -306,6 +306,13 @@ class ExternalSourceService {
   // `packageId` is required whenever the source publishes more than one package —
   // the client refuses to choose, because an install whose identity depended on
   // directory order would be a different app on the next push.
+  // A link naming the default branch by name is the same branch as the bare repository link.
+  async followsSameBranch(source, ref) {
+    if ((source.ref || null) === (ref || null)) return true;
+    const defaultBranch = await this.client.defaultBranch(source);
+    return (source.ref || defaultBranch) === (ref || defaultBranch);
+  }
+
   async installUrl(input, { config = {}, packageId = null } = {}) {
     if (!this.appPackages?.installExternalPackage) {
       throw new ExternalSourceError('SOURCE_INSTALL_UNAVAILABLE', 'Installing external packages is unavailable.');
@@ -320,7 +327,7 @@ class ExternalSourceService {
     if (existing && !sourceInstallable(existing)) {
       throw new ExternalSourceError('SOURCE_NOT_INSTALLABLE', 'This source is not active, so new installs are blocked.');
     }
-    if (existing && (existing.ref || null) !== (parsed.ref || null)) {
+    if (existing && !(await this.followsSameBranch(existing, parsed.ref))) {
       const follows = existing.ref ? `the ${existing.ref} branch` : 'its default branch';
       throw new ExternalSourceError('SOURCE_FOLLOWS_OTHER_BRANCH', `You added this source on ${follows}, so its apps install and update from there. Install from that link, or remove the source and add it from the other branch.`);
     }

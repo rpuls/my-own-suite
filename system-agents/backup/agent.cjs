@@ -34,6 +34,7 @@ const { machineHasVault, readVaultDescriptor, vaultAsksForPassword } = require('
 const { VaultAgentClient } = require('../../suite-manager/backend/src/settings/vault-agent-client.cjs');
 const { AppAgentClient } = require('../../suite-manager/backend/src/apps/app-agent-client.cjs');
 const { AppPackageService } = require('../../suite-manager/backend/src/apps/app-package-service.cjs');
+const { readPlatformRevision } = require('../../shared/platform-revision.cjs');
 const { HomepageAgentClient } = require('../../suite-manager/backend/src/homepage/homepage-agent-client.cjs');
 const { HomepageService } = require('../../suite-manager/backend/src/homepage/homepage-service.cjs');
 const { BACKUPS_DIR, STORAGE_MOUNT_ROOT, STORAGE_REGISTRY_FILENAME } = require('../../shared/storage-contract.cjs');
@@ -595,9 +596,11 @@ async function reconcileRestoredApps(logMessage, onProgress = () => {}) {
   const store = new SuiteManagerStore(stateDir);
   const notStarted = [];
   try {
+    // Recording the revision it applies with stops Suite Manager re-applying every app again at its start.
     const appPackages = new AppPackageService({
       agent: new AppAgentClient(),
       appsDir: path.join(repoDir, 'apps'),
+      platformReapply: { platformRevision: readPlatformRevision(repoDir) },
       store,
     });
     const instances = store.getAppInstances().filter((instance) => instance.status === 'installed' && instance.enabled);

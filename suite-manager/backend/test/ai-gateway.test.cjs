@@ -321,6 +321,7 @@ test('Suite Manager lists apps and the dashboard at See and restarts an app at S
   const apps = (await h.call(token, 'mos_list_apps')).content[0].text;
   assert.match(apps, /^<untrusted-data source="Suite Manager">/u);
   assert.match(apps, /"app": "memos"/u);
+  assert.match(apps, /"turnedOn": true/u);
 
   h.connections.setLevel(client.id, 'mos', 'act');
   assert.match((await h.call(token, 'mos_restart_app', { app: 'Memos' })).content[0].text, /Memos restarted/u);

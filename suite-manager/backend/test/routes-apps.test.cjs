@@ -14,7 +14,7 @@ const homepageConfig = { homepage: true };
 
 // Every app package method the routes call, recording what it was handed.
 function recordingPackages(calls) {
-  return new Proxy({}, {
+  return new Proxy({ pausedDriveReason: async () => null }, {
     get: (target, name) => target[name] ?? ((...args) => { calls.push([name, ...args]); return { called: name }; }),
   });
 }
@@ -183,11 +183,27 @@ test('each package action reaches the package service with the app URLs it needs
   assert.deepEqual(forgotten, [['sign-in', 'notes'], ['sign-in', 'notes'], ['install', 'notes'], ['update', 'notes'], ['ai']], 'a stop and an uninstall forget what the app holds from MOS sign-in; an uninstall also drops the jobs that described the app and what assistants could do in it');
 });
 
+test('an app its paused drive holds is not offered an update, so the update cannot strand it', async () => {
+  const begun = [];
+  const appPackages = { pausedDriveReason: async () => 'This app is paused while LABDRIVE is unplugged.', preparePackageUpdate: () => begun.push('prepare') };
+  const updateJobs = { begin: () => begun.push('update') };
+
+  await withRoutes({ appPackages, updateJobs }, async (call) => {
+    for (const action of ['prepare-update', 'update-job']) {
+      const refused = await call('POST', `/apps/packages/notes/${action}`, { body: {} });
+      assert.equal(refused.status, 409, action);
+      assert.equal(refused.json().code, 'APP_DRIVE_PAUSED');
+      assert.match(refused.json().error, /^Update this app once its drive is back\. This app is paused while LABDRIVE/u);
+    }
+  });
+  assert.deepEqual(begun, []);
+});
+
 test('install and update jobs answer at once with what they were handed', async () => {
   const begun = [];
   const installJobs = { begin: (id, input) => { begun.push(['install', id, input]); return { status: 'running' }; } };
   const updateJobs = { begin: (id, input) => { begun.push(['update', id, input]); return { status: 'running' }; } };
-  const appPackages = { checkInstallAccount: (id) => (id === 'immich' ? { username: 'owner' } : null) };
+  const appPackages = { checkInstallAccount: (id) => (id === 'immich' ? { username: 'owner' } : null), pausedDriveReason: async () => null };
 
   await withRoutes({ appPackages, installJobs, updateJobs }, async (call) => {
     const install = await call('POST', '/apps/packages/notes/install-job', { body: { config: { title: 'Notes' }, drive: '1A2B-3C4D', showOnHomepage: 'yes' } });

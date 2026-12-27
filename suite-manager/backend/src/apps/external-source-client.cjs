@@ -5,7 +5,7 @@ const { digestAppPackage } = require('./package-contracts.cjs');
 const { MANIFEST_FILENAME, validateAppPackageManifest } = require('./package-manifest.cjs');
 const { AppOperationLimiter } = require('./app-operation-limits.cjs');
 const { createCandidateDir, releaseCandidateDir } = require('./candidate-storage.cjs');
-const { COMMIT_PATTERN, DEFAULT_LIMITS, downloadMosPackage, parseGitPackageUrl, resolveCommit } = require('./git-archive-source.cjs');
+const { COMMIT_PATTERN, DEFAULT_LIMITS, downloadMosPackage, parseGitPackageUrl, resolveCommit, resolveDefaultBranch } = require('./git-archive-source.cjs');
 const { ExternalSourceError, instanceNamespaceId, sourceInstallable, validateExternalCandidate, withRevision } = require('./external-source-registry.cjs');
 
 // The catalog path for an external source is fixed by the `.mos/` convention. It
@@ -50,6 +50,10 @@ class ExternalSourceClient {
   // Resolve the source repository's branch/tag (or default branch) to an
   // immutable commit and bind it to the record. Package files are only trusted
   // after the revision is resolved.
+  async defaultBranch(source) {
+    return resolveDefaultBranch(this.fetch, parseGitPackageUrl(source.repository), this.limits);
+  }
+
   async resolveRevision(source, ref = null) {
     const coordinates = parseGitPackageUrl(source.repository);
     const sha = await resolveCommit(this.fetch, { ...coordinates, ref: ref || source.ref || coordinates.ref }, this.limits);

@@ -432,9 +432,10 @@ export function permissionLabel(permission: string): { detail: string; label: st
   const separator = permission.indexOf(':');
   const kind = separator === -1 ? permission : permission.slice(0, separator);
   const value = separator === -1 ? '' : permission.slice(separator + 1);
-  if (kind === 'route') return { detail: 'Gets its own HTTPS address under your MOS domain.', label: `Web address: ${value}` };
+  if (kind === 'route') return { detail: 'Gets its own web address on your suite.', label: `Web address: ${value}` };
   if (kind === 'volume') return { detail: 'Reads and writes its own private, named storage volume.', label: `Storage: ${value}` };
   if (kind === 'folder') return { detail: 'Reads its own folder on a drive you pick, which you fill from any computer.', label: `Folder: ${value}` };
+  if (kind === 'folder-write') return { detail: 'Saves its files in its own folder on a drive you pick. They stay yours, outside MOS backups.', label: `Folder: ${value}` };
   if (kind === 'integration') return { detail: 'Can connect to a compatible app you choose. Nothing connects automatically.', label: `Integration: ${value}` };
   if (permission === 'ai-tools') return { detail: 'Use it from any AI chat that supports MCP. Nothing is shared until you choose, under Settings → AI assistants, what each AI may do.', label: 'Works with your AI' };
   if (permission === 'ai-assistant') return { detail: 'It can use your other apps through MOS. It sees nothing until you choose, under Settings → AI assistants, what it may do.', label: 'Acts as an AI assistant' };

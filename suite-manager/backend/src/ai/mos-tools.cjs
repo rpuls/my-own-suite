@@ -57,11 +57,11 @@ const TOOLS = {
   list_apps: {
     kind: 'read',
     title: 'List apps',
-    says: 'List the apps installed on this My Own Suite server and whether each one is running.',
+    says: 'List the apps installed on this My Own Suite server and whether the owner has each one turned on. Use check_app to see whether an app actually answers.',
     run: ({ installed }) => reply(JSON.stringify(installed().map((instance) => ({
       app: instance.packageId,
       name: nameOf(instance),
-      running: instance.enabled === true,
+      turnedOn: instance.enabled === true,
     })), null, 2)),
   },
 

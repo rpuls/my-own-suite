@@ -209,7 +209,7 @@ export function AppsScreen({ owner }: { owner: Owner }) {
   // installed is whatever passes the gate right now rather than the previewed
   // card. Once it is installed it is an ordinary app instance under its
   // namespaced id, so the normal install flow finishes runtime and Homepage.
-  async function performExternalInstall(card: ExternalCard, source: ExternalSourceCoordinates, config: Record<string, string> = {}) {
+  async function performExternalInstall(card: ExternalCard, config: Record<string, string> = {}) {
     if (!card.validation.valid || card.packageErrors.length) return;
     setExternalInstalling(true);
     setExternalInstallError('');
@@ -218,7 +218,7 @@ export function AppsScreen({ owner }: { owner: Owner }) {
       // installable: the backend refuses to choose on the owner's behalf.
       const installed = await postJson<{ packageId: string }>(
         '/suite-manager/api/apps/sources/install',
-        { config, packageId: card.id, url: source.repository },
+        { config, packageId: card.id, url: externalUrl },
         `Unable to install ${card.name}.`,
       );
       const refreshed = await jsonResponse<{ catalog: CatalogStatus; packages: AppPackageSummary[] }>(
@@ -426,7 +426,7 @@ export function AppsScreen({ owner }: { owner: Owner }) {
       installError={externalInstallError}
       installing={externalInstalling}
       onClose={() => setExternalOpenId('')}
-      onInstall={(card, config) => { void performExternalInstall(card, externalResolved.source, config); }}
+      onInstall={(card, config) => { void performExternalInstall(card, config); }}
       owner={owner}
       source={externalResolved.source}
     /> : null}

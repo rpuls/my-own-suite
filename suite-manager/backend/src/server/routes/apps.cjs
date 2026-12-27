@@ -81,6 +81,12 @@ function catalogRoutes({ appPackages, appUrls, catalogService, externalSourceSer
   ];
 }
 
+// An update replaces the containers, which a paused drive keeps from starting again.
+async function refuseWhileDrivePaused(appPackages, packageId) {
+  const paused = await appPackages.pausedDriveReason(packageId);
+  if (paused) throw new CodedError('APP_DRIVE_PAUSED', `Update this app once its drive is back. ${paused}`, { statusCode: 409 });
+}
+
 function appUpdateRoutes({ appPackages, appUrls, appWork, homepageConfig, updateJobs }) {
   return [
     {
@@ -88,6 +94,7 @@ function appUpdateRoutes({ appPackages, appUrls, appWork, homepageConfig, update
       pattern: packageRoute('prepare-update'),
       signIn: 'Sign in to review app updates.',
       handler: async ({ params: [packageId], response }) => {
+        await refuseWhileDrivePaused(appPackages, packageId);
         jsonResponse(response, 200, { comparison: await appPackages.preparePackageUpdate(packageId) });
       },
     },
@@ -99,6 +106,7 @@ function appUpdateRoutes({ appPackages, appUrls, appWork, homepageConfig, update
       handler: async ({ body, params: [packageId], response }) => {
         const input = await body();
         await appWork.refuseDuringBackup();
+        await refuseWhileDrivePaused(appPackages, packageId);
         jsonResponse(response, 202, { updateJob: updateJobs.begin(packageId, input) });
       },
     },
