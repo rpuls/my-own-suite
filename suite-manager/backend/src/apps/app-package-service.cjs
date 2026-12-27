@@ -90,7 +90,7 @@ const OWNER_ENV_HEALTH_TIMEOUT_MS = 90_000;
 const OWNER_ENV_HEALTH_BACKOFF_MS = [2_000, 4_000, 8_000, 10_000];
 const DRIVE_FACTS_TTL_MS = 15_000;
 
-const DRIVE_NOT_CONNECTED = 'The drive this app keeps its files on is not connected to this server. Plug it in, or choose another drive in its Settings.';
+const DRIVE_NOT_CONNECTED = 'The drive this app keeps its files on is not connected to this server. Plug it in, then start the app again.';
 
 class AppPackageService {
   constructor({
@@ -956,8 +956,8 @@ class AppPackageService {
   // A server restored from a backup may never have seen the drive the app's folders are on.
   foldersOnUnknownDrive(packageId, drives) {
     const instance = this.store.getAppInstanceByPackageId(packageId);
-    if (!instance || !this.store.getAppInstanceFolders(instance.id).length) return false;
-    return !drives.some((drive) => (drive.apps || []).includes(packageId));
+    const folders = instance ? this.store.getAppInstanceFolders(instance.id) : [];
+    return folders.some((folder) => !drives.some((drive) => drive.id === folder.driveId));
   }
 
   async performRestartPackageRuntime(packageId, requestContext = {}) {

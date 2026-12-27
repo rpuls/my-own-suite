@@ -41,8 +41,15 @@ async function signIn(page, setup) {
     // The login page swaps its server-select view for the manual form while it loads, so the button can vanish under the click.
     const manual = page.getByRole('button', { name: /Manual Login/iu });
     if (await manual.isVisible().catch(() => false)) await manual.click({ timeout: 5000 }).catch(() => undefined);
-    await page.locator('#txtManualName').fill(setup.adminName);
-    await page.locator('#txtManualPassword').fill(setup.adminPassword);
+    // The form re-renders while it settles, which once sent the password as the name: fill until both hold.
+    const name = page.locator('#txtManualName');
+    const password = page.locator('#txtManualPassword');
+    await expect(async () => {
+      await name.fill(setup.adminName);
+      await password.fill(setup.adminPassword);
+      const filled = await name.inputValue() === setup.adminName && await password.inputValue() === setup.adminPassword;
+      expect(filled, 'the sign-in form should hold the name and password').toBe(true);
+    }).toPass({ timeout: 20000 });
     await page.getByRole('button', { exact: true, name: 'Sign In' }).click();
     try {
       await expect(page.locator('body')).toContainText(/My Media|Movies/iu, { timeout: 60000 });

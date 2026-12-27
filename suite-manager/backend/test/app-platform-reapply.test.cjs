@@ -228,8 +228,8 @@ test('an app whose folders are on a drive this server has never seen is held as 
 
   assert.match(await service.pausedDriveReason('radicale'), /^The drive this app keeps its files on is not connected to this server/u);
   assert.equal(await service.pausedDriveReason('stirling-pdf'), null);
-  agent.drives = [{ apps: ['radicale'], name: 'Backup disk', state: 'ready' }];
-  assert.equal(await service.pausedDriveReason('radicale'), null);
+  agent.drives = [{ apps: [], id: 'restored-drive', name: 'Backup disk', state: 'ready' }];
+  assert.equal(await service.pausedDriveReason('radicale'), null, 'the drive is plugged in, though it records the app only once the app starts');
   agent.storageInventory = async () => { throw new Error('agent restarting'); };
   assert.equal(await service.pausedDriveReason('radicale'), null);
 });

@@ -103,7 +103,7 @@ const FAILURE_COPY: Record<string, { detail: string; title: string }> = {
   APP_RUNTIME_STOP_FAILED: { detail: 'It may still be running. Stopping it again is safe.', title: 'This app did not stop cleanly' },
   APP_RUN_FAILED: { detail: 'It was prepared successfully but would not start.', title: 'This app did not start' },
   APP_START_CANCELLED: { detail: 'Nothing of it runs now, and its data and folders are kept. Finish the install to try again, or uninstall it.', title: 'You stopped this install' },
-  APP_STORAGE_UNAVAILABLE: { detail: 'Its data is safe. Check that the drive it keeps its files on is plugged in, or choose another drive in its Settings, then start it again.', title: 'This app cannot reach its drive' },
+  APP_STORAGE_UNAVAILABLE: { detail: 'Its data is safe. Check that the drive it keeps its files on is plugged in, then start it again.', title: 'This app cannot reach its drive' },
   APP_VOLUME_STALE: { detail: 'Data from an earlier installation is still on the server. Restore it or remove it before installing again.', title: 'This app has data from a previous install' },
 };
 
