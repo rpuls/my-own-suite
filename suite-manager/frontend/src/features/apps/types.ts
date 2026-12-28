@@ -228,6 +228,7 @@ export type ExternalSourceCoordinates = { catalogPath: string; id: string; kind:
 export type ExternalResolveResponse = {
   // Whether this repository is already one of the owner's added sources.
   added: boolean;
+  followsBranch?: string | null;
   packages: ExternalCard[];
   source: ExternalSourceCoordinates;
 };

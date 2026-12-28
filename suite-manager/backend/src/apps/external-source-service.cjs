@@ -271,12 +271,15 @@ class ExternalSourceService {
       { allowLocalSources: this.allowLocalSources, now: this.now },
     );
     const resolved = await this.client.resolveRevision(record);
+    const held = this.heldSource(resolved.id);
+    const otherBranch = held && !(await this.followsSameBranch(held, parsed.ref));
     const listing = await this.client.listPackages(resolved);
     try {
       return {
         // Present already, so the owner can see they are re-adding something rather
         // than be told at the end that it was already added.
-        added: Boolean(this.heldSource(resolved.id)),
+        added: Boolean(held),
+        followsBranch: otherBranch ? (held.ref ? `the ${held.ref} branch` : 'its default branch') : null,
         packages: listing.packages.map((entry) => this.packageCard(entry, resolved)),
         source: {
           catalogPath: resolved.catalogPath,

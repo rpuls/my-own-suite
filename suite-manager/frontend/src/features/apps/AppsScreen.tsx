@@ -378,7 +378,9 @@ export function AppsScreen({ owner }: { owner: Owner }) {
         {externalLoading ? <p className="suite-meta suite-storage-flow-working"><Spinner />Checking that repository for MOS app packages…</p> : null}
         {externalError && !externalLoading ? <Notice title="No app package found at that URL" variant="warning"><p>{externalError}</p></Notice> : null}
         {externalAddError ? <Notice title="This source could not be added" variant="warning"><p>{externalAddError}</p></Notice> : null}
-        {externalResolved?.added ? <p className="suite-meta">You have already added this source, so its apps are listed under Sources you added.</p> : null}
+        {externalResolved?.added ? <p className="suite-meta">{externalResolved.followsBranch
+          ? `You added this source on ${externalResolved.followsBranch}, so its apps install and update from there, not from the branch in this link.`
+          : 'You have already added this source, so its apps are listed under Sources you added.'}</p> : null}
         {externalResolved && !externalLoading ? <Panel><PanelList>
           {externalResolved.packages.map((card) => <PanelItem flush key={card.id}><ExternalAppRow card={card} onOpen={() => setExternalOpenId(card.id)} open={externalOpenId === card.id} /></PanelItem>)}
         </PanelList></Panel> : null}

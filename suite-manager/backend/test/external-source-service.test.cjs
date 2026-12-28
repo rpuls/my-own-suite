@@ -199,6 +199,8 @@ test('a branch link onto a source that follows another branch is refused, so the
   });
   await svc.addSource({ catalogPath: '.mos', repository: 'https://github.com/community/community-notes', trust: 'unverified' });
 
+  assert.equal((await svc.resolveUrl('https://github.com/community/community-notes/tree/dev')).followsBranch, 'its default branch', 'the preview says so before the install is refused');
+  assert.equal((await svc.resolveUrl('https://github.com/community/community-notes')).followsBranch, null);
   await assert.rejects(() => svc.installUrl('https://github.com/community/community-notes/tree/dev'), { code: 'SOURCE_FOLLOWS_OTHER_BRANCH', statusCode: 409 });
   store.close();
 });
