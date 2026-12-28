@@ -349,6 +349,19 @@ test('a point recorded with no index behind it still leaves a full listing owed'
   assert.deepEqual((await world.destination.points.summaries()).map((point) => point.id).sort(), ['point-1', 'point-2']);
 });
 
+test('a point another process writes within the clock\'s resolution is still seen', async () => {
+  const world = await bucket();
+  await world.destination.points.write('point-1', manifestFor('point-1'));
+  await world.destination.points.summaries();
+  const indexFile = world.destination.indexPath();
+  const sameTick = new Date('2026-12-28T12:00:00Z');
+  fs.utimesSync(indexFile, sameTick, sameTick);
+  world.destination.loadIndex();
+  await reopen(world).points.write('point-2', manifestFor('point-2'));
+  fs.utimesSync(indexFile, sameTick, sameTick);
+  assert.deepEqual((await world.destination.points.summaries()).map((point) => point.id).sort(), ['point-1', 'point-2']);
+});
+
 // A destination holding another server's backups is one recovery key away from
 // being usable. Reporting that as "MOS could not reach this storage" is what
 // made a replacement machine pointed at a surviving bucket look broken at the

@@ -32,6 +32,11 @@ const OBJECT_LOCATOR_SEPARATOR = '#';
 // How long a bucket's index of its own restore points is trusted without asking
 // again; only a second machine writing into the same bucket could stale it sooner.
 const OBJECT_INDEX_TTL_MS = 120_000;
+
+// Two writes within the clock's resolution share an mtime, so the size tells them apart too.
+function fileStamp(stat) {
+  return `${stat.mtimeMs}:${stat.size}`;
+}
 const OBJECT_INDEX_DIRNAME = 'object-index';
 const DRIVE_DISCONNECTED = 'The selected backup drive is not mounted anymore. Reconnect it and try again.';
 const DRIVE_ID_PATTERN = /^[A-Za-z0-9-]{4,64}$/u;
@@ -490,7 +495,7 @@ class ObjectArchive {
     this.record = record;
     this.spec = objectRepositorySpec(record, name);
     this.cached = null;
-    this.cachedMtimeMs = null;
+    this.cachedStamp = null;
     this.lastError = null;
     this.lastLocked = false;
     this.openRepository = null;
@@ -557,7 +562,7 @@ class ObjectArchive {
   }
 
   // The file is the truth, not the copy in memory: a backup's worker process
-  // records the restore point it wrote there, and the mtime makes re-reading cheap.
+  // records the restore point it wrote there, and its stamp makes re-reading cheap.
   loadIndex() {
     let stat;
     try {
@@ -565,12 +570,12 @@ class ObjectArchive {
     } catch {
       return null;
     }
-    if (this.cached && this.cachedMtimeMs === stat.mtimeMs) return this.cached;
+    if (this.cached && this.cachedStamp === fileStamp(stat)) return this.cached;
     try {
       const parsed = readJson(this.indexPath());
       if (parsed?.location !== this.spec.location) return null;
       this.cached = { ...parsed, fetchedAtMs: new Date(parsed.fetchedAt || 0).getTime() };
-      this.cachedMtimeMs = stat.mtimeMs;
+      this.cachedStamp = fileStamp(stat);
       return this.cached;
     } catch {
       return null;
@@ -582,7 +587,7 @@ class ObjectArchive {
     try {
       ensureDir(path.dirname(this.indexPath()));
       fs.writeFileSync(this.indexPath(), `${JSON.stringify({ ...index, fetchedAtMs: undefined }, null, 2)}\n`, { encoding: 'utf8', mode: 0o600 });
-      this.cachedMtimeMs = fs.statSync(this.indexPath()).mtimeMs;
+      this.cachedStamp = fileStamp(fs.statSync(this.indexPath()));
     } catch {}
     return index;
   }
@@ -744,7 +749,7 @@ class BucketCatalog {
     this.legacySpec = objectRepositorySpec(record, REPOSITORY_DIRNAME);
     this.spec = objectCatalogSpec(record);
     this.cached = null;
-    this.cachedMtimeMs = null;
+    this.cachedStamp = null;
     this.lastError = null;
     this.refreshing = null;
   }
@@ -760,12 +765,12 @@ class BucketCatalog {
     } catch {
       return null;
     }
-    if (this.cached && this.cachedMtimeMs === stat.mtimeMs) return this.cached;
+    if (this.cached && this.cachedStamp === fileStamp(stat)) return this.cached;
     try {
       const parsed = readJson(this.filePath());
       if (parsed?.location !== this.spec.location || !Array.isArray(parsed.archives)) return null;
       this.cached = { ...parsed, fetchedAtMs: new Date(parsed.fetchedAt || 0).getTime() };
-      this.cachedMtimeMs = stat.mtimeMs;
+      this.cachedStamp = fileStamp(stat);
       return this.cached;
     } catch {
       return null;
@@ -778,7 +783,7 @@ class BucketCatalog {
       ensureDir(path.dirname(this.filePath()));
       fs.writeFileSync(this.filePath(), `${JSON.stringify({ ...catalog, fetchedAtMs: undefined }, null, 2)}
 `, { encoding: 'utf8', mode: 0o600 });
-      this.cachedMtimeMs = fs.statSync(this.filePath()).mtimeMs;
+      this.cachedStamp = fileStamp(fs.statSync(this.filePath()));
     } catch {}
     return catalog;
   }
