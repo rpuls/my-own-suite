@@ -14,7 +14,7 @@ const scratchRoot = fsSync.mkdtempSync(path.join(os.tmpdir(), 'mos-backup-agent-
 process.env.MOS_STATE_ROOT = scratchRoot;
 process.env.MOS_BACKUP_AGENT_STATE_DIR = path.join(scratchRoot, 'backup-agent');
 process.env.MOS_APP_AGENT_SOCKET = path.join(scratchRoot, 'no-such-agent.sock');
-const { RECOVERY_KEY_GATED_ROUTES, RECOVERY_KEY_UNACKNOWLEDGED, sha256, survey, validatePackagePayloads } = require('./agent.cjs');
+const { RECOVERY_KEY_GATED_ROUTES, RECOVERY_KEY_UNACKNOWLEDGED, assertNoUpdateRunning, sha256, survey, validatePackagePayloads } = require('./agent.cjs');
 
 // The app agent restarts during every platform update. Its drives must not
 // vanish from the Backups screen then, and the schedule must not call a drive
@@ -35,6 +35,14 @@ test('the drives the agent knows stay listed as unreachable while the storage mo
 // have can open. It must not reach any further than that: a machine in the
 // middle of recovering has no key to save yet, and blocking it from mounting a
 // drive or restoring would be the gate causing the loss it exists to prevent.
+test('a backup or restore the owner starts during an update is refused, and the update\'s own checkpoint is not', async () => {
+  const updating = async () => true;
+  await assert.rejects(assertNoUpdateRunning('backup', { initiator: 'owner' }, updating), { code: 'UPDATE_IN_PROGRESS', message: 'An update is running. Back up once it has finished.' });
+  await assert.rejects(assertNoUpdateRunning('restore', {}, updating), /^Error: An update is running\. Restore once/u);
+  await assertNoUpdateRunning('backup', { initiator: 'update' }, updating);
+  await assertNoUpdateRunning('backup', {}, async () => false);
+});
+
 test('an unsaved recovery key blocks only what would create unopenable backups', () => {
   assert.deepEqual([...RECOVERY_KEY_GATED_ROUTES].sort(), ['/v1/backups', '/v1/schedule']);
   // Connecting a bucket is deliberately open: a replacement machine has to

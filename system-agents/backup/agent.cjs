@@ -868,6 +868,12 @@ async function updateInProgress() {
   }
 }
 
+// The update restarts this agent and would cut off what started under it; only its own checkpoint backup goes ahead.
+async function assertNoUpdateRunning(kind, body, updating = updateInProgress) {
+  if (body.initiator === 'update' || !await updating()) return;
+  throw Object.assign(new Error(`An update is running. ${kind === 'restore' ? 'Restore' : 'Back up'} once it has finished.`), { code: 'UPDATE_IN_PROGRESS' });
+}
+
 const primary = new PrimaryDestination({ agentStateDir });
 const appWork = new AppWorkLock({
   agentStateDir,
@@ -1056,6 +1062,7 @@ if (require.main === module && process.argv[2] === '--worker') {
       if (request.method === 'POST' && url.pathname === '/v1/backups') {
         const body = await readBody(request);
         assertRecoveryKeyAcknowledged(url.pathname, body);
+        await assertNoUpdateRunning('backup', body);
         const place = body.destinationId === PRIMARY_DESTINATION ? await primaryDestination() : await knownPlace(body.destinationId);
         if (place.reason) throw new Error(place.reason);
         await (await destinationResolver.target(place.id)).assertAvailable();
@@ -1113,7 +1120,12 @@ if (require.main === module && process.argv[2] === '--worker') {
         respond(response, 200, { released: true });
         return;
       }
-      if (request.method === 'POST' && url.pathname === '/v1/restores') { respond(response, 202, { job: createJob('restore', await readBody(request)) }); return; }
+      if (request.method === 'POST' && url.pathname === '/v1/restores') {
+        const body = await readBody(request);
+        await assertNoUpdateRunning('restore', body);
+        respond(response, 202, { job: createJob('restore', body) });
+        return;
+      }
       if (request.method === 'POST' && url.pathname === '/v1/restores/acknowledge-interruption') {
         respond(response, 200, { acknowledged: core.acknowledgeInterruptedRestore(await readBody(request)) });
         return;
@@ -1137,4 +1149,4 @@ if (require.main === module && process.argv[2] === '--worker') {
   });
 }
 
-module.exports = { RECOVERY_KEY_GATED_ROUTES, RECOVERY_KEY_UNACKNOWLEDGED, packageBackupInventory, sha256, survey, validatePackagePayloads };
+module.exports = { RECOVERY_KEY_GATED_ROUTES, assertNoUpdateRunning, RECOVERY_KEY_UNACKNOWLEDGED, packageBackupInventory, sha256, survey, validatePackagePayloads };
