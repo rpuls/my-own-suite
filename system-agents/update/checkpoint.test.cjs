@@ -7,7 +7,7 @@
 const assert = require('node:assert/strict');
 const test = require('node:test');
 
-const { CANCELLABLE_STAGES, checkpointTarget, CheckpointFailure, SKIPPABLE_STAGES, takeCheckpoint, WAITING_REASONS } = require('./checkpoint.cjs');
+const { CANCELLABLE_STAGES, checkpointTarget, CheckpointFailure, reusableCheckpoint, SKIPPABLE_STAGES, takeCheckpoint, WAITING_REASONS } = require('./checkpoint.cjs');
 
 const PRIMARY = { destinationId: '/media/backup', label: 'Backup drive' };
 
@@ -174,4 +174,21 @@ test('the checkpoint is named after what the update was heading for', () => {
   assert.equal(checkpointTarget({ latestRevision: 'abcdef0123456789', track: { type: 'branch' } }), 'abcdef012345');
   // A check that never completed leaves it unnamed rather than guessing.
   assert.equal(checkpointTarget(null), '');
+});
+
+test('finishing a cut-off update reuses the backup it took just before, and only that one', () => {
+  const now = new Date('2026-12-29T12:00:00.000Z');
+  const checkpoint = { backupId: 'b1', jobId: 'b1', status: 'succeeded', takenAt: '2026-12-29T11:50:00.000Z', target: '2e49294eb6ad' };
+  const cutOff = { checkpoint, createdAt: '2026-12-29T11:45:00.000Z', id: 'job-1', kind: 'apply', status: 'failed' };
+  const finishing = { checkpoint: { status: 'pending' }, createdAt: '2026-12-29T12:00:00.000Z', id: 'job-2', kind: 'apply', status: 'running' };
+  const ask = (jobs, target = '2e49294eb6ad', at = now) => reusableCheckpoint(jobs, { currentJobId: 'job-2', now: at, target });
+
+  assert.deepEqual(ask([cutOff, finishing]), checkpoint);
+  assert.equal(ask([cutOff, finishing], 'ffffffffffff'), null);
+  assert.equal(ask([cutOff, finishing], '2e49294eb6ad', new Date('2026-12-29T13:00:00.000Z')), null);
+  assert.equal(ask([{ ...cutOff, status: 'succeeded' }, finishing]), null);
+  assert.equal(ask([{ ...cutOff, checkpoint: { ...checkpoint, status: 'skipped' } }, finishing]), null);
+  assert.equal(ask([{ ...cutOff, checkpoint: { ...checkpoint, takenAt: undefined } }, finishing]), null);
+  const later = { ...cutOff, checkpoint: { status: 'failed' }, createdAt: '2026-12-29T11:55:00.000Z', id: 'job-3' };
+  assert.equal(ask([cutOff, later, finishing]), null);
 });

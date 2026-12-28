@@ -55,6 +55,21 @@ function waitingReason(error) {
   return WAITING_REASONS[error?.code] || null;
 }
 
+// Finishing an update a reboot or crash cut off reuses the backup it took just
+// before, rather than backing up the same suite twice. An older one is taken again,
+// since a restore to it would lose what the apps wrote since.
+const CHECKPOINT_REUSE_MS = 60 * 60_000;
+
+function reusableCheckpoint(jobs, { currentJobId, now, target }) {
+  const previous = jobs
+    .filter((job) => job?.id !== currentJobId && job?.kind === 'apply')
+    .sort((left, right) => Date.parse(right.createdAt || 0) - Date.parse(left.createdAt || 0))[0];
+  const checkpoint = previous?.checkpoint;
+  if (previous?.status !== 'failed' || checkpoint?.status !== 'succeeded' || !target || checkpoint.target !== target) return null;
+  const age = now.getTime() - Date.parse(checkpoint.takenAt || '');
+  return age >= 0 && age < CHECKPOINT_REUSE_MS ? checkpoint : null;
+}
+
 function isActive(job) {
   return Boolean(job && (job.status === 'queued' || job.status === 'running'));
 }
@@ -125,4 +140,4 @@ async function takeCheckpoint({ backup, decision = async () => null, now = () =>
   }
 }
 
-module.exports = { CANCELLABLE_STAGES, CANCELLED, CheckpointFailure, checkpointTarget, POLL_INTERVAL_MS, SKIPPABLE_STAGES, takeCheckpoint, WAITING_REASONS };
+module.exports = { CANCELLABLE_STAGES, CANCELLED, CheckpointFailure, checkpointTarget, POLL_INTERVAL_MS, reusableCheckpoint, SKIPPABLE_STAGES, takeCheckpoint, WAITING_REASONS };

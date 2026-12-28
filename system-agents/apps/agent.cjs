@@ -51,6 +51,7 @@ const server = routeTable({
   'POST /v1/apps/update/promote': (body) => core.promotePackageUpdate(body),
   'POST /v1/apps/stop': (body) => core.stop(body),
   'POST /v1/apps/remove': (body) => core.remove(body),
+  'POST /v1/apps/reclaim-orphaned': (body) => core.reclaimOrphanedRuntime(body),
 }, {
   bodyLimit: 64 * 1024,
   failure(error) {
@@ -60,6 +61,7 @@ const server = routeTable({
         code: known ? error.code : 'APP_RUNTIME_APPLY_FAILED',
         details: Array.isArray(error.details) ? error.details : [],
         error: known ? error.message : 'The app runtime operation failed.',
+        ...(known && Number.isInteger(error.port) ? { port: error.port } : {}),
       },
       statusCode: known ? error.statusCode : 502,
     };

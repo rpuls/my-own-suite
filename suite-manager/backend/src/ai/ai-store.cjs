@@ -198,6 +198,18 @@ class AiStore {
     const cutoff = new Date(now.getTime() - ACTIVITY_KEPT_DAYS * 86_400_000).toISOString();
     this.db.prepare('DELETE FROM ai_activity WHERE last_at < ?').run(cutoff);
   }
+
+  recordTerminalEnd({ clientId, expiresAt }) {
+    this.db.prepare('INSERT OR IGNORE INTO terminal_access_ends (client_id, expires_at) VALUES (?, ?)').run(clientId, expiresAt);
+  }
+
+  hasTerminalEnds() {
+    return Boolean(this.db.prepare('SELECT 1 FROM terminal_access_ends LIMIT 1').get());
+  }
+
+  clearTerminalEnds() {
+    this.db.prepare('DELETE FROM terminal_access_ends').run();
+  }
 }
 
 module.exports = { ACTIVITY_KEPT_DAYS, ACTIVITY_MAX_ROWS, AiStore, LEVELS };

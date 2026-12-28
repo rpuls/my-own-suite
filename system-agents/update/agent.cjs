@@ -3,11 +3,12 @@
 const crypto = require('node:crypto');
 const fs = require('node:fs');
 const http = require('node:http');
+const os = require('node:os');
 const path = require('node:path');
 const { spawn, spawnSync } = require('node:child_process');
 
 const { readBody, respond, serveOnSocket } = require('../lib/agent-server.cjs');
-const { JOB_RECORD_VERSION, buildPaths, collectStatus, readJson, readLastStatus, repoRootFrom, resolveTrack, summarizeJob, upgradeJobRecord, writeJson, writeUpdateTrack } = require('./lib.cjs');
+const { JOB_RECORD_VERSION, buildPaths, collectStatus, platformUnfinished, readJson, readLastStatus, repoRootFrom, resolveTrack, summarizeJob, upgradeJobRecord, writeJson, writeUpdateTrack } = require('./lib.cjs');
 const { BackupAgentClient } = require('../../suite-manager/backend/src/backups/backup-agent-client.cjs');
 const { readSigningPublicKey, verifyCatalogSignature } = require('../../suite-manager/backend/src/apps/catalog-signature.cjs');
 const { hostHeldPackages, validateAdvisoryIndex } = require('../../suite-manager/backend/src/apps/package-contracts.cjs');
@@ -35,10 +36,14 @@ function systemdUnitActive(unitName) {
   return result.status === 0;
 }
 
+// The grace covers a job whose unit systemd has not started yet. A job last
+// written before this boot needs none: a reboot ends every unit.
 function markLostJobIfNeeded(job) {
   if (!isActive(job) || process.platform !== 'linux') return job;
   const updatedAt = new Date(job.updatedAt || job.createdAt || 0).getTime();
-  if (!Number.isFinite(updatedAt) || Date.now() - updatedAt < 120_000) return job;
+  if (!Number.isFinite(updatedAt)) return job;
+  const writtenBeforeBoot = updatedAt < Date.now() - os.uptime() * 1_000;
+  if (!writtenBeforeBoot && Date.now() - updatedAt < 120_000) return job;
   if (systemdUnitActive(jobUnitName(job.id))) return job;
   const next = {
     ...job,
@@ -132,7 +137,8 @@ async function currentStatus(currentJob) {
 // The cheap read: files only, never the origin. Suite Manager's start page
 // polls it every minute, so the last written check rides along with the track.
 function summary() {
-  return { currentJob: summarizeJob(readCurrentJob()), lastStatus: readLastStatus(paths), service: 'mos-update-agent', track: resolveTrack(paths) };
+  const track = resolveTrack(paths);
+  return { currentJob: summarizeJob(readCurrentJob()), lastStatus: readLastStatus(paths), service: 'mos-update-agent', track, unfinished: platformUnfinished(paths, track) };
 }
 
 function startWorker(job) {

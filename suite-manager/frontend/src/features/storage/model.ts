@@ -40,7 +40,7 @@ export type StorageEntry = {
   availableBytes: number | null;
   backups: StorageBackups | null;
   bucket?: { accessKeyId: string; bucket: string; endpoint: string; folder: string; region: string };
-  capabilities: { browsable: boolean; ejectable: boolean; forgettable: boolean; holdsAppFolders: boolean; holdsBackups: boolean; needsNewPassword: boolean; needsWindowsCheck: boolean; renamable: boolean; writable: boolean };
+  capabilities: { browsable: boolean; ejectable: boolean; forgettable: boolean; holdsAppFolders: boolean; holdsBackups: boolean; needsNewPassword: boolean; needsReopen: boolean; needsWindowsCheck: boolean; renamable: boolean; writable: boolean };
   connected: boolean;
   // The kernel's, the command's or the provider's own words when it is not working.
   detail: string | null;
@@ -102,6 +102,7 @@ export function sharePlace(entry: Pick<StorageEntry, 'share'>) {
 
 export const WINDOWS_CHECK_STEPS = 'Plug it into a Windows computer, open the drive\'s Properties, choose Tools and then Check, and eject it before plugging it back in here.';
 export const BACKUPS_UNKNOWN_LINE = 'MOS could not read what backups are here.';
+export const REOPEN_LINE = 'Still open with the settings of an earlier MOS version, because something was using it during the update. Reopen it so its apps can save files here.';
 
 export function storageIcon(entry: StorageEntry): IconName {
   if (entry.kind === 'bucket') return 'cloud-bucket';

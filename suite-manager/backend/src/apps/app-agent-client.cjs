@@ -24,6 +24,7 @@ class AppAgentClient {
     throw Object.assign(new Error(answer.body.error || 'App runtime agent rejected the operation.'), {
       code: answer.body.code || 'APP_AGENT_REJECTED',
       details: answer.body.details || [],
+      ...(Number.isInteger(answer.body.port) ? { port: answer.body.port } : {}),
       statusCode: answer.statusCode,
     });
   }
@@ -65,6 +66,7 @@ class AppAgentClient {
   promotePackageUpdate(input) { return this.request('POST', '/v1/apps/update/promote', input, UNTIL_ANSWERED); }
   stop(input) { return this.request('POST', '/v1/apps/stop', input, UNTIL_ANSWERED); }
   remove(input) { return this.request('POST', '/v1/apps/remove', input, UNTIL_ANSWERED); }
+  reclaimOrphanedRuntime(input) { return this.request('POST', '/v1/apps/reclaim-orphaned', input, UNTIL_ANSWERED); }
 }
 
 module.exports = { APP_AGENT_TIMEOUT_MS, AppAgentClient };

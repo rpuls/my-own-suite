@@ -44,7 +44,7 @@ test('one list holds the system drive, every drive and every bucket, each with w
     ['object:0123456789ab', 'bucket', 'ready'],
   ]);
   const [system, films, linux, drawer, bucket] = storage;
-  assert.deepEqual(system.capabilities, { browsable: false, ejectable: false, forgettable: false, holdsAppFolders: false, holdsBackups: false, needsNewPassword: false, needsWindowsCheck: false, renamable: false, writable: false });
+  assert.deepEqual(system.capabilities, { browsable: false, ejectable: false, forgettable: false, holdsAppFolders: false, holdsBackups: false, needsNewPassword: false, needsReopen: false, needsWindowsCheck: false, renamable: false, writable: false });
   assert.equal(system.encrypted, true);
   assert.deepEqual([system.sizeBytes, system.diskSizeBytes, system.systemUsage], [450e9, 500e9, { appsBytes: 200e9, systemBytes: 14e9 }]);
   assert.deepEqual([films.capabilities.holdsAppFolders, films.capabilities.ejectable, films.capabilities.needsWindowsCheck], [true, true, false]);
@@ -161,6 +161,14 @@ test('a shared folder whose NAS refused its saved password asks for the new one'
   assert.deepEqual([refused.signInRefused, refused.capabilities.needsNewPassword], [true, true]);
   const [, away] = (await listing({ ...share, state: 'unreachable' })).storage;
   assert.deepEqual([away.signInRefused, away.capabilities.needsNewPassword], [false, false]);
+});
+
+test('a drive still on an older MOS mount offers Reopen while it is open', async () => {
+  const listing = (drive) => new StorageService({ appAgent: { storageInventory: async () => ({ buckets: [], drives: [drive], installerSticks: [], system: null }) }, backupAgent: { status: async () => null } }).inventory();
+  const [, stale] = (await listing({ ...DRAWER, connected: true, mountPath: '/var/lib/mos/drives/x', outdated: true, state: 'ready' })).storage;
+  assert.equal(stale.capabilities.needsReopen, true);
+  const [, ejected] = (await listing({ ...DRAWER, connected: true, mountPath: null, outdated: true, state: 'ejected' })).storage;
+  assert.equal(ejected.capabilities.needsReopen, false);
 });
 
 test('forgetting the place backups default to clears that default rather than refusing', async () => {

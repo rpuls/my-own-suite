@@ -85,6 +85,13 @@ const CHECKS = [
     })),
   },
   {
+    id: 'storage-reopen',
+    tile: 'storage',
+    find: ({ storage }) => (storage || []).filter((entry) => entry.capabilities?.needsReopen && entry.apps?.length).map((entry) => ({
+      detail: 'so its apps can save files there.', key: entry.id, text: `${entry.name} needs to be reopened`,
+    })),
+  },
+  {
     id: 'ai-tunnel',
     tile: 'ai',
     grace: true,

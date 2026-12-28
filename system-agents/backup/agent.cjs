@@ -35,7 +35,6 @@ const { machineHasVault, readVaultDescriptor, vaultAsksForPassword } = require('
 const { VaultAgentClient } = require('../../suite-manager/backend/src/settings/vault-agent-client.cjs');
 const { AppAgentClient } = require('../../suite-manager/backend/src/apps/app-agent-client.cjs');
 const { AppPackageService } = require('../../suite-manager/backend/src/apps/app-package-service.cjs');
-const { readPlatformRevision } = require('../../shared/platform-revision.cjs');
 const { HomepageAgentClient } = require('../../suite-manager/backend/src/homepage/homepage-agent-client.cjs');
 const { HomepageService } = require('../../suite-manager/backend/src/homepage/homepage-service.cjs');
 const { BACKUPS_DIR, STORAGE_MOUNT_ROOT, STORAGE_REGISTRY_FILENAME } = require('../../shared/storage-contract.cjs');
@@ -592,17 +591,31 @@ async function rebuildRestoredHomepage(logMessage) {
     store.close();
   }
 }
+// Wasted disk at worst, so a failure is logged and never fails the restore. An
+// app installed before MOS recorded source revisions cannot name its images, so then nothing is touched.
+async function reclaimRuntimeOfRemovedApps(store, logMessage) {
+  const instances = store.getAppInstances().filter((instance) => instance.status === 'installed');
+  if (instances.some((instance) => !instance.sourceRevision)) return;
+  const installed = instances.map(({ instanceId, packageId, sourceRevision }) => ({ installedSourceRevision: sourceRevision, instanceId, packageId }));
+  try {
+    const { imagesReclaimed } = await new AppAgentClient().reclaimOrphanedRuntime({ installed });
+    if (imagesReclaimed) logMessage(`Removed ${imagesReclaimed} app image${imagesReclaimed === 1 ? '' : 's'} this backup does not use`);
+  } catch (error) {
+    logMessage(`The images of apps this backup does not hold could not be removed: ${error.message}`);
+  }
+}
+
 // One app that will not start is reported and the rest carry on: its data is
 // restored either way, and its own page records why and can try again.
 async function reconcileRestoredApps(logMessage, onProgress = () => {}) {
   const store = new SuiteManagerStore(stateDir);
   const notStarted = [];
   try {
-    // Recording the revision it applies with stops Suite Manager re-applying every app again at its start.
+    // Without Suite Manager's sign-in, assistant and address values, so it records no
+    // platform revision: that is what makes Suite Manager's start apply each app again with them.
     const appPackages = new AppPackageService({
       agent: new AppAgentClient(),
       appsDir: path.join(repoDir, 'apps'),
-      platformReapply: { platformRevision: readPlatformRevision(repoDir) },
       store,
     });
     const instances = store.getAppInstances().filter((instance) => instance.status === 'installed' && instance.enabled);
@@ -618,6 +631,7 @@ async function reconcileRestoredApps(logMessage, onProgress = () => {}) {
         notStarted.push({ displayName, packageId: instance.packageId });
       }
     }
+    await reclaimRuntimeOfRemovedApps(store, logMessage);
     return notStarted;
   } finally {
     store.close();

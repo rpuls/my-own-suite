@@ -101,6 +101,7 @@ const FAILURE_COPY: Record<string, { detail: string; title: string }> = {
   APP_ROUTE_WRITE_FAILED: { detail: 'The app itself is running. Trying again usually publishes the address.', title: 'This app is running but has no web address' },
   APP_RUNTIME_REMOVE_FAILED: { detail: 'Parts of it may still be on the server. Removing it again is safe.', title: 'This app was not fully removed' },
   APP_RUNTIME_STOP_FAILED: { detail: 'It may still be running. Stopping it again is safe.', title: 'This app did not stop cleanly' },
+  APP_PORT_TAKEN: { detail: 'Another program on this server uses the port MOS gave it. MOS has picked a free one, so starting it again works.', title: 'This app did not start' },
   APP_RUN_FAILED: { detail: 'It was prepared successfully but would not start.', title: 'This app did not start' },
   APP_START_CANCELLED: { detail: 'Nothing of it runs now, and its data and folders are kept. Finish the install to try again, or uninstall it.', title: 'You stopped this install' },
   APP_STORAGE_UNAVAILABLE: { detail: 'Its data is safe. Check that the drive it keeps its files on is plugged in, then start it again.', title: 'This app cannot reach its drive' },

@@ -52,8 +52,8 @@ async function twoApps(t) {
 const homepageService = { reconcileUrls: async () => ({ status: 'applied' }) };
 
 // Suite Manager starting again on another commit, over the same state and agent.
-function restartedOn({ agent, store }, platformRevision, { attempts = 3, sleeps = [] } = {}) {
-  return new AppPackageService({ agent, appsDir, platformReapply: { agentWait: { attempts, intervalMs: 5 }, platformRevision, sleep: async (ms) => { sleeps.push(ms); } }, store });
+function restartedOn({ agent, store }, platformRevision, { attempts = 3, sleeps = [], updateState = null } = {}) {
+  return new AppPackageService({ agent, appsDir, platformReapply: { agentWait: { attempts, intervalMs: 5 }, platformRevision, sleep: async (ms) => { sleeps.push(ms); }, updateState }, store });
 }
 
 test('an ordinary restart on the same platform applies nothing', async (t) => {
@@ -101,6 +101,32 @@ test('the old agent still running after an update is waited for, and the new one
   assert.deepEqual(agent.applies.sort(), ['radicale', 'stirling-pdf']);
   assert.equal(result.status, 'applied');
   assert.equal(result.platformRevision, NEW);
+});
+
+test('a running update is waited out before the apps are applied again', async (t) => {
+  const apps = await twoApps(t);
+  apps.agent.revision = NEW;
+  const states = [{ currentJob: { status: 'running' }, unfinished: true }, { currentJob: { status: 'succeeded' }, unfinished: false }];
+  const sleeps = [];
+
+  const result = await restartedOn(apps, NEW, { sleeps, updateState: async () => states.shift() }).reapplyPlatformRuntimes({ ...requestContext, homepageService });
+
+  assert.equal(sleeps.length, 1);
+  assert.equal(result.status, 'applied');
+  assert.deepEqual(apps.agent.applies.sort(), ['radicale', 'stirling-pdf']);
+});
+
+test('after a reboot cut an update off, the apps wait for Finish update instead of a half-reconciled host', async (t) => {
+  const apps = await twoApps(t);
+  apps.agent.revision = NEW;
+
+  const result = await restartedOn(apps, NEW, { updateState: async () => ({ currentJob: { status: 'failed' }, unfinished: true }) }).reapplyPlatformRuntimes({ ...requestContext, homepageService });
+
+  assert.equal(result.status, 'skipped');
+  assert.match(result.reason, /Finish update/u);
+  assert.deepEqual(apps.agent.applies, []);
+  const unreachable = await restartedOn(apps, NEW, { updateState: async () => { throw new Error('socket closed'); } }).reapplyPlatformRuntimes({ ...requestContext, homepageService });
+  assert.equal(unreachable.status, 'applied');
 });
 
 test('an agent that never comes back on this version leaves every app as it was, and attention says so', async (t) => {

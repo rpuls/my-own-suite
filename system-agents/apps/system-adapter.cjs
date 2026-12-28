@@ -107,6 +107,7 @@ const FAILURE_MESSAGES = {
   certificate: ['APP_CERTIFICATE_PENDING', 'The app is running, but its address has no certificate a browser would trust yet.'],
   health: ['APP_HEALTH_FAILED', 'The app container started but did not become healthy in time.'],
   network: ['APP_NETWORK_CONNECT_FAILED', 'The app integration network could not be connected.'],
+  'port-taken': ['APP_PORT_TAKEN', 'Another program on this server uses the port MOS gave this app. Try again and MOS gives it another one.'],
   remove: ['APP_RUNTIME_REMOVE_FAILED', 'The app runtime could not be removed.'],
   run: ['APP_RUN_FAILED', 'The app container could not be started.'],
   snapshot: ['APP_PACKAGE_SNAPSHOT_FAILED', 'The validated app package could not be snapshotted.'],
@@ -143,6 +144,19 @@ class AppApplyError extends Error {
     this.details = details;
     this.statusCode = 502;
   }
+}
+
+// Carries the port, so Suite Manager can give that service another before the retry.
+function portTakenFailure(service, details) {
+  const failure = new AppApplyError('port-taken', details);
+  failure.port = service.loopbackPort;
+  failure.statusCode = 409;
+  return failure;
+}
+
+function loopbackPortTaken(error, port) {
+  const output = String(error?.output || '');
+  return Number.isInteger(port) && /address already in use|port is already allocated/iu.test(output) && output.includes(`127.0.0.1:${port}`);
 }
 
 const OPEN_ROUTES_FILENAME = 'open-routes.caddy';
@@ -286,6 +300,7 @@ async function restore(source, target) {
 // tampered sidecar or an odd manifest version cannot widen a reclamation into
 // some unrelated image on the host.
 const RECLAIMABLE_IMAGE_PATTERN = /^mos-app-[a-z0-9][a-z0-9-]{0,130}:[0-9A-Za-z.-]{1,48}-pkg-[a-f0-9]{12}-src-[a-f0-9]{12}$/u;
+const PACKAGE_NETWORK_PATTERN = /^mos-app-[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/u;
 
 // Name every image built for a package snapshot. The manifest must be one this
 // caller has already verified against its digest, because it is what decides
@@ -1166,7 +1181,10 @@ class SystemAppAdapter {
     const mounts = await this.containerMountArgs(packageId, services);
     for (const service of services) {
       await this.runContainer(packageId, service, this.containerArgs({ mounts, networkName, packageDigest, packageId, packageVersion, service, serviceCount, sourceRevision })).catch((error) => {
-        throw error instanceof AppApplyError ? error : new AppApplyError('run', describeFailure(error, `docker run for service "${service.id}"`));
+        if (error instanceof AppApplyError) throw error;
+        const details = describeFailure(error, `docker run for service "${service.id}"`);
+        if (loopbackPortTaken(error, service.loopbackPort)) throw portTakenFailure(service, details);
+        throw new AppApplyError('run', details);
       });
     }
   }
@@ -1504,7 +1522,9 @@ class SystemAppAdapter {
       await this.ensureAppVolumes({ instanceId, packageId, services });
       for (const service of services) {
         activity = `docker run for service "${service.id}"`;
-        await this.runContainer(packageId, service, this.containerArgs({ mounts, networkName, packageDigest, packageId, packageVersion, service, serviceCount, sourceRevision }));
+        await this.runContainer(packageId, service, this.containerArgs({ mounts, networkName, packageDigest, packageId, packageVersion, service, serviceCount, sourceRevision })).catch((error) => {
+          throw loopbackPortTaken(error, service.loopbackPort) ? portTakenFailure(service, describeFailure(error, activity)) : error;
+        });
       }
 
       stage = 'health';
@@ -1764,23 +1784,44 @@ class SystemAppAdapter {
   // whatever is not reclaimed here is unreachable for good.
   async discardInstanceSnapshot({ installedSourceRevision, instanceId, packageId }) {
     const instanceRoot = path.join(this.appPackageRoot, instanceId);
-    const installed = path.join(instanceRoot, 'installed');
-    let superseded = [];
-    try {
-      // Named from the snapshot on disk and digested here rather than taken
-      // from the caller: a package that is not the one this instance installed
-      // yields tags that name nothing, and nothing is reclaimed.
-      const manifest = JSON.parse(await fsp.readFile(path.join(installed, 'manifest.json'), 'utf8'));
-      if (manifest.id === expectedManifestId(packageId)) {
-        superseded = packageImageTags({ manifest, packageDigest: digestAppPackage(installed, { manifest }), packageId, sourceRevision: installedSourceRevision });
-      }
-    } catch {
-      superseded = [];
-    }
-    const retained = await readRetainedImageTags(path.join(instanceRoot, 'previous-images.json'));
-    const imagesReclaimed = await this.reclaimImages([...superseded, ...retained]);
+    const imagesReclaimed = await this.reclaimImages(await this.instanceImageTags({ installedSourceRevision, instanceId, packageId }));
     const snapshotRemoved = await fsp.rm(instanceRoot, { force: true, recursive: true }).then(() => true, () => false);
     return { imagesReclaimed, snapshotRemoved };
+  }
+
+  // Named from the snapshot on disk and digested here rather than taken from the
+  // caller: a package that is not the one this instance installed yields tags
+  // that name nothing. The retained previous generation counts as the instance's too.
+  async instanceImageTags({ installedSourceRevision, instanceId, packageId }) {
+    const instanceRoot = path.join(this.appPackageRoot, instanceId);
+    const installed = path.join(instanceRoot, 'installed');
+    let current = [];
+    try {
+      const manifest = JSON.parse(await fsp.readFile(path.join(installed, 'manifest.json'), 'utf8'));
+      if (manifest.id === expectedManifestId(packageId)) {
+        current = packageImageTags({ manifest, packageDigest: digestAppPackage(installed, { manifest }), packageId, sourceRevision: installedSourceRevision });
+      }
+    } catch {
+      current = [];
+    }
+    return [...current, ...await readRetainedImageTags(path.join(instanceRoot, 'previous-images.json'))];
+  }
+
+  // After a restore: what an uninstall reclaims, for every package the restored
+  // state no longer holds. The restore itself removed only their containers.
+  async reclaimOrphanedRuntime(installed) {
+    const keptImages = new Set();
+    for (const instance of installed) for (const imageTag of await this.instanceImageTags(instance)) keptImages.add(imageTag);
+    const images = String(await this.executeCapture(this.dockerBinary, ['image', 'ls', '--format', '{{.Repository}}:{{.Tag}}'], { timeoutMs: 30000 }))
+      .split(/\s+/u)
+      .filter((imageTag) => RECLAIMABLE_IMAGE_PATTERN.test(imageTag) && !keptImages.has(imageTag));
+    const imagesReclaimed = await this.reclaimImages(images);
+    const keptNetworks = new Set(installed.map(({ packageId }) => this.networkName(packageId)));
+    const networks = String(await this.executeCapture(this.dockerBinary, ['network', 'ls', '--filter', 'name=mos-app-', '--format', '{{.Name}}'], { timeoutMs: 30000 }))
+      .split(/\s+/u)
+      .filter((name) => PACKAGE_NETWORK_PATTERN.test(name) && !keptNetworks.has(name));
+    for (const name of networks) await this.removePackageNetwork(name.slice('mos-app-'.length));
+    return { imagesReclaimed, networksRemoved: networks.length };
   }
 
   // Volumes made before v0.18.0 carry no labels, but the installed snapshot still

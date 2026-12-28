@@ -1,9 +1,10 @@
 #!/usr/bin/env node
 
+const fs = require('node:fs');
 const path = require('node:path');
 
 const { JOB_RECORD_VERSION, buildPaths, collectStatus, readJson, readLastStatus, runApply, stageForLog, summarizeJob, writeJson } = require('./lib.cjs');
-const { CANCELLED, CheckpointFailure, checkpointTarget, takeCheckpoint } = require('./checkpoint.cjs');
+const { CANCELLED, CheckpointFailure, checkpointTarget, reusableCheckpoint, takeCheckpoint } = require('./checkpoint.cjs');
 const { BackupAgentClient } = require('../../suite-manager/backend/src/backups/backup-agent-client.cjs');
 
 function argValue(name) {
@@ -60,9 +61,18 @@ function decisionOnDisk() {
 // The backup before the apply. Its whole state lives on the job record rather
 // than in log lines, so an owner who reloads mid-wait, or an agent that restarts
 // under it, still sees which restore point is being taken and why it is waiting.
+function readJobs() {
+  return fs.readdirSync(paths.jobsDir).filter((name) => name.endsWith('.json')).map((name) => { try { return readJson(path.join(paths.jobsDir, name)); } catch { return null; } });
+}
+
 async function runCheckpoint() {
-  updateJob({ checkpoint: { backupId: null, jobId: null, status: 'running', target: null, waiting: null }, stage: 'taking-checkpoint', status: 'running' });
   const target = checkpointTarget(readLastStatus(paths));
+  const reused = reusableCheckpoint(readJobs(), { currentJobId: readJson(jobFile).id, now: new Date(), target });
+  if (reused) {
+    updateJob({ checkpoint: { ...reused, waiting: null }, stage: 'taking-checkpoint', status: 'running' });
+    return true;
+  }
+  updateJob({ checkpoint: { backupId: null, jobId: null, status: 'running', target: null, waiting: null }, stage: 'taking-checkpoint', status: 'running' });
   const result = await takeCheckpoint({
     backup: new BackupAgentClient(),
     decision: async () => decisionOnDisk(),
@@ -80,7 +90,8 @@ async function runCheckpoint() {
     updateJob({ completedAt: new Date().toISOString(), error: CANCELLED, stage: 'cancelled', status: 'cancelled' });
     return false;
   }
-  updateJob({ checkpoint: { backupId: result.backupId || null, jobId: result.jobId || null, status: result.status, target: target || null, waiting: null } });
+  const takenAt = result.status === 'succeeded' ? new Date().toISOString() : null;
+  updateJob({ checkpoint: { backupId: result.backupId || null, jobId: result.jobId || null, status: result.status, takenAt, target: target || null, waiting: null } });
   return true;
 }
 
