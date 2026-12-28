@@ -71,7 +71,7 @@ function fakeHost(blockdevices, { busy = [], refuse = () => null } = {}) {
     throw new Error(`unexpected ${file}`);
   };
   const execute = async (file, args) => {
-    if (file === 'chattr') return sealed.add(args.at(-1));
+    if (file === 'chattr') return args[0] === '-i' ? sealed.delete(args.at(-1)) : sealed.add(args.at(-1));
     calls.push([file, ...args]);
     if (file === 'mount' || file === 'systemd-mount') {
       const call = mountCall(file, args);
@@ -460,7 +460,11 @@ test('drives lists remembered drives that are away, release keeps a drive open f
   storage.release('recorder');
   assert.deepEqual((await away.drives()).map((drive) => [drive.id, drive.state, drive.apps]), [['1A2B-3C4D', 'away', []]]);
   await assert.rejects(storage.forget('1A2B-3C4D'), /Eject the drive/u);
+  const mountPoint = path.posix.join(storage.mountRoot, '1A2B-3C4D');
+  fs.rmSync(mountPoint, { force: true, recursive: true });
+  fs.mkdirSync(mountPoint, { recursive: true }); // what is left with the drive away
   await away.forget('1A2B-3C4D');
+  assert.equal(fs.existsSync(mountPoint), false, 'the sealed folder it mounted on goes with it');
   assert.deepEqual(await away.drives(), [], 'a forgotten drive is no longer listed');
   assert.equal(away.isRemembered('1A2B-3C4D'), false);
   assert.equal(fs.existsSync(`${storage.registry.registryPath}.lock`), false);

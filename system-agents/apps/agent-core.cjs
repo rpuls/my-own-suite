@@ -562,12 +562,14 @@ class AppAgentCore {
   }
 
   // A drive pulled while nobody acted is told on its apps' addresses as soon as
-  // anything looks; reads that find the same drive states write nothing.
+  // anything looks; reads that find the same drive states write nothing. Writers held
+  // off a read-only drive start first, so their address never lands between the two.
   async storageInventory() {
     const inventory = await this.adapter.storage.inventory();
     const driveStates = JSON.stringify((inventory.drives || []).map((drive) => [drive.id, drive.state]).sort());
     if (driveStates !== this.syncedDriveStates) {
       this.syncedDriveStates = driveStates;
+      await this.adapter.holdReadOnlyWriters?.().catch(() => {});
       await this.adapter.syncPausedPages?.(inventory.drives);
     }
     return inventory;

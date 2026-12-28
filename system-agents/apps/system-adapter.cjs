@@ -691,7 +691,6 @@ class SystemAppAdapter {
     if (this.reconnecting) return;
     this.reconnecting = true;
     try {
-      for (const { detail, id } of await this.storage.sharesRefusingSignIn()) await this.closeRefusedShare(id, detail);
       for (const id of await this.storage.sharesWaiting()) {
         await this.reattachDrive(id).then(
           ({ restarted }) => this.logDriveEvent(`shared folder ${id} opened again; restarted ${restarted} container(s)`),
@@ -700,6 +699,17 @@ class SystemAppAdapter {
       }
     } finally {
       this.reconnecting = false;
+    }
+  }
+
+  // Checked every few seconds, since the kernel's sign-ins with an old password count toward a NAS's lockout.
+  async closeSharesRefusingSignIn() {
+    if (this.checkingSignIns) return;
+    this.checkingSignIns = true;
+    try {
+      for (const { detail, id } of await this.storage.sharesRefusingSignIn()) await this.closeRefusedShare(id, detail);
+    } finally {
+      this.checkingSignIns = false;
     }
   }
 

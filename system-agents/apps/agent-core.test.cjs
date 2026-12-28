@@ -78,6 +78,20 @@ test('reading the storage inventory writes paused pages only when a drive\'s sta
   assert.deepEqual(synced, [['ready', 'available'], ['away', 'available']], 'a pulled drive is told within one read');
 });
 
+test('a drive writable again starts the writers held off it before their address stops saying paused', async () => {
+  const order = [];
+  let drives = [{ id: '1A2B-3C4D', state: 'read-only', writers: ['immich'] }];
+  const core = new AppAgentCore({
+    holdReadOnlyWriters: async () => { order.push('writers'); },
+    storage: { inventory: async () => ({ drives }) },
+    syncPausedPages: async (seen) => { order.push(`pages ${seen[0].state}`); },
+  });
+  await core.storageInventory();
+  drives = [{ ...drives[0], state: 'ready' }];
+  await core.storageInventory();
+  assert.deepEqual(order, ['writers', 'pages read-only', 'writers', 'pages ready']);
+});
+
 test('app update promotion accepts only digest-bound snapshot identity', async () => {
   const calls = [];
   const core = new AppAgentCore({ async promoteAppPackageUpdate(input) { calls.push(input); return { snapshotPath: '/state/installed' }; } });

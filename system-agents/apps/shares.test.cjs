@@ -184,6 +184,9 @@ test('a share failing while its password still works is shown as not answering a
   const id = await connectedShare(nas);
   nas.state.statFails = true;
   assert.deepEqual(await nas.storage.sharesRefusingSignIn(), []);
+  const signIns = nas.calls.filter(([file]) => file === 'mount').length;
+  assert.deepEqual(await nas.storage.sharesRefusingSignIn(), []);
+  assert.equal(nas.calls.filter(([file]) => file === 'mount').length, signIns, 'a password that still works is not tried again within the minute');
   const share = (await nas.storage.drives()).find((drive) => drive.id === id);
   assert.equal(share.state, 'unreachable');
   assert.match(share.reason, /^nas answers, but this shared folder does not/u);

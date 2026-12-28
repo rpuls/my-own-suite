@@ -36,7 +36,7 @@ type Flow =
   | { kind: 'disconnect' | 'eject' | 'forget' | 'rename' | 'use' | 'windows-check'; id: string }
   | { archiveId: string; id: string; kind: 'erase' }
   | { kind: 'edit'; draft: BucketDraft }
-  | { kind: 'edit-share'; draft: ShareDraft }
+  | { kind: 'edit-share'; draft: ShareDraft; newPassword?: boolean }
   | { kind: 'format'; stick: InstallerStick };
 
 type Facts = { backupsKnown: boolean; names: AppNames };
@@ -140,7 +140,7 @@ function StorageRow({ entry, expanded, facts, onFlow, onToggle, usage }: {
     {running ? <span className="suite-meta suite-storage-flow-working"><Spinner />Working</span> : null}
     {!running && entry.capabilities.needsWindowsCheck ? <button className="mos-btn mos-btn-secondary mos-btn-sm" onClick={() => onFlow({ id: entry.id, kind: 'windows-check' })} type="button">How to fix</button> : null}
     {!running && entry.state === 'ejected' && entry.connected ? <button className="mos-btn mos-btn-secondary mos-btn-sm" onClick={() => onFlow({ id: entry.id, kind: 'use' })} type="button">{isShare ? 'Connect again' : 'Use it again'}</button> : null}
-    {!running && entry.capabilities.needsNewPassword ? <button className="mos-btn mos-btn-secondary mos-btn-sm" onClick={() => onFlow({ draft: shareDraftOf(entry), kind: 'edit-share' })} type="button">Enter new password</button> : null}
+    {!running && entry.capabilities.needsNewPassword ? <button className="mos-btn mos-btn-secondary mos-btn-sm" onClick={() => onFlow({ draft: shareDraftOf(entry), kind: 'edit-share', newPassword: true })} type="button">Enter new password</button> : null}
     {!running && isShare && !entry.capabilities.needsNewPassword && (entry.state === 'unreachable' || entry.state === 'failed') ? <button className="mos-btn mos-btn-secondary mos-btn-sm" onClick={() => onFlow({ id: entry.id, kind: 'use' })} type="button">Try now</button> : null}
     {!running && expanded && entry.capabilities.holdsAppFolders ? (entry.capabilities.browsable
       ? <button className="mos-btn mos-btn-secondary mos-btn-sm" onClick={() => navigateTo(filesPath(entry.id))} type="button">Browse files</button>
@@ -224,7 +224,7 @@ export function StoragePanel() {
 
     {flow?.kind === 'add' ? <AddStorageDialog onClose={close} onConnected={close} /> : null}
     {flow?.kind === 'edit' ? <AddStorageDialog editing={flow.draft} onClose={close} onConnected={close} /> : null}
-    {flow?.kind === 'edit-share' ? <AddStorageDialog editingShare={flow.draft} onClose={close} onConnected={close} /> : null}
+    {flow?.kind === 'edit-share' ? <AddStorageDialog editingShare={flow.draft} newPassword={flow.newPassword} onClose={close} onConnected={close} /> : null}
     {flowEntry && flow?.kind === 'forget' ? <ForgetDialog entry={flowEntry} onClose={close} onForgotten={close} /> : null}
     {flow?.kind === 'format' ? <FormatStickDialog onClose={close} onFormatted={() => { setFormatted(true); close(); }} stick={flow.stick} /> : null}
     {flowEntry && flow?.kind === 'eject' ? <EjectDialog act={act} appNames={appNamesFor(flowEntry, names)} entry={flowEntry} onClose={close} /> : null}

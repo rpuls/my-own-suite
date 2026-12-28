@@ -1907,7 +1907,7 @@ test('a share whose NAS refused its password has its apps stopped before it clos
     sharesRefusingSignIn: async () => [{ detail: 'mount error(13)', id: 'share-0123456789ab' }],
     sharesWaiting: async () => [],
   });
-  await adapter.reconnectShares();
+  await adapter.closeSharesRefusingSignIn();
   assert.deepEqual(order, ['stop c1 close share-0123456789ab mount error(13)']);
   assert.match(logged()[0], /share-0123456789ab: the NAS refused its saved password; closed it and stopped 1 container\(s\)/u);
 });

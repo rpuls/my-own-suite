@@ -24,6 +24,7 @@ const MOUNT_TIMEOUT_MS = 30_000;
 const SPACE_TIMEOUT_MS = 3_000;
 const STALLED = Symbol('stalled');
 const SIGN_IN_REFUSED = 'sign-in-refused';
+const SIGN_IN_RECHECK_MS = 60_000;
 
 function shareMountPath(id, root) {
   return path.posix.join(root, id);
@@ -175,6 +176,7 @@ class NetworkShares {
     this.probes = new Map();
     this.attaching = new Map();
     this.spaceChecks = new Map();
+    this.signInsAccepted = new Map();
   }
 
   // statfs on a mount whose server accepts TCP but never answers blocks in the kernel, so it
@@ -324,14 +326,16 @@ class NetworkShares {
 
   // A NAS whose password changed leaves the mount failing every call while the kernel signs in
   // with the old password every few seconds, which can get this server locked out. A failing
-  // mount is told apart from a merely failing NAS by one sign-in of its own.
+  // mount is told apart from a merely failing NAS by one sign-in of its own, at most once a minute.
   async refusingSignIn() {
     const refused = [];
     for (const record of this.records()) {
       if (record.ejected || !await this.mounted(record) || !await this.reachable(record.server)) continue;
       if (await this.space(shareMountPath(record.id, this.mountRoot)) !== null) continue;
+      if (this.now() - (this.signInsAccepted.get(record.id) ?? -Infinity) < SIGN_IN_RECHECK_MS) continue;
       const detail = await this.signInRefusal(record);
-      if (detail !== null) refused.push({ detail, id: record.id });
+      if (detail === null) this.signInsAccepted.set(record.id, this.now());
+      else refused.push({ detail, id: record.id });
     }
     return refused;
   }

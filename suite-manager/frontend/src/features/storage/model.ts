@@ -121,7 +121,7 @@ export function isAttention(entry: Pick<StorageEntry, 'state'>) {
 }
 
 type Condition = Pick<StorageEntry, 'connected' | 'kind' | 'reason' | 'state'>;
-type Labelled = Pick<StorageEntry, 'connected' | 'state'> & { kind?: StorageKind };
+type Labelled = Pick<StorageEntry, 'connected' | 'state'> & { capabilities?: Pick<StorageEntry['capabilities'], 'needsNewPassword'>; kind?: StorageKind };
 
 // The one word for a condition, on every pill and at the head of every row.
 const STATE_LABELS: Record<StorageState, string> = {
@@ -135,6 +135,7 @@ const STATE_LABELS: Record<StorageState, string> = {
 };
 
 export function stateLabel(entry: Labelled) {
+  if (entry.capabilities?.needsNewPassword) return 'Password refused';
   if (entry.state === 'ejected' && entry.kind === 'share') return 'Disconnected';
   if (entry.state === 'read-only' && entry.kind === 'share') return 'Read-only';
   return entry.state === 'ejected' && entry.connected ? 'Safe to unplug' : STATE_LABELS[entry.state];
@@ -309,6 +310,9 @@ export function appDriveNotice(app: { id: string; name: string }, entry: Storage
     const linkLabel = entry.kind === 'share' ? 'See it in Settings → Storage' : 'See how in Settings → Storage';
     const why = entry.kind === 'share' ? `${drive} lets MOS read it but not save to it` : `${drive} needs a check on a Windows computer before anything can be saved to it`;
     return { body: `${appName} saves files in ${folders}, and ${why}. ${appName} starts again on its own once it can save there.`, linkLabel, title: `${appName} is paused — its ${drive} can only be read`, variant: 'warning' };
+  }
+  if (entry.capabilities.needsNewPassword) {
+    return { body: `${drive} no longer accepts the password MOS has for it. Enter the new one and ${appName} returns on its own.`, linkLabel: 'Enter it in Settings → Storage', title: `${appName} is paused — ${drive} refused its password`, variant: 'warning' };
   }
   switch (entry.state) {
     case 'read-only': return { body: `${appName} can show what is in ${folders}, but nothing can be saved there until ${drive} is checked on a Windows computer.`, linkLabel: 'See how in Settings → Storage', title: `${appName} can read its ${drive} but not save to it`, variant: 'warning' };

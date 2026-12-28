@@ -23,9 +23,10 @@ function TestOutcome({ test }: { test: ConnectionTest }) {
 
 // Adding storage, from Settings → Storage or from any picker. A drive needs no
 // form; storage online and a shared folder store how to reach them, nothing else.
-export function AddStorageDialog({ editing = null, editingShare = null, onClose, onConnected }: {
+export function AddStorageDialog({ editing = null, editingShare = null, newPassword = false, onClose, onConnected }: {
   editing?: BucketDraft | null;
   editingShare?: ShareDraft | null;
+  newPassword?: boolean;
   onClose: () => void;
   onConnected: (storageId: string) => void;
 }) {
@@ -39,7 +40,7 @@ export function AddStorageDialog({ editing = null, editingShare = null, onClose,
   const field = (key: keyof BucketDraft) => (event: { currentTarget: { value: string } }) => { setDraft({ ...draft, [key]: event.currentTarget.value }); setTest(null); };
   const shareField = (key: keyof ShareDraft) => (event: { currentTarget: { value: string } }) => { setShareDraft({ ...shareDraft, [key]: event.currentTarget.value }); setTest(null); };
   const complete = step === 'share'
-    ? Boolean(shareDraft.address.trim() && shareDraft.username.trim() && (shareDraft.password || editingShare))
+    ? Boolean(shareDraft.address.trim() && shareDraft.username.trim() && (shareDraft.password || (editingShare && !newPassword)))
     : Boolean(draft.endpoint.trim() && draft.bucket.trim() && draft.accessKeyId.trim() && (draft.secretAccessKey.trim() || editing));
   const api = step === 'share' ? '/suite-manager/api/storage/shares' : '/suite-manager/api/storage/buckets';
   const body = step === 'share' ? shareDraft : draft;
@@ -75,7 +76,7 @@ export function AddStorageDialog({ editing = null, editingShare = null, onClose,
     }
   }
 
-  const title = isEdit ? 'Edit connection' : step === 'online' ? 'Connect storage online' : step === 'share' ? 'Connect a shared folder' : 'Add storage';
+  const title = newPassword ? 'Enter new password' : isEdit ? 'Edit connection' : step === 'online' ? 'Connect storage online' : step === 'share' ? 'Connect a shared folder' : 'Add storage';
   const footer = step === 'online' || step === 'share' ? <>
     {!isEdit ? <button className="mos-btn mos-btn-secondary" disabled={Boolean(busy)} onClick={() => { setStep('choose'); setTest(null); setError(''); }} type="button">Back</button> : null}
     <button className="mos-btn mos-btn-secondary" disabled={Boolean(busy) || !complete} onClick={() => void tryIt()} type="button">{busy === 'test' ? <><Spinner />Trying it</> : test ? 'Test again' : 'Test connection'}</button>
@@ -121,7 +122,7 @@ export function AddStorageDialog({ editing = null, editingShare = null, onClose,
         <TextInput disabled={Boolean(busy)} helperText="Its network address, for example \\192.168.1.20\backups. A name such as \\nas\backups works when your network can look it up." label="Shared folder address" onChange={shareField('address')} placeholder="\\192.168.1.20\backups" value={shareDraft.address} />
         <TextInput disabled={Boolean(busy)} helperText="Optional. Lets the same shared folder hold more than one server's files." label="Folder inside it (optional)" onChange={shareField('folder')} placeholder="home-server" value={shareDraft.folder} />
         <TextInput autoComplete="off" disabled={Boolean(busy)} helperText="Use a user that can reach only this shared folder." label="Username" onChange={shareField('username')} placeholder="mos-backup" value={shareDraft.username} />
-        <TextInput autoComplete="new-password" disabled={Boolean(busy)} helperText={editingShare ? 'Leave empty to keep the password already saved.' : 'Stored on this server only, readable by root.'} label="Password" onChange={shareField('password')} placeholder={editingShare ? 'Unchanged' : '••••••••'} type="password" value={shareDraft.password} />
+        <TextInput autoComplete="new-password" autoFocus={newPassword} disabled={Boolean(busy)} helperText={newPassword ? 'The password your NAS has for this user now.' : editingShare ? 'Leave empty to keep the password already saved.' : 'Stored on this server only, readable by root.'} label="Password" onChange={shareField('password')} placeholder={editingShare && !newPassword ? 'Unchanged' : '••••••••'} type="password" value={shareDraft.password} />
       </div>
       <TestOutcome test={test} />
       {error ? <Notice title="Not connected" variant="error"><p>{error}</p></Notice> : null}

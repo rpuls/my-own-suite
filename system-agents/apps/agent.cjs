@@ -13,6 +13,7 @@ const { TerminalAccess, terminalAccessRoutes } = require('./terminal-access.cjs'
 
 const socketPath = process.env.MOS_APP_AGENT_SOCKET || '/run/mos-app-agent/agent.sock';
 const STORAGE_WATCH_INTERVAL_MS = 60_000;
+const SIGN_IN_WATCH_INTERVAL_MS = 10_000;
 const adapter = new SystemAppAdapter({ runtimeDir: path.dirname(socketPath) });
 const core = new AppAgentCore(adapter);
 const files = new DriveFiles({ execute: adapter.execute, executeCapture: adapter.executeCapture, registry: adapter.storage.registry });
@@ -84,4 +85,5 @@ adapter.sweepInterruptedPromotions()
     };
     watchStorage();
     setInterval(watchStorage, STORAGE_WATCH_INTERVAL_MS);
+    setInterval(() => void adapter.closeSharesRefusingSignIn().catch(reportFailure), SIGN_IN_WATCH_INTERVAL_MS);
   });

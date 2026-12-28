@@ -623,9 +623,18 @@ class AppStorage {
 
   // Only a drive that is not plugged in: one that is goes through Eject first.
   async forget(driveId) {
-    if (isShareId(driveId)) return this.shares.forget(driveId);
-    if ((await this.candidates()).some((drive) => drive.id === driveId)) throw new StorageError('Eject the drive before forgetting it.');
-    if (!this.registry.forgetDrive(driveId)) throw new StorageError('An app keeps its files on this drive, so MOS keeps it.');
+    if (isShareId(driveId)) await this.shares.forget(driveId);
+    else {
+      if ((await this.candidates()).some((drive) => drive.id === driveId)) throw new StorageError('Eject the drive before forgetting it.');
+      if (!this.registry.forgetDrive(driveId)) throw new StorageError('An app keeps its files on this drive, so MOS keeps it.');
+    }
+    await this.removeMountPoint(path.posix.join(this.mountRoot, driveId));
+  }
+
+  async removeMountPoint(target) {
+    if (!fs.existsSync(target) || await this.mountOn(target)) return;
+    await this.execute('chattr', ['-i', target], { timeoutMs: 10_000 }).catch(() => {});
+    try { fs.rmdirSync(target); } catch {}
   }
 
   // An app lets go of every drive it no longer mounts; its folders stay on them, and
