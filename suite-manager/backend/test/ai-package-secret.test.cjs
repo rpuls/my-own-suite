@@ -14,7 +14,7 @@ const test = require('node:test');
 const { AiConnectionsService } = require('../src/ai/ai-connections-service.cjs');
 const { AiStore } = require('../src/ai/ai-store.cjs');
 const { AiToolCatalog, mcpExportOf } = require('../src/ai/ai-tool-catalog.cjs');
-const { loopbackPortsFor, renderDryRunProjections, secretFilePath, writeSecretFile } = require('../src/apps/app-package-internals.cjs');
+const { preferredLoopbackPorts, renderDryRunProjections, secretFilePath, writeSecretFile } = require('../src/apps/app-package-internals.cjs');
 const { validateManifestSemantics } = require('../src/apps/manifest-semantics.cjs');
 const { SuiteManagerStore } = require('../src/state/suite-manager-store.cjs');
 
@@ -54,7 +54,7 @@ test('two reached services that hash to one loopback port still each get their o
   const services = Object.fromEntries(Array.from({ length: 32 }, (_, index) => [`web-${index}`, { dockerfile: 'Dockerfile', internalPort: 8080 }]));
   const manifest = { ...paperless, exports: {}, resources: { services }, routes: Object.keys(services).map((service) => ({ host: service, service })) };
   for (let seed = 0; seed < 50; seed += 1) {
-    const ports = [...loopbackPortsFor(manifest, `crowded-${seed}`).values()];
+    const ports = [...preferredLoopbackPorts(manifest, `crowded-${seed}`).values()];
     assert.equal(new Set(ports).size, 32);
   }
 });
@@ -93,7 +93,7 @@ async function harness(manifest = paperless) {
     return new Response(JSON.stringify({ id: message.id, jsonrpc: '2.0', result }), { headers: { 'content-type': 'application/json' } });
   };
   const appStore = { getAppInstances: () => [instance] };
-  const catalog = new AiToolCatalog({ appPackages: { installedPackageFor: () => ({ aiTools: paperlessTools, manifest }) }, fetchImpl, secretDir, store: appStore });
+  const catalog = new AiToolCatalog({ appPackages: { installedPackageFor: () => ({ aiTools: paperlessTools, manifest }), servicePortsFor: (instance, held) => preferredLoopbackPorts(held, instance.packageId) }, fetchImpl, secretDir, store: appStore });
   const connections = new AiConnectionsService({ aiStore: new AiStore(new SuiteManagerStore(stateDir)), appTokens, catalog, fetchImpl, secretDir });
   const { client } = connections.createClient({ name: 'LM Studio' });
   connections.setLevel(client.id, 'paperless-ngx', 'see');

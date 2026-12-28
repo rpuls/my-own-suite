@@ -10,6 +10,10 @@ function packageRoute(action) {
   return new RegExp(`^/apps/packages/([^/]+)/${action}$`, 'u');
 }
 
+function appNameOf(appPackages, packageId) {
+  return appPackages.appNames().get(packageId)?.name || packageId;
+}
+
 function catalogRoutes({ appPackages, appUrls, catalogService, externalSourceService, installJobs, oidcClients, updateJobs }) {
   // The UI follows this URL rather than rebuilding it from a manifest host, which
   // for an external app would drop the `ext-` prefix it is really served under.
@@ -105,9 +109,8 @@ function appUpdateRoutes({ appPackages, appUrls, appWork, homepageConfig, update
       bodyLimit: 4 * 1024,
       handler: async ({ body, params: [packageId], response }) => {
         const input = await body();
-        await appWork.refuseDuringBackup();
         await refuseWhileDrivePaused(appPackages, packageId);
-        jsonResponse(response, 202, { updateJob: updateJobs.begin(packageId, input) });
+        jsonResponse(response, 202, { updateJob: await updateJobs.begin(packageId, input) });
       },
     },
     {
@@ -115,11 +118,11 @@ function appUpdateRoutes({ appPackages, appUrls, appWork, homepageConfig, update
       pattern: packageRoute('recover-update'),
       signIn: 'Sign in to recover app updates.',
       handler: async ({ params: [packageId], response }) => {
-        jsonResponse(response, 200, await appPackages.recoverPackageUpdate(packageId, {
+        jsonResponse(response, 200, await appWork.during(appNameOf(appPackages, packageId), () => appPackages.recoverPackageUpdate(packageId, {
           ...appUrls.publicUrlOf(packageId),
           homepageService: homepageConfig,
           publicUrlFor: appUrls.publicUrls(),
-        }));
+        })));
       },
     },
   ];
@@ -136,7 +139,7 @@ function packageRoutes({ aiConnections, appPackages, appUrls, appWork, homepageC
       bodyLimit: 64 * 1024,
       handler: async ({ body, params: [packageId], response }) => {
         const input = await body();
-        jsonResponse(response, 200, { instance: await appPackages.installPackage(packageId, input) });
+        jsonResponse(response, 200, { instance: await appWork.during(appNameOf(appPackages, packageId), () => appPackages.installPackage(packageId, input)) });
       },
     },
     {
@@ -149,8 +152,7 @@ function packageRoutes({ aiConnections, appPackages, appUrls, appWork, homepageC
         const config = input.config || {};
         const password = typeof input.account?.password === 'string' ? input.account.password : undefined;
         const account = appPackages.checkInstallAccount(packageId, { config, password }) ? { password } : null;
-        await appWork.refuseDuringBackup();
-        jsonResponse(response, 202, { installJob: installJobs.begin(packageId, { account, config, drive: typeof input.drive === 'string' ? input.drive : null, showOnHomepage: input.showOnHomepage === true }) });
+        jsonResponse(response, 202, { installJob: await installJobs.begin(packageId, { account, config, drive: typeof input.drive === 'string' ? input.drive : null, showOnHomepage: input.showOnHomepage === true }) });
       },
     },
     {

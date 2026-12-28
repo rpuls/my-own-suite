@@ -82,7 +82,7 @@ function storageRoutes({ appAgent, backupAgent, driveJobs, storage }) {
       pattern: new RegExp(`^/storage/drives/([^/]+)/${action}$`, 'u'),
       signIn: MANAGE,
       handler: async ({ params: [driveId], response }) => {
-        jsonResponse(response, 202, { job: driveJobs.begin(driveId, { action }) });
+        jsonResponse(response, 202, { job: await driveJobs.begin(driveId, { action }) });
       },
     })),
     {
@@ -151,7 +151,7 @@ function storageRoutes({ appAgent, backupAgent, driveJobs, storage }) {
           jsonResponse(response, 400, { code: 'CONFIRMATION_REQUIRED', error: 'Confirm that the installer on the stick may be erased.' });
           return;
         }
-        jsonResponse(response, 202, { job: driveJobs.begin(stickJobId(String(input.devicePath || '')), { action: STICK_ACTION }) });
+        jsonResponse(response, 202, { job: await driveJobs.begin(stickJobId(String(input.devicePath || '')), { action: STICK_ACTION }) });
       },
     },
   ];

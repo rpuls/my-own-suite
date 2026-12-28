@@ -66,6 +66,7 @@ test('fresh state creates the SQLite schema and records every migration', async 
     'app_instances',
     'app_integrations',
     'app_operations',
+    'app_service_ports',
     'app_sources',
     'homepage_checkpoints',
     'homepage_operations',
@@ -329,6 +330,7 @@ test('an existing version-one database receives the named HTTPS migration', asyn
     'ai-app-clients',
     'connection-values-derived',
     'app-sign-in-derived',
+    'app-service-ports',
   ]);
   upgraded.close();
 });
@@ -900,4 +902,24 @@ test('assistants, their levels, exceptions and activity keep every row through t
   assert.equal(upgraded.database.prepare('PRAGMA foreign_keys').get().foreign_keys, 1);
   assert.throws(() => upgraded.database.prepare("INSERT INTO ai_clients (id, name, preset, route, token_hash, created_at) VALUES ('c3', 'App', 'app', 'app', 'h3', ?)").run(at), /CHECK/u);
   upgraded.close();
+});
+
+test('two apps that want one loopback port each hold a different one, kept until uninstall', async () => {
+  const store = new SuiteManagerStore(await tempStateDir());
+  const span = { base: 18000, span: 1000 };
+  const install = (id) => store.installAppInstance({
+    at: '2026-12-28T10:00:00.000Z',
+    instance: { categorySnapshot: 'tools', displayNameSnapshot: id, id, manifestDigest: 'sha256:m', packageId: id, packageVersion: '0.1.0' },
+    operationId: `op-${id}`,
+  });
+  install('first');
+  install('second');
+
+  assert.deepEqual([...store.appServicePorts('first', new Map([['web', 18999]]), span)], [['web', 18999]]);
+  assert.deepEqual([...store.appServicePorts('second', new Map([['web', 18999], ['api', 18999]]), span)], [['web', 18000], ['api', 18001]]);
+  assert.deepEqual([...store.appServicePorts('second', new Map([['web', 18500]]), span)], [['web', 18000]]);
+
+  store.deleteAppInstance({ instanceId: 'first' });
+  install('third');
+  assert.deepEqual([...store.appServicePorts('third', new Map([['web', 18999]]), span)], [['web', 18999]]);
 });

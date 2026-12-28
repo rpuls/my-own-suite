@@ -266,6 +266,7 @@ class AppUpdateService {
       integrations: this.store.getAppIntegrations(),
       ownerEnv: this.store.getAppEnv(instance.id),
       packageId: instance.packageId,
+      ports: this.apps.servicePortsFor(instance, manifest),
     });
     const committed = this.store.completeAppUpdate({
       applied: appliedAfterUpdate(projections, this.apps.hasHomepageTile(instance)),
@@ -359,6 +360,7 @@ class AppUpdateService {
       integrations: this.store.getAppIntegrations(),
       ownerEnv: this.store.getAppEnv(instance.id),
       packageId: instance.packageId,
+      ports: this.apps.servicePortsFor(instance, candidatePackage.manifest),
     });
     // A missing owner env secret is tolerated for the same reason a missing
     // collected one is: the rollback needs the candidate's service identities to
@@ -598,6 +600,7 @@ class AppUpdateService {
         // of dropping the variables the owner set on the version being replaced.
         ownerEnv: envRows,
         packageId: instance.packageId,
+        ports: this.apps.servicePortsFor(instance, candidate.manifest),
       });
       const composeProjection = candidateProjections.find((projection) => projection.kind === 'compose');
       const caddyProjection = candidateProjections.find((projection) => projection.kind === 'caddy');

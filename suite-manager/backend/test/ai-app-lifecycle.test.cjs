@@ -5,6 +5,7 @@ const fsp = require('node:fs/promises');
 const os = require('node:os');
 const path = require('node:path');
 const test = require('node:test');
+const { preferredLoopbackPorts } = require('../src/apps/app-package-internals.cjs');
 
 const { AiConnectionsService } = require('../src/ai/ai-connections-service.cjs');
 const { AiStore } = require('../src/ai/ai-store.cjs');
@@ -27,7 +28,7 @@ async function harness() {
     return new Response(JSON.stringify({ id: message.id, jsonrpc: '2.0', result }), { headers: { 'content-type': 'application/json' } });
   };
   const store = { getAppInstances: () => instances };
-  const catalog = new AiToolCatalog({ appPackages: { installedPackageFor: () => ({ aiTools, manifest }) }, fetchImpl, secretDir, store });
+  const catalog = new AiToolCatalog({ appPackages: { installedPackageFor: () => ({ aiTools, manifest }), servicePortsFor: (instance, held) => preferredLoopbackPorts(held, instance.packageId) }, fetchImpl, secretDir, store });
   const connections = new AiConnectionsService({ aiStore: new AiStore(new SuiteManagerStore(stateDir)), catalog, fetchImpl, secretDir });
   const { client } = connections.createClient({ name: 'LM Studio' });
   connections.setLevel(client.id, 'paperless-ngx', 'act');

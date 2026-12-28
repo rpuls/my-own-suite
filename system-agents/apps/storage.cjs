@@ -241,7 +241,21 @@ class AppStorage {
     this.mountRoot = mountRoot;
     this.provenSticks = new Map();
     this.sysBlockRoot = sysBlockRoot;
-    this.shares = new NetworkShares({ execute, holdsArchive, mountOn: (target) => this.mountOn(target), mountRoot, probe, registry: this.registry, runtimeDir });
+    this.shares = new NetworkShares({ execute, holdsArchive, mountOn: (target) => this.mountOn(target), mountPoint: (target) => this.mountPoint(target), mountRoot, probe, registry: this.registry, runtimeDir });
+  }
+
+  // The folder a drive or share mounts on is on the system disk. Immutable while nothing is
+  // mounted on it, nothing written while the storage is away can land there, and an app's
+  // folder below it cannot exist, so Docker refuses to start the app rather than bind the bare disk.
+  async mountPoint(target) {
+    fs.mkdirSync(target, { recursive: true });
+    if (await this.mountOn(target)) return;
+    await this.execute('chattr', ['+i', target], { timeoutMs: 10_000 }).catch(() => {});
+  }
+
+  // Mount points an older MOS made before they were sealed, sealed once at start.
+  async sealIdleMountPoints() {
+    for (const id of readDirectoryNames(this.mountRoot)) await this.mountPoint(driveMountPath(id, this.mountRoot));
   }
 
   async blockDevices() {
@@ -461,7 +475,7 @@ class AppStorage {
     if (reopeningOwn && (keepOlder || isCurrentMount(drive.fileSystem, current))) return { drive, readOnly: current.readOnly, target };
     if (reopeningOwn) await this.unmountWhenFree(target, BUSY_REOPEN_REASON);
     else if (current) await this.execute('umount', ['--lazy', target], { timeoutMs: 30_000 });
-    fs.mkdirSync(target, { recursive: true });
+    await this.mountPoint(target);
     let refusal = null;
     try {
       await this.mount(drive, MOUNTS.get(drive.fileSystem), target);
@@ -653,6 +667,14 @@ class AppStorage {
 
   sharesWaiting() {
     return this.shares.waiting();
+  }
+
+  sharesRefusingSignIn() {
+    return this.shares.refusingSignIn();
+  }
+
+  closeRefusedShare(id, detail) {
+    return this.shares.closeRefused(id, detail);
   }
 }
 

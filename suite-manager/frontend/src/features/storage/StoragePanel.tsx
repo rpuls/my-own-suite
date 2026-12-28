@@ -140,7 +140,8 @@ function StorageRow({ entry, expanded, facts, onFlow, onToggle, usage }: {
     {running ? <span className="suite-meta suite-storage-flow-working"><Spinner />Working</span> : null}
     {!running && entry.capabilities.needsWindowsCheck ? <button className="mos-btn mos-btn-secondary mos-btn-sm" onClick={() => onFlow({ id: entry.id, kind: 'windows-check' })} type="button">How to fix</button> : null}
     {!running && entry.state === 'ejected' && entry.connected ? <button className="mos-btn mos-btn-secondary mos-btn-sm" onClick={() => onFlow({ id: entry.id, kind: 'use' })} type="button">{isShare ? 'Connect again' : 'Use it again'}</button> : null}
-    {!running && isShare && (entry.state === 'unreachable' || entry.state === 'failed') ? <button className="mos-btn mos-btn-secondary mos-btn-sm" onClick={() => onFlow({ id: entry.id, kind: 'use' })} type="button">Try now</button> : null}
+    {!running && entry.capabilities.needsNewPassword ? <button className="mos-btn mos-btn-secondary mos-btn-sm" onClick={() => onFlow({ draft: shareDraftOf(entry), kind: 'edit-share' })} type="button">Enter new password</button> : null}
+    {!running && isShare && !entry.capabilities.needsNewPassword && (entry.state === 'unreachable' || entry.state === 'failed') ? <button className="mos-btn mos-btn-secondary mos-btn-sm" onClick={() => onFlow({ id: entry.id, kind: 'use' })} type="button">Try now</button> : null}
     {!running && expanded && entry.capabilities.holdsAppFolders ? (entry.capabilities.browsable
       ? <button className="mos-btn mos-btn-secondary mos-btn-sm" onClick={() => navigateTo(filesPath(entry.id))} type="button">Browse files</button>
       : <Tooltip label={browseReason(entry)}><button className="mos-btn mos-btn-secondary mos-btn-sm" disabled type="button">Browse files</button></Tooltip>) : null}

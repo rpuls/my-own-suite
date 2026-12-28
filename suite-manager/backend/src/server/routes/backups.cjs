@@ -86,7 +86,7 @@ function archiveRoutes({ backupAgent }) {
 }
 
 function backupRoutes(services) {
-  const { appWork, backupAgent, backupInventory, logger } = services;
+  const { backupAgent, backupInventory, logger } = services;
   return [
     {
       method: 'GET',
@@ -129,7 +129,6 @@ function backupRoutes(services) {
       bodyLimit: 8 * 1024,
       handler: async ({ body, response }) => {
         const input = await body();
-        appWork.refuseWhileAppsBusy();
         jsonResponse(response, 202, await backupAgent.startBackup({ destinationId: String(input.destinationId || ''), makePrimary: input.makePrimary === true, note: String(input.note || '') }));
       },
     },

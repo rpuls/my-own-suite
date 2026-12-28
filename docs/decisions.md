@@ -1721,3 +1721,15 @@ Consequences:
 - Removing the assistant ends its access. A platform update restarts a running terminal agent onto the new code, and the agent keeps the end time it was given.
 - There is no live session: stdin is closed, so interactive programs do not work. A command is stopped after 60 seconds unless the assistant asks for up to 300, and output keeps its last 64 KB.
 
+
+## 2026-12-28: Backups And App Work Share One Lock, Held By The Backup Agent
+
+Decision: a backup or restore and any app work that changes what a backup copies (an install, an app update or its recovery, a drive being used or ejected) never run at the same time, and one lock in the backup agent decides it (`system-agents/backup/app-work.cjs`). A backup or restore job holds it exclusively through the agent's one-at-a-time job pipeline. App work shares it: Suite Manager takes a claim (`POST /v1/app-work`) before the work starts, renews it every 15 seconds while it runs and releases it when it ends, failed or not. The agent refuses a claim while a backup or restore is queued or running, and refuses to queue a backup or restore while any claim is held, naming the work. Both answers are made synchronously inside the agent, so two starters cannot both pass. Stop, uninstall and every other containment action take no claim, and neither do checking or deleting a backup, which touch no app.
+
+Reason: the backup agent starts scheduled backups by itself, so a lock only Suite Manager knew about could not cover them, and the checks in front of each route that it replaced were check-then-act: a backup and an install started in the same instant both passed.
+
+Consequences:
+
+- Claims are written to the agent's state, so an agent restart keeps them; a claim that is not renewed expires after 60 seconds, so a Suite Manager that crashed or restarted blocks backups for at most a minute.
+- A scheduled backup that finds app work running waits and says so on the Backups screen, and starts on a later tick once the work has let go. The backup before a platform update waits the same way.
+- When the backup agent does not answer at all, app work goes ahead without a claim: nothing can start a backup then.

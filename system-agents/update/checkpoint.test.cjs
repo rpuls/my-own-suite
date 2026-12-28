@@ -102,8 +102,8 @@ test('a destination that is not there makes the update wait, and it starts by it
   assert.equal(world.backup.calls.starts.length, 2, 'it asks again rather than needing another click');
 });
 
-test('a busy backup queue and an agent mid-restart are both waits, not failures', async () => {
-  for (const code of ['BACKUP_AGENT_UNAVAILABLE', 'JOB_ACTIVE', 'DESTINATION_UNREACHABLE']) {
+test('a busy backup queue, app work and an agent mid-restart are all waits, not failures', async () => {
+  for (const code of ['APP_WORK_ACTIVE', 'BACKUP_AGENT_UNAVAILABLE', 'JOB_ACTIVE', 'DESTINATION_UNREACHABLE']) {
     const world = harness({ jobStates: [{ status: 'succeeded' }], startFailures: [refusal(code, 'refused')] });
     const result = await world.run();
     assert.equal(result.status, 'succeeded', `${code} must hold the update open`);

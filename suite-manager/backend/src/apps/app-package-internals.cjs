@@ -90,9 +90,9 @@ function serviceSuiteManagerCalls(manifest) {
 }
 
 // Only services the host reaches get a port: Caddy for a route, the health probe,
-// and Suite Manager for an MCP server. A port two services hash to goes to the
-// first by id and the next free one to the other, so a package never fails on it.
-function loopbackPortsFor(manifest, packageId = manifest.id) {
+// and Suite Manager for an MCP server. This is the port each would like; the store
+// hands out the ports actually held, so services across apps never share one.
+function preferredLoopbackPorts(manifest, packageId = manifest.id) {
   const reached = new Set([...manifest.routes.map((route) => route.service), serviceForHealth(manifest), serviceSuiteManagerCalls(manifest)]);
   const ports = new Map();
   const taken = new Set();
@@ -257,8 +257,7 @@ function serviceFolders(manifest, serviceId, placed) {
 // that ship the same manifest id from different sources stay isolated.
 // `folders` are the instance's placed folders ({ name, driveId }); a folder the
 // manifest declares but the owner gave no drive is simply not mounted.
-function renderDryRunProjections(manifest, configRows = [], { folders = [], packageId = manifest.id } = {}) {
-  const servicePorts = loopbackPortsFor(manifest, packageId);
+function renderDryRunProjections(manifest, configRows = [], { folders = [], packageId = manifest.id, ports: servicePorts = preferredLoopbackPorts(manifest, packageId) } = {}) {
   const services = Object.entries(manifest.resources.services).map(([id, service]) => ({
     build: { context: `apps/${packageId}`, dockerfile: service.dockerfile },
     environment: renderEnvironment(service.env, configRows),
@@ -814,8 +813,8 @@ function ownerEnvPatches(manifest, integrations, instanceId, envRows) {
 // The one way an instance's projections are produced, on every use and never
 // stored: a connect's integration env or an owner's variable is part of the
 // render because its row exists, not because anything patched a stored copy.
-function renderInstanceProjections(manifest, configRows = [], { folders = [], instanceId, integrations = [], ownerEnv = [], packageId = manifest.id } = {}) {
-  let projections = renderDryRunProjections(manifest, configRows, { folders, packageId });
+function renderInstanceProjections(manifest, configRows = [], { folders = [], instanceId, integrations = [], ownerEnv = [], packageId = manifest.id, ports } = {}) {
+  let projections = renderDryRunProjections(manifest, configRows, { folders, packageId, ports });
   // Owner env first, integration env second: a later patch wins the key, so
   // this ordering is the second half of the guarantee that a MOS-managed name
   // is never overridden by an owner-set one.
@@ -876,7 +875,7 @@ module.exports = {
   integrationValueKey,
   integrationSlots,
   isRecord,
-  loopbackPortsFor,
+  preferredLoopbackPorts,
   managedEnvNames,
   materializeRuntimeCaddy,
   materializeRuntimeCompose,

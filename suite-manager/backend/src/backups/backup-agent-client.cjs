@@ -38,6 +38,9 @@ class BackupAgentClient {
   setSchedule(input) { return this.request('POST', '/v1/schedule', input); }
   setPrimaryDestination(input) { return this.request('POST', '/v1/destinations/primary', input); }
   startRestore(input) { return this.request('POST', '/v1/restores', input); }
+  claimAppWork(input) { return this.request('POST', '/v1/app-work', input); }
+  renewAppWork(input) { return this.request('POST', '/v1/app-work/renew', input); }
+  releaseAppWork(input) { return this.request('POST', '/v1/app-work/release', input); }
   acknowledgeInterruptedRestore(input) { return this.request('POST', '/v1/restores/acknowledge-interruption', input); }
   recoveryKeyStatus() { return this.request('GET', '/v1/recovery-key'); }
   acknowledgeRecoveryKey() { return this.request('POST', '/v1/recovery-key/acknowledge', {}); }

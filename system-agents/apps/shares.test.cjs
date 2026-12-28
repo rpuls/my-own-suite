@@ -67,6 +67,8 @@ function fakeNas({ answering = true, refuse = null } = {}) {
   const execute = async (file, args) => {
     calls.push([file, ...args]);
     if (file === 'stat' && state.statHangs) return new Promise(() => {});
+    if (file === 'stat' && state.statFails) throw Object.assign(new Error('stat failed'), { output: 'stat: cannot read file system information: Host is down' });
+    if (file === 'stat') return { stdout: '1000 4096 2000\n' };
     if (file === 'mount') {
       const options = args[args.indexOf('-o') + 1];
       credentials.push({ path: options.split('credentials=')[1], text: fs.readFileSync(options.split('credentials=')[1], 'utf8') });
@@ -140,13 +142,52 @@ test('the reconnect loop opens a share that should be open, and leaves one the N
   nas.mounts.clear();
   assert.deepEqual(await nas.storage.sharesWaiting(), [id]);
   nas.state.refuse = 'mount error(13): Permission denied';
-  await assert.rejects(nas.storage.attach(id), /refused that username and password/u);
+  await assert.rejects(nas.storage.attach(id), /nas no longer accepts the password MOS has for this shared folder/u);
   assert.deepEqual(await nas.storage.sharesWaiting(), []);
   const share = (await nas.storage.drives()).find((drive) => drive.id === id);
-  assert.equal(share.state, 'failed');
+  assert.deepEqual([share.state, share.signInRefused], ['failed', true]);
   nas.state.refuse = null;
   await nas.storage.attach(id);
   assert.equal(nas.storage.registry.drive(id).problem, undefined);
+});
+
+test('a NAS whose password changed under an open share is caught by a sign-in of its own, closed, and waits for the new password', async () => {
+  const nas = fakeNas();
+  const id = await connectedShare(nas);
+  assert.deepEqual(await nas.storage.sharesRefusingSignIn(), [], 'a share that answers is never signed in to again');
+  nas.state.statFails = true;
+  nas.state.refuse = 'mount error(13): Permission denied';
+  const failing = (await nas.storage.drives()).find((drive) => drive.id === id);
+  assert.deepEqual([failing.state, failing.mountPath], ['unreachable', null], 'a mount that fails every call is not ready');
+  const [refused] = await nas.storage.sharesRefusingSignIn();
+  assert.deepEqual(refused, { detail: 'mount error(13): Permission denied', id });
+  const probe = nas.calls.filter(([file]) => file === 'mount').at(-1);
+  assert.notEqual(probe[3], path.posix.join(path.join(nas.root, 'media'), id));
+  assert.match(probe.at(-1), /,nosharesock,/u, 'a probe that shared the open mount\'s session would only see it fail');
+  await nas.storage.closeRefusedShare(id, refused.detail);
+  assert.equal(nas.mounts.has(path.posix.join(path.join(nas.root, 'media'), id)), false);
+  const share = (await nas.storage.drives()).find((drive) => drive.id === id);
+  assert.deepEqual([share.state, share.signInRefused], ['failed', true]);
+  assert.match(share.reason, /^nas no longer accepts the password MOS has for this shared folder\. Enter the new password/u);
+  assert.deepEqual(await nas.storage.sharesWaiting(), [], 'the old password is never tried again by itself');
+  nas.state.refuse = null;
+  nas.state.statFails = false;
+  await nas.storage.saveShare({ ...FORM, id, password: 'new password' });
+  await nas.storage.attach(id);
+  const back = (await nas.storage.drives()).find((drive) => drive.id === id);
+  assert.deepEqual([back.state, back.signInRefused], ['ready', false]);
+  assert.match(nas.credentials.at(-1).text, /password=new password\n/u);
+});
+
+test('a share failing while its password still works is shown as not answering and left mounted', async () => {
+  const nas = fakeNas();
+  const id = await connectedShare(nas);
+  nas.state.statFails = true;
+  assert.deepEqual(await nas.storage.sharesRefusingSignIn(), []);
+  const share = (await nas.storage.drives()).find((drive) => drive.id === id);
+  assert.equal(share.state, 'unreachable');
+  assert.match(share.reason, /^nas answers, but this shared folder does not/u);
+  assert.ok(nas.mounts.has(path.posix.join(path.join(nas.root, 'media'), id)));
 });
 
 test('disconnecting keeps the share listed and out of the loop; forgetting needs it closed and unclaimed', async () => {

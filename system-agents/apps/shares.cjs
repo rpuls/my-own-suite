@@ -23,6 +23,7 @@ const SHARE_MOUNT_OPTIONS = `vers=3,soft,echo_interval=10,uid=${FILES_ID},gid=${
 const MOUNT_TIMEOUT_MS = 30_000;
 const SPACE_TIMEOUT_MS = 3_000;
 const STALLED = Symbol('stalled');
+const SIGN_IN_REFUSED = 'sign-in-refused';
 
 function shareMountPath(id, root) {
   return path.posix.join(root, id);
@@ -101,6 +102,14 @@ function unreachableReason(server) {
   return `Nothing answered at ${server}. Check that it is switched on and on the same network as this server; an address such as 192.168.1.20 works too.`;
 }
 
+function signInRefusedReason(server) {
+  return `${server} no longer accepts the password MOS has for this shared folder. Enter the new password to connect it again.`;
+}
+
+function failingReason(server) {
+  return `${server} answers, but this shared folder does not. MOS checks it again every minute.`;
+}
+
 function stalledReason(server) {
   return `${server} accepts connections but does not answer. It may be busy or starting up; MOS keeps trying every minute.`;
 }
@@ -116,7 +125,7 @@ function parseSpace(stdout) {
 // folder is, because a NAS can answer before its volume is unlocked.
 function mountFailure(error, connection) {
   const said = `${error?.output || ''} ${error?.message || ''}`;
-  if (/error\(13\)|Permission denied/u.test(said)) return { reason: `${connection.server} refused that username and password. Check them against the user you made on the NAS.`, retry: false };
+  if (/error\(13\)|Permission denied/u.test(said)) return { reason: `${connection.server} refused that username and password. Check them against the user you made on the NAS.`, retry: false, signInRefused: true };
   if (/error\(2\)|No such file or directory/u.test(said)) {
     return { reason: `MOS signed in to ${connection.server}, but found no shared folder at ${plainName(connection)}. Check the spelling in the NAS's sharing settings.`, retry: true };
   }
@@ -153,10 +162,11 @@ function spaceOf(dir) {
 }
 
 class NetworkShares {
-  constructor({ execute, holdsArchive, mountOn, mountRoot, now = () => new Date(), probe = probeSmb, registry, runtimeDir }) {
+  constructor({ execute, holdsArchive, mountOn, mountPoint, mountRoot, now = () => new Date(), probe = probeSmb, registry, runtimeDir }) {
     this.execute = execute;
     this.holdsArchive = holdsArchive;
     this.mountOn = mountOn;
+    this.mountPoint = mountPoint;
     this.mountRoot = mountRoot;
     this.now = now;
     this.probe = probe;
@@ -208,13 +218,14 @@ class NetworkShares {
 
   // The password reaches mount.cifs through a root-only file in the agent's memory-backed
   // runtime directory, for the mount only; never through its arguments, which any process can read.
-  async mount(connection, source, target) {
+  // A probe signs in on a connection of its own, never on the session of a mount already open.
+  async mount(connection, source, target, { probe = false } = {}) {
     const folder = fs.mkdtempSync(path.join(this.runtimeDir, 'mos-share-'));
     const credentials = path.join(folder, 'credentials');
     try {
       const lines = [`username=${connection.username}`, `password=${connection.password}`, ...(connection.domain ? [`domain=${connection.domain}`] : [])];
       fs.writeFileSync(credentials, `${lines.join('\n')}\n`, { mode: 0o600 });
-      await this.execute('mount', ['-t', 'cifs', source, target, '-o', `${SHARE_MOUNT_OPTIONS},credentials=${credentials}`], { timeoutMs: MOUNT_TIMEOUT_MS });
+      await this.execute('mount', ['-t', 'cifs', source, target, '-o', `${SHARE_MOUNT_OPTIONS}${probe ? ',nosharesock' : ''},credentials=${credentials}`], { timeoutMs: MOUNT_TIMEOUT_MS });
     } finally {
       fs.rmSync(folder, { force: true, recursive: true });
     }
@@ -229,13 +240,14 @@ class NetworkShares {
     let state = record.ejected ? 'ejected' : !answering ? 'unreachable' : found ? (found.readOnly ? 'read-only' : 'ready') : 'failed';
     const space = state === 'ready' || state === 'read-only' ? await this.space(target) : null;
     const stalled = space === STALLED;
-    if (stalled) state = 'unreachable';
+    const failing = found && answering && space === null;
+    if (stalled || failing) state = 'unreachable';
     const open = state === 'ready' || state === 'read-only';
     const reasons = {
       ejected: 'You disconnected this shared folder. Connect it again to use it.',
       failed: record.problem?.reason || 'MOS has not opened this shared folder yet. It tries again every minute.',
       'read-only': 'Your apps can read this shared folder, but nothing can be saved to it.',
-      unreachable: stalled ? stalledReason(record.server) : `${unreachableReason(record.server)} MOS keeps trying every minute.`,
+      unreachable: stalled ? stalledReason(record.server) : failing ? failingReason(record.server) : `${unreachableReason(record.server)} MOS keeps trying every minute.`,
     };
     return {
       apps: record.apps || [],
@@ -256,6 +268,7 @@ class NetworkShares {
       reason: reasons[state] || null,
       removable: false,
       share: publicShare(record),
+      signInRefused: state === 'failed' && record.problem?.code === SIGN_IN_REFUSED,
       sizeBytes: space?.sizeBytes ?? null,
       state,
       transport: 'network',
@@ -284,13 +297,15 @@ class NetworkShares {
     if (current && current.source.toLowerCase() === shareSource(record).toLowerCase() && isCurrentShareMount(current)) return { drive: this.descriptor(record), readOnly: current.readOnly, target };
     // Lazily, since the apps on it hold it until they are restarted onto the new mount.
     if (current) await this.execute('umount', ['--lazy', target], { timeoutMs: MOUNT_TIMEOUT_MS });
-    fs.mkdirSync(target, { recursive: true });
+    await this.mountPoint(target);
     try {
       await this.mount(record, shareSource(record), target);
     } catch (error) {
-      const { reason, retry } = mountFailure(error, record);
-      this.registry.recordDrive(id, { ejected: undefined, problem: { detail: String(error?.output || error?.message || ''), reason, retry } });
-      refuse(reason);
+      const failure = mountFailure(error, record);
+      const detail = String(error?.output || error?.message || '');
+      if (failure.signInRefused) this.recordSignInRefused(id, detail);
+      else this.registry.recordDrive(id, { ejected: undefined, problem: { detail, reason: failure.reason, retry: failure.retry } });
+      refuse(failure.signInRefused ? signInRefusedReason(record.server) : failure.reason);
     }
     const mounted = await this.mounted(record);
     if (!mounted) refuse(`MOS could not open ${plainName(record)}.`);
@@ -305,6 +320,47 @@ class NetworkShares {
     if (await this.reachable(record.server, { fresh: true })) return true;
     await this.execute('umount', ['-l', shareMountPath(record.id, this.mountRoot)], { timeoutMs: MOUNT_TIMEOUT_MS });
     return false;
+  }
+
+  // A NAS whose password changed leaves the mount failing every call while the kernel signs in
+  // with the old password every few seconds, which can get this server locked out. A failing
+  // mount is told apart from a merely failing NAS by one sign-in of its own.
+  async refusingSignIn() {
+    const refused = [];
+    for (const record of this.records()) {
+      if (record.ejected || !await this.mounted(record) || !await this.reachable(record.server)) continue;
+      if (await this.space(shareMountPath(record.id, this.mountRoot)) !== null) continue;
+      const detail = await this.signInRefusal(record);
+      if (detail !== null) refused.push({ detail, id: record.id });
+    }
+    return refused;
+  }
+
+  // What mount.cifs said when the NAS refused the saved password, or null when it did not.
+  async signInRefusal(connection) {
+    const probe = fs.mkdtempSync(path.join(os.tmpdir(), 'mos-share-probe-'));
+    try {
+      await this.mount(connection, `//${connection.server}/${connection.share}`, probe, { probe: true });
+      await this.execute('umount', [probe], { timeoutMs: MOUNT_TIMEOUT_MS }).catch(() => {});
+      return null;
+    } catch (error) {
+      return mountFailure(error, connection).signInRefused ? String(error?.output || error?.message || '') : null;
+    } finally {
+      try { fs.rmdirSync(probe); } catch {}
+    }
+  }
+
+  // Once nothing holds the mount, closing it ends the kernel's sign-ins; it waits for a new password.
+  async closeRefused(id, detail) {
+    const target = shareMountPath(id, this.mountRoot);
+    if (await this.mountOn(target)) {
+      await this.execute('umount', [target], { timeoutMs: MOUNT_TIMEOUT_MS }).catch(() => this.execute('umount', ['-l', target], { timeoutMs: MOUNT_TIMEOUT_MS }));
+    }
+    this.recordSignInRefused(id, detail);
+  }
+
+  recordSignInRefused(id, detail) {
+    this.registry.recordDrive(id, { ejected: undefined, problem: { code: SIGN_IN_REFUSED, detail, reason: signInRefusedReason(this.record(id).server), retry: false } });
   }
 
   async close(id) {
@@ -349,7 +405,7 @@ class NetworkShares {
     const probe = fs.mkdtempSync(path.join(os.tmpdir(), 'mos-share-probe-'));
     try {
       try {
-        await this.mount(connection, `//${connection.server}/${connection.share}`, probe);
+        await this.mount(connection, `//${connection.server}/${connection.share}`, probe, { probe: true });
       } catch (error) {
         return { message: mountFailure(error, connection).reason, ok: false };
       }

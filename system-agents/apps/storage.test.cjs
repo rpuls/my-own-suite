@@ -59,6 +59,7 @@ function mountCall(file, args) {
 function fakeHost(blockdevices, { busy = [], refuse = () => null } = {}) {
   const mounts = new Map();
   const calls = [];
+  const sealed = new Set();
   const executeCapture = async (file, args) => {
     if (file === 'lsblk') return JSON.stringify({ blockdevices });
     if (file === 'findmnt') {
@@ -70,6 +71,7 @@ function fakeHost(blockdevices, { busy = [], refuse = () => null } = {}) {
     throw new Error(`unexpected ${file}`);
   };
   const execute = async (file, args) => {
+    if (file === 'chattr') return sealed.add(args.at(-1));
     calls.push([file, ...args]);
     if (file === 'mount' || file === 'systemd-mount') {
       const call = mountCall(file, args);
@@ -85,7 +87,7 @@ function fakeHost(blockdevices, { busy = [], refuse = () => null } = {}) {
     }
     return { stdout: '' };
   };
-  return { calls, execute, executeCapture, mounts };
+  return { calls, execute, executeCapture, mounts, sealed };
 }
 
 async function storageFor(host, { imageFiles = {} } = {}) {
@@ -135,6 +137,20 @@ test('a disk image whose file was replaced is a pulled drive, so its replacement
   assert.deepEqual(listed.map((drive) => [drive.devicePath, drive.state]), [['/dev/loop1', 'available']]);
   await storage.attach('ABCD-0001');
   assert.equal(host.calls.find((call) => call[0] === 'mount').at(-2), '/dev/loop1');
+});
+
+test('the folder a drive mounts on is sealed only while nothing is mounted on it, so an app cannot write to the system disk', async () => {
+  const host = fakeHost([USB_DRIVE]);
+  const { root, storage } = await storageFor(host);
+  const target = path.posix.join(path.join(root, 'media'), '1A2B-3C4D');
+  await storage.attach('1A2B-3C4D');
+  assert.deepEqual([...host.sealed], [target]);
+  host.sealed.clear();
+  await storage.sealIdleMountPoints();
+  assert.deepEqual([...host.sealed], [], 'chattr on a mounted folder would reach the drive itself');
+  host.mounts.clear();
+  await storage.sealIdleMountPoints();
+  assert.deepEqual([...host.sealed], [target]);
 });
 
 test('preparing folders mounts the drive with MOS options, creates them on it, flushes it, and claims it', async () => {

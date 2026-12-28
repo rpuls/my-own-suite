@@ -22,7 +22,7 @@ const { SuiteAddressService } = require('../address/suite-address-service.cjs');
 const { AppAgentClient } = require('../apps/app-agent-client.cjs');
 const { AppInstallJobs } = require('../apps/app-install-jobs.cjs');
 const { createAppWork } = require('../apps/app-work.cjs');
-const { DriveJobs } = require('../apps/drive-jobs.cjs');
+const { DriveJobs, stickDevicePath } = require('../apps/drive-jobs.cjs');
 const { FilesService } = require('../storage/files-service.cjs');
 const { StorageService } = require('../storage/storage-service.cjs');
 const { AppOperationLimiter } = require('../apps/app-operation-limits.cjs');
@@ -107,11 +107,13 @@ function createOfficialCatalog({ limiter, logger, recordSecurityEvent, stateDir,
 }
 
 // Installs and updates that build for minutes run as jobs the page reads back.
-function createAppJobs({ appAgent, appPackages, appUrls, homepageConfig, logger, storage }) {
+function createAppJobs({ appAgent, appPackages, appUrls, appWork, homepageConfig, logger, storage }) {
+  const claimApp = (packageId) => appWork.claim(appPackages.appNames().get(packageId)?.name || packageId);
   const installJobs = new AppInstallJobs({
     addToHomepage: (packageId) => appPackages.addPackageToHomepage(packageId, homepageConfig, appUrls.publicUrlOf(packageId)),
     cancelStart: (packageId) => appAgent.cancelStart({ packageId }),
     claimAccount: (packageId, account) => appPackages.claimPackageAccount(packageId, account),
+    claimWork: claimApp,
     logger,
     prepare: (packageId, input) => appPackages.installPackage(packageId, input),
     progressOf: (packageId) => appPackages.installProgressOf(packageId),
@@ -119,6 +121,7 @@ function createAppJobs({ appAgent, appPackages, appUrls, homepageConfig, logger,
     waitForAddress: (packageId) => appAgent.waitForAddress(appPackages.readinessAddressOf(packageId, appUrls.publicUrlOf(packageId).publicUrl)),
   });
   const updateJobs = new AppUpdateJobs({
+    claimWork: claimApp,
     logger,
     stage: (packageId, input, onStage) => appPackages.stagePackageUpdate(packageId, input, {
       ...appUrls.publicUrlOf(packageId),
@@ -126,7 +129,11 @@ function createAppJobs({ appAgent, appPackages, appUrls, homepageConfig, logger,
       publicUrlFor: appUrls.publicUrls(),
     }, onStage),
   });
-  const driveJobs = new DriveJobs({ logger, perform: (driveId, action) => storage.driveAction(driveId, action).finally(() => appPackages.forgetDriveFacts()) });
+  // Formatting the install stick touches nothing a backup copies.
+  const claimDrive = async (jobId) => (stickDevicePath(jobId)
+    ? async () => {}
+    : appWork.claim('a drive', { refused: 'A backup or restore is running. Use or eject drives once it has finished.' }));
+  const driveJobs = new DriveJobs({ claimWork: claimDrive, logger, perform: (driveId, action) => storage.driveAction(driveId, action).finally(() => appPackages.forgetDriveFacts()) });
   storage.driveJobs = driveJobs;
   return { driveJobs, installJobs, updateJobs };
 }
@@ -194,8 +201,10 @@ function createServices({
   let oidcClients = null;
   let appAssistants = null;
   let addressService = null;
+  const appWork = createAppWork({ backupAgent });
   const appPackages = new AppPackageService({
     agent: appAgent,
+    appWork,
     appsDir,
     catalogService,
     externalCatalog: () => externalSourceService?.catalogPackages() || [],
@@ -302,7 +311,7 @@ function createServices({
   oidc = new OidcProviderService({ clients: oidcClients, logger, owner: () => setup.store.getOwner(), setup, state: oidcState });
   const storage = new StorageService({ appAgent, backupAgent, names: () => appPackages.appNames(), onChanged: () => appPackages.forgetDriveFacts() });
   const files = new FilesService({ appAgent, stateDir: setup.store.stateDir, storage });
-  const { driveJobs, installJobs, updateJobs } = createAppJobs({ appAgent, appPackages, appUrls, homepageConfig, logger, storage });
+  const { driveJobs, installJobs, updateJobs } = createAppJobs({ appAgent, appPackages, appUrls, appWork, homepageConfig, logger, storage });
   externalSourceService = externalSources || new ExternalSourceService({
     allowLocalSources: process.env.MOS_ALLOW_LOCAL_APP_SOURCES === '1',
     appPackages,
@@ -320,7 +329,6 @@ function createServices({
     const apps = [...new Set([...installJobs.running(), ...updateJobs.running()])].map((id) => names.get(id)?.name || id);
     return driveJobs.running().length ? [...apps, 'a drive'] : apps;
   };
-  const appWork = createAppWork({ backupAgent, busyApps });
   const updates = new UpdateService({ agent: updateAgent, appPackages, backupAgent, busyApps, diagnosticsAgent });
   const attention = new AttentionService({ aiConnections, appPackages, backupAgent, chatGptTunnel, installJobs, storage, store: setup.store, updateJobs, updates });
 
@@ -377,11 +385,11 @@ async function startCatalogRefresh(catalogService) {
 }
 
 // Candidates left by a Suite Manager killed mid-download belong to nobody once it restarts.
-async function startServices({ addressService, appPackages, appUrls, attention, catalogService, files, homepageConfig, logger, setup, terminalAccess }) {
+async function startServices({ addressService, appPackages, appUrls, appWork, attention, catalogService, files, homepageConfig, logger, setup, terminalAccess }) {
   const recoveries = await appPackages.recoverInterruptedUpdates({ publicUrlFor: appUrls.publicUrls() });
   await homepageConfig.serveIconsFromSuite({ appTileIcons: appPackages.appTileIconMoves() }).catch((error) => logger?.warn('homepage-icons-not-served', { error: error.message }));
   // Not awaited: the Updates screen polls this while the apps come back, so HTTP must be up.
-  const reapplied = appPackages.reapplyPlatformRuntimes({ homepageService: homepageConfig, publicUrlFor: appUrls.publicUrls() })
+  const reapplied = appWork.whenFree('your apps', () => appPackages.reapplyPlatformRuntimes({ homepageService: homepageConfig, publicUrlFor: appUrls.publicUrls() }))
     .then((result) => logger?.info('apps-reapplied', { platformRevision: result.platformRevision ?? null, status: result.status }));
   // Before the watch starts, which would otherwise render the web server from the new address alone.
   void addressService.resumeInterruptedMove(reapplied);

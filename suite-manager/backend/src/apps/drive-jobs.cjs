@@ -12,8 +12,8 @@ function stickJobId(devicePath) { return `${STICK_JOB_PREFIX}${devicePath}`; }
 function stickDevicePath(jobId) { return jobId.startsWith(STICK_JOB_PREFIX) ? jobId.slice(STICK_JOB_PREFIX.length) : null; }
 
 class DriveJobs extends AppJobs {
-  constructor({ logger = null, perform }) {
-    super({ busyMessage: 'MOS is already working on this drive.', failureCode: 'APP_STORAGE_UNAVAILABLE', failureEvent: 'drive-action-failed', logger });
+  constructor({ claimWork, logger = null, perform }) {
+    super({ busyMessage: 'MOS is already working on this drive.', claimWork, failureCode: 'APP_STORAGE_UNAVAILABLE', failureEvent: 'drive-action-failed', logger });
     this.performAction = perform;
   }
 

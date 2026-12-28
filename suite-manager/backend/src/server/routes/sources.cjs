@@ -51,11 +51,11 @@ function sourceRoutes({ appPackages, appWork, externalSourceService }) {
       bodyLimit: 16 * 1024,
       handler: async ({ body, response }) => {
         const input = await body();
-        await appWork.refuseDuringBackup();
-        jsonResponse(response, 201, await externalSourceService.installUrl(String(input.url || ''), {
+        const packageId = typeof input.packageId === 'string' && input.packageId ? input.packageId : null;
+        jsonResponse(response, 201, await appWork.during(packageId || 'an app', () => externalSourceService.installUrl(String(input.url || ''), {
           config: input.config,
-          packageId: typeof input.packageId === 'string' && input.packageId ? input.packageId : null,
-        }));
+          packageId,
+        })));
       },
     },
     // The owner asking directly ignores the interval and the failure back-off:

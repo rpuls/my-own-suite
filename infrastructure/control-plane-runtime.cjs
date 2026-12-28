@@ -519,9 +519,9 @@ import /etc/caddy/mos-app-routes.caddy
 `;
 }
 
-// Caddy serves no stored certificate for a host its managed wildcard covers, so
-// until that wildcard is stored, the hosts' own certificates stay automated
-// beside it: the update from per-host certificates never leaves a host without one.
+// A working certificate is never dropped before its replacement exists: Caddy serves
+// no stored certificate for a host its managed wildcard covers, so until that
+// wildcard is stored, the hosts' own certificates stay automated beside it.
 function hostsAwaitingWildcard(baseDomain, storedCertificates) {
   if (!baseDomain || storedCertificates.includes(`*.${baseDomain}`)) return [];
   return storedCertificates.filter((name) => name.endsWith(`.${baseDomain}`) && /^[^.*]+$/u.test(name.slice(0, -baseDomain.length - 1)));

@@ -30,6 +30,7 @@ const WAITING_REASONS = Object.freeze({
   BACKUP_AGENT_UNAVAILABLE: 'MOS is waiting for the backup service before it starts the update. It starts by itself as soon as the service answers.',
   DESTINATION_ABSENT: 'The backup drive is not connected, so the update has not started yet. It starts by itself as soon as the drive is back.',
   DESTINATION_UNREACHABLE: 'The storage bucket could not be reached, so the update has not started yet. It starts by itself as soon as it answers again.',
+  APP_WORK_ACTIVE: 'MOS is installing or changing an app, so the update has not started yet. It starts by itself as soon as that finishes.',
   JOB_ACTIVE: 'A backup or restore is running, so the update has not started yet. It starts by itself as soon as that finishes.',
 });
 

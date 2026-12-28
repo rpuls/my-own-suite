@@ -16,7 +16,7 @@ test('each step completes as the update saga reaches the next one', async () => 
       }
     },
   });
-  jobs.begin('immich', { confirmationToken: 'a'.repeat(64) });
+  await jobs.begin('immich', { confirmationToken: 'a'.repeat(64) });
   await jobs.lastRun;
 
   assert.deepEqual(seen, [
@@ -38,7 +38,7 @@ test('a failed update names the step it stopped at and keeps the reason', async 
       throw Object.assign(new Error('The new version could not be built.'), { code: 'APP_BUILD_FAILED' });
     },
   });
-  jobs.begin('immich', {});
+  await jobs.begin('immich', {});
   await jobs.lastRun;
 
   const job = jobs.get('immich');
@@ -51,8 +51,8 @@ test('a failed update names the step it stopped at and keeps the reason', async 
 test('a second update of the same app while one runs is refused', async () => {
   let release;
   const jobs = new AppUpdateJobs({ stage: () => new Promise((resolve) => { release = resolve; }) });
-  jobs.begin('immich', {});
-  assert.throws(() => jobs.begin('immich', {}), (error) => error.code === 'APP_OPERATION_IN_PROGRESS' && error.statusCode === 409);
+  await jobs.begin('immich', {});
+  await assert.rejects(jobs.begin('immich', {}), (error) => error.code === 'APP_OPERATION_IN_PROGRESS' && error.statusCode === 409);
   release();
   await jobs.lastRun;
 });

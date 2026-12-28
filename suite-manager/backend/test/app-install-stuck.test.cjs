@@ -90,7 +90,7 @@ test('an app that keeps answering 503 shows the wait, stops on request, and inst
   const app = await stuckApp();
   t.after(app.cleanup);
   const jobs = app.suiteManager();
-  jobs.begin('stuck');
+  await jobs.begin('stuck');
 
   await until(() => app.health.probes() >= 2, 'the app to be probed twice');
   const waiting = runtimeOf(app.page(jobs));
@@ -105,7 +105,7 @@ test('an app that keeps answering 503 shows the wait, stops on request, and inst
   assert.deepEqual(app.adapter.startsInProgress(), {});
   assert.equal(app.docker.filter((command) => command.startsWith('volume rm')).length, 0, 'its data stays');
 
-  assert.equal(jobs.begin('stuck').status, 'running', 'Finish install starts it again');
+  assert.equal((await jobs.begin('stuck')).status, 'running', 'Finish install starts it again');
   await until(() => app.adapter.startsInProgress().stuck?.phase === 'health', 'the retry to wait again');
   await jobs.cancel('stuck');
 });
@@ -114,7 +114,7 @@ test('an app that keeps answering 503 past its deadline fails by name instead of
   const app = await stuckApp({ deadlineMs: 2_000 });
   t.after(app.cleanup);
   const jobs = app.suiteManager();
-  jobs.begin('stuck');
+  await jobs.begin('stuck');
   await jobs.lastRun;
 
   const job = app.page(jobs);
@@ -127,7 +127,7 @@ test('an app that answers 503 for a while and then is ready finishes its install
   const app = await stuckApp({ failures: 2 });
   t.after(app.cleanup);
   const jobs = app.suiteManager();
-  jobs.begin('stuck');
+  await jobs.begin('stuck');
   await jobs.lastRun;
 
   assert.equal(app.page(jobs).status, 'succeeded');
@@ -137,14 +137,14 @@ test('an app that answers 503 for a while and then is ready finishes its install
 test('a Suite Manager restart mid-wait picks the install up, refuses a second one, and can still stop it', async (t) => {
   const app = await stuckApp();
   t.after(app.cleanup);
-  app.suiteManager().begin('stuck');
+  await app.suiteManager().begin('stuck');
   await until(() => app.health.probes() >= 1, 'the app to be probed');
 
   const restarted = app.suiteManager();
   const adopted = app.page(restarted);
   assert.equal(adopted.status, 'running');
   assert.equal(runtimeOf(adopted).wait.phase, 'health');
-  assert.throws(() => restarted.begin('stuck'), (error) => error.code === 'APP_OPERATION_IN_PROGRESS');
+  await assert.rejects(restarted.begin('stuck'), (error) => error.code === 'APP_OPERATION_IN_PROGRESS');
 
   assert.equal(await restarted.cancel('stuck'), null);
   assert.deepEqual(app.adapter.startsInProgress(), {});

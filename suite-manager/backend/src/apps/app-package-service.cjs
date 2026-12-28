@@ -24,7 +24,7 @@ const {
   integrationSlots,
   integrationValueKey,
   isRecord,
-  loopbackPortsFor,
+  preferredLoopbackPorts,
   managedEnvNames,
   materializeRuntimeCaddy,
   materializeRuntimeCompose,
@@ -96,6 +96,8 @@ class AppPackageService {
   constructor({
     agent = null,
     appsDir,
+    // The backup agent's lock (app-work.cjs); absent where no backup can run.
+    appWork = { claim: async () => async () => {} },
     catalogService = null,
     // The packages the owner's added sources publish, read from their cache. A
     // thunk because the source service installs through this one, so the two are
@@ -117,6 +119,7 @@ class AppPackageService {
   }) {
     this.agent = agent;
     this.appsDir = appsDir;
+    this.appWork = appWork;
     this.catalogService = catalogService;
     this.externalCatalog = externalCatalog;
     this.externalClient = externalClient;
@@ -321,7 +324,13 @@ class AppPackageService {
       integrations: this.store.getAppIntegrations(),
       ownerEnv: this.store.getAppEnv(instance.id),
       packageId: instance.packageId,
+      ports: this.servicePortsFor(instance, appPackage.manifest),
     }).map((projection) => withAppliedIdentity(projection, applied.get(projection.kind), instance.updatedAt, this.platformRevision));
+  }
+
+  // The loopback ports this instance's services hold on the host for this manifest.
+  servicePortsFor(instance, manifest) {
+    return this.store.appServicePorts(instance.id, preferredLoopbackPorts(manifest, instance.packageId), { base: APP_LOOPBACK_PORT_BASE, span: APP_LOOPBACK_PORT_SPAN });
   }
 
   // The commit this Suite Manager runs from, which derives every app's wiring; null when it cannot say.
@@ -494,7 +503,17 @@ class AppPackageService {
   async startPackageRuntime(packageId, requestContext = {}) {
     const instance = this.store.getAppInstanceByPackageId(packageId);
     if (instance) await this.assertAddressFree(packageId, this.installedPackageFor(instance).manifest.routes);
-    return this.limiter.runExclusive(`start:${packageId}`, () => this.applyPackageRuntime(packageId, requestContext));
+    return this.startingApp(packageId, () => this.limiter.runExclusive(`start:${packageId}`, () => this.applyPackageRuntime(packageId, requestContext)));
+  }
+
+  // A backup copies apps while they are stopped, so nothing starts one again until it has finished.
+  async startingApp(packageId, work) {
+    const release = await this.appWork.claim(this.appNames().get(packageId)?.name || packageId, { refused: 'A backup or restore is running. Start or restart apps once it has finished.' });
+    try {
+      return await work();
+    } finally {
+      await release();
+    }
   }
 
   async applyPackageRuntime(packageId, requestContext = {}, options = {}) {
@@ -705,6 +724,7 @@ class AppPackageService {
       ],
       ownerEnv: this.store.getAppEnv(consumer.id),
       packageId: consumer.packageId,
+      ports: this.servicePortsFor(consumer, consumerPackage.manifest),
     });
     const composeDigest = nextProjections.find((projection) => projection.kind === 'compose')?.digest || null;
     this.store.beginAppIntegration({
@@ -937,7 +957,7 @@ class AppPackageService {
   // the instance row out from under the transaction — the key makes those
   // orderings impossible instead of merely unlikely.
   async restartPackageRuntime(packageId, requestContext = {}) {
-    return this.limiter.runExclusive(packageId, () => this.performRestartPackageRuntime(packageId, requestContext));
+    return this.startingApp(packageId, () => this.limiter.runExclusive(packageId, () => this.performRestartPackageRuntime(packageId, requestContext)));
   }
 
   // Why the app cannot run now, when the drive its folders are on is unplugged or ejected.
@@ -1062,7 +1082,7 @@ class AppPackageService {
   // uninstall: an env save landing inside an update's activate-to-commit window
   // would apply a runtime that update is in the middle of replacing.
   async savePackageEnvironment(packageId, input = {}, requestContext = {}) {
-    return this.limiter.runExclusive(packageId, () => this.performSavePackageEnvironment(packageId, input, requestContext));
+    return this.startingApp(packageId, () => this.limiter.runExclusive(packageId, () => this.performSavePackageEnvironment(packageId, input, requestContext)));
   }
 
   async performSavePackageEnvironment(packageId, input = {}, requestContext = {}) {
@@ -2179,7 +2199,7 @@ class AppPackageService {
   // Serialized against updates under the same per-app key (see
   // restartPackageRuntime).
   async enablePackage(packageId, requestContext = {}) {
-    return this.limiter.runExclusive(packageId, () => this.performEnablePackage(packageId, requestContext));
+    return this.startingApp(packageId, () => this.limiter.runExclusive(packageId, () => this.performEnablePackage(packageId, requestContext)));
   }
 
   async performEnablePackage(packageId, requestContext = {}) {
@@ -2282,7 +2302,7 @@ module.exports = {
   digestFor,
   healthTargetFor,
   homepageEntryForHomepage,
-  loopbackPortsFor,
+  preferredLoopbackPorts,
   materializeRuntimeCaddy,
   materializeRuntimeCompose,
   renderDryRunProjections,

@@ -40,7 +40,7 @@ export type StorageEntry = {
   availableBytes: number | null;
   backups: StorageBackups | null;
   bucket?: { accessKeyId: string; bucket: string; endpoint: string; folder: string; region: string };
-  capabilities: { browsable: boolean; ejectable: boolean; forgettable: boolean; holdsAppFolders: boolean; holdsBackups: boolean; needsWindowsCheck: boolean; renamable: boolean; writable: boolean };
+  capabilities: { browsable: boolean; ejectable: boolean; forgettable: boolean; holdsAppFolders: boolean; holdsBackups: boolean; needsNewPassword: boolean; needsWindowsCheck: boolean; renamable: boolean; writable: boolean };
   connected: boolean;
   // The kernel's, the command's or the provider's own words when it is not working.
   detail: string | null;

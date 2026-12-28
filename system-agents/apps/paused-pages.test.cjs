@@ -26,12 +26,22 @@ test('only apps whose drive is out are paused, and only while it is', () => {
     { apps: ['jellyfin'], name: 'Movies drive', state: 'ejected' },
     { apps: ['immich'], label: 'PHOTOS', name: null, state: 'read-only' },
   ];
-  assert.deepEqual([...pausedByDrives(drives)], [['jellyfin', { driveName: 'Movies drive', kind: 'drive', state: 'ejected' }]]);
+  assert.deepEqual([...pausedByDrives(drives)], [['jellyfin', { driveName: 'Movies drive', kind: 'drive', signInRefused: false, state: 'ejected' }]]);
 });
 
 test('a drive that can only be read pauses the apps that write to it and leaves its readers running', () => {
   const drives = [{ apps: ['jellyfin', 'recorder'], label: 'EXT', name: 'Ext HDD', state: 'read-only', writers: ['recorder'] }];
-  assert.deepEqual([...pausedByDrives(drives)], [['recorder', { driveName: 'Ext HDD', kind: 'drive', state: 'read-only' }]]);
+  assert.deepEqual([...pausedByDrives(drives)], [['recorder', { driveName: 'Ext HDD', kind: 'drive', signInRefused: false, state: 'read-only' }]]);
+});
+
+test('an app on a shared folder whose NAS refused its password is told to wait for the new one', () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'mos-paused-'));
+  const routesPath = path.join(root, 'routes.caddy');
+  fs.writeFileSync(routesPath, ROUTES);
+  const pages = new PausedPages({ appNameOf: () => 'Jellyfin', root: path.join(root, 'apps'), routesPath });
+  pages.sync(pausedByDrives([{ apps: ['jellyfin'], kind: 'share', name: 'NAS films', signInRefused: true, state: 'failed' }]));
+  const page = fs.readFileSync(path.join(root, 'apps', 'jellyfin.home.example.html'), 'utf8');
+  assert.match(page, /Its NAS films no longer accepts the password MOS has for it\. Open Suite Manager to enter the new one/u);
 });
 
 // Every address an app answers on, read from its own routes block, gets the page;

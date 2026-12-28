@@ -395,8 +395,8 @@ function changesShippedCode(repoRoot, fromCommit, toCommit) {
 // The commit the last update finished applying. A checkout that moved past it without the
 // build and reconcile finishing is an update still owed, never "up to date" (AGENTS.md rule 7).
 // No release before 0.25 records the commit it applied, so a server coming from
-// one counts as unfinished when its latest finished update job failed. The job
-// running now is not finished: it is the one asking, to finish that update.
+// one counts as unfinished when its latest finished update job failed (the job
+// running now is the one asking). Carry-over for the 0.24 jump: delete in 0.26.
 function latestJobFailed(paths) {
   let latest = null;
   for (const name of fs.readdirSync(paths.jobsDir, { withFileTypes: true }).filter((entry) => entry.isFile() && entry.name.endsWith('.json')).map((entry) => entry.name)) {

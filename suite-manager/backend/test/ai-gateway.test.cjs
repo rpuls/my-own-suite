@@ -13,6 +13,7 @@ const http = require('node:http');
 const os = require('node:os');
 const path = require('node:path');
 const test = require('node:test');
+const { preferredLoopbackPorts } = require('../src/apps/app-package-internals.cjs');
 
 const { AiConnectionsService, WRITES_PER_HOUR, withFixedArguments } = require('../src/ai/ai-connections-service.cjs');
 const { AiGateway } = require('../src/ai/ai-gateway.cjs');
@@ -112,7 +113,7 @@ async function harness({ answerMs = 0, failCalls = false, host = () => 'home.exa
     terminalAgent: { run: async (input) => { commands.push(input); return { exitCode: 0, output: `ran ${input.command}`, signal: null, timedOut: false }; } },
   });
   const catalog = new AiToolCatalog({
-    appPackages: { installedPackageFor: () => ({ aiTools: AI_TOOLS, manifest: MANIFEST }) },
+    appPackages: { installedPackageFor: () => ({ aiTools: AI_TOOLS, manifest: MANIFEST }), servicePortsFor: (instance, held) => preferredLoopbackPorts(held, instance.packageId) },
     builtin: createMosTools({
       ai: { activity: (query) => connections.activity(query), clients: () => connections.aiStore.listClients(), levelFor: (client, source) => connections.aiStore.levelFor(client, source) },
       appPackages: { refreshPackageRuntimeStatus: async () => ({}), restartPackageRuntime: async (packageId) => { restarts.push(packageId); } },

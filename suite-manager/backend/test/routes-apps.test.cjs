@@ -14,7 +14,7 @@ const homepageConfig = { homepage: true };
 
 // Every app package method the routes call, recording what it was handed.
 function recordingPackages(calls) {
-  return new Proxy({ pausedDriveReason: async () => null }, {
+  return new Proxy({ appNames: () => new Map(), pausedDriveReason: async () => null }, {
     get: (target, name) => target[name] ?? ((...args) => { calls.push([name, ...args]); return { called: name }; }),
   });
 }
@@ -181,6 +181,23 @@ test('each package action reaches the package service with the app URLs it needs
     ['savePackageEnvironment', 'notes', { variables: [] }, runtime],
   ]);
   assert.deepEqual(forgotten, [['sign-in', 'notes'], ['sign-in', 'notes'], ['install', 'notes'], ['update', 'notes'], ['ai']], 'a stop and an uninstall forget what the app holds from MOS sign-in; an uninstall also drops the jobs that described the app and what assistants could do in it');
+});
+
+test('while a backup holds the lock, stop and uninstall still work and an install is refused by name', async () => {
+  const calls = [];
+  const refusal = () => Object.assign(new Error('A backup or restore is running. Install or update apps once it has finished.'), { code: 'BACKUP_IN_PROGRESS', statusCode: 409 });
+  const appWork = { claim: async () => { throw refusal(); }, during: async () => { throw refusal(); } };
+  const services = { aiConnections: { housekeeping() {} }, appPackages: recordingPackages(calls), appUrls, appWork, homepageConfig, installJobs: { forget() {} }, oidcClients: { revoke() {} }, updateJobs: { forget() {} } };
+
+  await withRoutes(services, async (call) => {
+    for (const action of ['stop', 'uninstall']) assert.equal((await call('POST', `/apps/packages/notes/${action}`)).status, 200, action);
+    for (const action of ['install', 'recover-update']) {
+      const refused = await call('POST', `/apps/packages/notes/${action}`, { body: {} });
+      assert.equal(refused.status, 409, action);
+      assert.equal(refused.json().error, 'A backup or restore is running. Install or update apps once it has finished.');
+    }
+  });
+  assert.deepEqual(calls.map(([name]) => name), ['disablePackage', 'uninstallPackage']);
 });
 
 test('an app its paused drive holds is not offered an update, so the update cannot strand it', async () => {

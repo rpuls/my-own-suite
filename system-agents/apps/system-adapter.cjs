@@ -582,6 +582,7 @@ class SystemAppAdapter {
   // Applies wait for this, so none starts an app on a mount about to close.
   reopenOutdatedMounts() {
     this.reopening = (async () => {
+      await this.storage.sealIdleMountPoints();
       for (const drive of await this.storage.drives()) {
         if (!drive.mountPath || !await this.storage.outdatedMount(drive.id)) continue;
         await this.reattachDrive(drive.id).then(
@@ -690,6 +691,7 @@ class SystemAppAdapter {
     if (this.reconnecting) return;
     this.reconnecting = true;
     try {
+      for (const { detail, id } of await this.storage.sharesRefusingSignIn()) await this.closeRefusedShare(id, detail);
       for (const id of await this.storage.sharesWaiting()) {
         await this.reattachDrive(id).then(
           ({ restarted }) => this.logDriveEvent(`shared folder ${id} opened again; restarted ${restarted} container(s)`),
@@ -699,6 +701,16 @@ class SystemAppAdapter {
     } finally {
       this.reconnecting = false;
     }
+  }
+
+  // The kernel signs in with the old password for as long as any container holds the mount,
+  // so its apps stop as on Disconnect; saving the new password starts them again.
+  async closeRefusedShare(id, detail) {
+    const containers = await this.driveContainers(id, { running: true });
+    if (containers.length) await this.execute(this.dockerBinary, ['stop', ...containers], { timeoutMs: 180_000 });
+    await this.storage.closeRefusedShare(id, detail);
+    await this.logDriveEvent(`shared folder ${id}: the NAS refused its saved password; closed it and stopped ${containers.length} container(s)`);
+    await this.syncPausedPages();
   }
 
   // The kernel turns a drive read-only after an I/O error without any event, so a
@@ -1533,6 +1545,8 @@ class SystemAppAdapter {
       const failure = error instanceof AppApplyError
         ? error
         : new AppApplyError(stage, await this.explainFailure(error, { activity, runtime: { healthHost, healthTarget, packageId, services }, stage }));
+      // A half-started app holds ports and memory for nothing; a health failure keeps its containers for their logs.
+      if (stage === 'run') await this.removePackageContainers({ packageId, serviceCount: services.length, serviceIds: services.map((service) => service.id) }).catch(() => {});
       if (routesChanged) {
         await restore(routeSnapshot, this.routesPath).catch(() => {});
         await this.execute('/usr/bin/systemctl', ['reload', 'caddy.service'], { timeoutMs: 10000 }).catch(() => {});

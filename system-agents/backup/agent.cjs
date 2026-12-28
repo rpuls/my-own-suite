@@ -19,6 +19,7 @@ const { checkExpectation, restoreExpectation, runningExpectation } = require('./
 const { ProgressPublisher, advanceTimeline, closeTimeline, progressFor, stageSentence } = require('./progress.cjs');
 const { BackupSystemAdapter } = require('./system-adapter.cjs');
 const { BackupScheduler } = require('./scheduler.cjs');
+const { AppWorkLock, LOCKING_JOB_KINDS } = require('./app-work.cjs');
 const { PrimaryDestination } = require('./primary.cjs');
 const { BucketCatalog, DestinationResolver, parseObjectLocator } = require('./destinations.cjs');
 const { isObjectDestinationId, normalizeObjectDestination, ObjectDestinationRegistry, publicObjectDestination } = require('./object-destinations.cjs');
@@ -353,6 +354,7 @@ function jobPath(id) { return path.join(jobsDir, `${id}.json`); }
 function createJob(kind, payload) {
   engine.assertInstalled();
   if (isActive(reconcileCurrentJob())) throw Object.assign(new Error('A backup or restore job is already running.'), { code: 'JOB_ACTIVE' });
+  appWork.assertFree(kind);
   const interrupted = core.interruptedRestore();
   // Validation never touches the running suite, so it stays available while an
   // interrupted restore blocks destructive work.
@@ -867,6 +869,13 @@ async function updateInProgress() {
 }
 
 const primary = new PrimaryDestination({ agentStateDir });
+const appWork = new AppWorkLock({
+  agentStateDir,
+  backupActive: () => {
+    const job = reconcileCurrentJob();
+    return isActive(job) && LOCKING_JOB_KINDS.includes(job.kind);
+  },
+});
 const logLine = (message) => process.stdout.write(`[mos-backup-agent] ${message}\n`);
 // What a server updated from MOS 0.22 left behind, made today's on sight.
 const carryOver = new CarryOver({ agentStateDir, lastBackups, log: logLine, primary, registryPath: path.join(stateRoot, STORAGE_REGISTRY_FILENAME) });
@@ -1087,6 +1096,21 @@ if (require.main === module && process.argv[2] === '--worker') {
         const locator = normalizeBackupLocator(body.backupPath);
         if (locator) await assertOwnRestorePoint(locator);
         respond(response, 202, { job: createJob('delete', body) });
+        return;
+      }
+      if (request.method === 'POST' && url.pathname === '/v1/app-work') {
+        const body = await readBody(request);
+        respond(response, 200, { claim: appWork.claim(body.label) });
+        return;
+      }
+      if (request.method === 'POST' && url.pathname === '/v1/app-work/renew') {
+        const body = await readBody(request);
+        respond(response, 200, { claim: appWork.claim(body.label, body.id) });
+        return;
+      }
+      if (request.method === 'POST' && url.pathname === '/v1/app-work/release') {
+        appWork.release((await readBody(request)).id);
+        respond(response, 200, { released: true });
         return;
       }
       if (request.method === 'POST' && url.pathname === '/v1/restores') { respond(response, 202, { job: createJob('restore', await readBody(request)) }); return; }

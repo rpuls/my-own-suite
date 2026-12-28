@@ -5,8 +5,10 @@ const { CodedError } = require('../../../../shared/coded-error.cjs');
 // request (Caddy 2.11 cuts a POST at 60 s) must not decide what the owner is told.
 // The page only reads progress back. Subclasses name the steps and do the work.
 class AppJobs {
-  constructor({ busyMessage, cancelledCode = null, failureCode, failureEvent, logger = null, now = () => Date.now() }) {
+  // `claimWork(key)` takes the backup lock for the job and resolves to its release; see app-work.cjs.
+  constructor({ busyMessage, cancelledCode = null, claimWork = async () => async () => {}, failureCode, failureEvent, logger = null, now = () => Date.now() }) {
     this.busyMessage = busyMessage;
+    this.claimWork = claimWork;
     this.cancelledCode = cancelledCode;
     this.failureCode = failureCode;
     this.failureEvent = failureEvent;
@@ -40,7 +42,8 @@ class AppJobs {
     else this.jobs.delete(packageId);
   }
 
-  begin(packageId, input) {
+  // The job is held before the lock is asked for, so a second begin for the same key refuses at once.
+  async begin(packageId, input) {
     if (this.jobs.get(packageId)?.status === 'running') {
       throw new CodedError('APP_OPERATION_IN_PROGRESS', this.busyMessage, { statusCode: 409 });
     }
@@ -52,14 +55,21 @@ class AppJobs {
       steps: this.stepsFor(input).map((id) => ({ id, status: 'pending' })),
     };
     this.jobs.set(packageId, job);
-    this.lastRun = this.run(packageId, job, input);
+    let release;
+    try {
+      release = await this.claimWork(packageId);
+    } catch (error) {
+      if (this.jobs.get(packageId) === job) this.jobs.delete(packageId);
+      throw error;
+    }
+    this.lastRun = this.run(packageId, job, input, release);
     this.runs.set(packageId, this.lastRun);
     return this.get(packageId);
   }
 
   // `perform` may return a `notice` about an operation that still succeeded, and a
   // `resolved` promise of true once the notice no longer holds, which clears it.
-  async run(packageId, job, input) {
+  async run(packageId, job, input, release) {
     const mark = (id, status) => {
       const step = job.steps.find((item) => item.id === id);
       step.status = status;
@@ -80,6 +90,7 @@ class AppJobs {
       this.logger?.warn?.(this.failureEvent, { code: job.error.code, packageId, step: failed?.id || null });
     } finally {
       job.finishedAt = new Date(this.now()).toISOString();
+      this.lastRelease = release();
       if (this.forgottenWhileRunning.has(job) && this.jobs.get(packageId) === job) this.jobs.delete(packageId);
     }
   }

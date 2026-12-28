@@ -624,6 +624,45 @@ test('system adapter runs multi-service packages on a private package network', 
   assert.deepEqual(added, ['home.mos.home:host-gateway', 'office.mos.home:host-gateway']);
 });
 
+test('a service that cannot start takes down the services the same start already ran', async () => {
+  const root = await tempDir();
+  const appPackageRoot = path.join(root, 'packages');
+  const instanceId = '12345678-1234-4123-8123-123456789abc';
+  const packageDir = path.join(appPackageRoot, instanceId, 'installed');
+  const commands = [];
+  await fsp.mkdir(packageDir, { recursive: true });
+  await fsp.writeFile(path.join(packageDir, 'manifest.json'), `${JSON.stringify({ id: 'pair', packageFiles: [] })}\n`);
+  await fsp.writeFile(path.join(packageDir, 'Dockerfile'), 'FROM scratch\n');
+  const adapter = new SystemAppAdapter({
+    appPackageRoot,
+    dockerBinary: 'docker',
+    routesPath: path.join(root, 'routes.caddy'),
+    async execute(file, args) {
+      if (args[0] === 'image' && args[1] === 'inspect') throw new Error('No such image');
+      commands.push(args);
+      if (args[0] === 'run' && args.includes('mos-app-pair-web:0.1.0')) throw Object.assign(new Error('port is already allocated'), { code: 125 });
+    },
+  });
+  const service = (id, extra) => ({ dockerfile: 'Dockerfile', environment: {}, id, imageTag: `mos-app-pair-${id}:0.1.0`, internalPort: 80, public: false, volumes: [], ...extra });
+
+  await assert.rejects(adapter.applyAppServices({
+    caddyRoutes: '',
+    healthHost: 'web',
+    healthTarget: 'http://127.0.0.1:18123/',
+    instanceId,
+    packageDigest: digestAppPackage(packageDir),
+    packageId: 'pair',
+    packageVersion: '0.1.0',
+    sourceRevision: '0123456789abcdef0123456789abcdef01234567',
+    services: [service('db'), service('web', { loopbackPort: 18123, public: true })],
+  }), (error) => error.code === 'APP_RUN_FAILED');
+
+  const lastRun = commands.findLastIndex((args) => args[0] === 'run');
+  const removedAfter = commands.slice(lastRun + 1).filter((args) => args[0] === 'rm');
+  assert.equal(removedAfter.length, 1);
+  assert.equal(removedAfter[0].length, 4);
+});
+
 test('system adapter builds an identity-bound update candidate without touching runtime state', async () => {
   const root = await tempDir();
   const appPackageRoot = path.join(root, 'packages');
@@ -1825,7 +1864,7 @@ function driveAdapter(storage, { writers = [] } = {}) {
     dockerBinary: 'docker',
     async execute(file, args) { commands.push([file, ...args]); return { stdout: args[0] === 'ps' ? containers(args).join('\n') : '' }; },
     pausedPages: { sync: () => commands.push(['paused-pages']) },
-    storage: { attach: async () => ({ readOnly: false }), drives: async () => [], isRemembered: () => true, ...storage },
+    storage: { attach: async () => ({ readOnly: false }), drives: async () => [], isRemembered: () => true, sealIdleMountPoints: async () => {}, ...storage },
   });
   return {
     adapter,
@@ -1859,6 +1898,18 @@ test('after an update, a drive an older MOS opened with other owners is opened a
   await adapter.reopenOutdatedMounts();
   assert.deepEqual(opened, ['OLD-0001']);
   assert.deepEqual(commands(), ['restart c1']);
+});
+
+test('a share whose NAS refused its password has its apps stopped before it closes, and is not opened again with the old one', async () => {
+  const order = [];
+  const { adapter, commands, logged } = driveAdapter({
+    closeRefusedShare: async (id, detail) => { order.push(`${commands().join('|')} close ${id} ${detail}`); },
+    sharesRefusingSignIn: async () => [{ detail: 'mount error(13)', id: 'share-0123456789ab' }],
+    sharesWaiting: async () => [],
+  });
+  await adapter.reconnectShares();
+  assert.deepEqual(order, ['stop c1 close share-0123456789ab mount error(13)']);
+  assert.match(logged()[0], /share-0123456789ab: the NAS refused its saved password; closed it and stopped 1 container\(s\)/u);
 });
 
 test('a drive opened again stops its apps before its old mount closes, and starts them on the new one', async () => {

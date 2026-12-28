@@ -719,6 +719,20 @@ const MIGRATIONS = [
     sql: 'DROP TABLE app_sign_in;',
     version: 33,
   },
+  {
+    // A service holds its loopback port from first use until uninstall, so two apps never share one.
+    name: 'app-service-ports',
+    sql: `
+      CREATE TABLE app_service_ports (
+        instance_id TEXT NOT NULL,
+        service_id TEXT NOT NULL,
+        port INTEGER NOT NULL UNIQUE,
+        PRIMARY KEY (instance_id, service_id),
+        FOREIGN KEY (instance_id) REFERENCES app_instances(id) ON DELETE CASCADE
+      ) STRICT;
+    `,
+    version: 34,
+  },
 ];
 
 function assertNoForeignKeyViolations(database, migration) {
@@ -1951,6 +1965,32 @@ class SuiteManagerStore {
     this.transaction(() => {
       this.database.prepare('DELETE FROM app_instances WHERE id = ?').run(instanceId);
     });
+  }
+
+  // Each service's held port, giving a service without one its preferred port, or
+  // the next free one in the span when another service on the server holds that.
+  appServicePorts(instanceId, preferred, { base, span }) {
+    const heldPorts = () => new Map(this.database.prepare('SELECT service_id AS serviceId, port FROM app_service_ports WHERE instance_id = ?').all(instanceId).map((row) => [row.serviceId, row.port]));
+    let held = heldPorts();
+    if ([...preferred.keys()].some((serviceId) => !held.has(serviceId))) {
+      held = this.transaction(() => {
+        const current = heldPorts();
+        const taken = new Set(this.database.prepare('SELECT port FROM app_service_ports').all().map((row) => row.port));
+        for (const [serviceId, wanted] of preferred) {
+          if (current.has(serviceId)) continue;
+          let port = wanted;
+          for (let tried = 0; taken.has(port); tried += 1) {
+            if (tried >= span) throw new Error('Every loopback port for apps is taken.');
+            port = base + (port - base + 1) % span;
+          }
+          this.database.prepare('INSERT INTO app_service_ports (instance_id, service_id, port) VALUES (?, ?, ?)').run(instanceId, serviceId, port);
+          taken.add(port);
+          current.set(serviceId, port);
+        }
+        return current;
+      });
+    }
+    return new Map([...preferred.keys()].map((serviceId) => [serviceId, held.get(serviceId)]));
   }
 
   getAppInstanceFolders(instanceId) {

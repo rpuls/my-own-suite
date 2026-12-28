@@ -11,8 +11,8 @@ const ACCOUNT_RETRYABLE = new Set(['APP_ACCOUNT_NOT_READY', 'APP_AGENT_TIMEOUT',
 // An install that ends with the app started but missing from Homepage is the
 // failure a page-driven install used to leave behind.
 class AppInstallJobs extends AppJobs {
-  constructor({ addToHomepage, cancelStart, claimAccount, logger = null, now, pause = (ms) => new Promise((resolve) => { setTimeout(resolve, ms); }), prepare, progressOf, start, waitForAddress }) {
-    super({ busyMessage: 'This app is already being installed.', cancelledCode: START_CANCELLED, failureCode: 'APP_INSTALL_FAILED', failureEvent: 'app-install-failed', logger, now });
+  constructor({ addToHomepage, cancelStart, claimAccount, claimWork, logger = null, now, pause = (ms) => new Promise((resolve) => { setTimeout(resolve, ms); }), prepare, progressOf, start, waitForAddress }) {
+    super({ busyMessage: 'This app is already being installed.', cancelledCode: START_CANCELLED, claimWork, failureCode: 'APP_INSTALL_FAILED', failureEvent: 'app-install-failed', logger, now });
     this.addToHomepage = addToHomepage;
     this.cancelStart = cancelStart;
     this.claimAccount = claimAccount;

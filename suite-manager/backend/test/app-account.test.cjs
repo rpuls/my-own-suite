@@ -66,7 +66,7 @@ function jobsHarness(claims) {
 test('an install with an account sets it after the start, retries while the app is not ready, then lets go of the password', async () => {
   const { calls, jobs } = jobsHarness(['APP_ACCOUNT_NOT_READY', 'APP_AGENT_TIMEOUT']);
   const input = { account: { password: PASSWORD }, config: { adminUsername: 'owner' } };
-  const begun = jobs.begin('paperless-ngx', input);
+  const begun = await jobs.begin('paperless-ngx', input);
   assert.deepEqual(begun.steps.map((step) => step.id), ['prepare', 'runtime', 'account', 'address', 'ready']);
   await jobs.lastRun;
 
@@ -78,7 +78,7 @@ test('an install with an account sets it after the start, retries while the app 
 
 test('a refused password fails the account step and leaves the rest to a new sign-in', async () => {
   const { jobs } = jobsHarness(['APP_ACCOUNT_PASSWORD_REJECTED']);
-  jobs.begin('paperless-ngx', { account: { password: PASSWORD }, config: {} });
+  await jobs.begin('paperless-ngx', { account: { password: PASSWORD }, config: {} });
   await jobs.lastRun;
   const job = jobs.get('paperless-ngx');
   assert.equal(job.status, 'failed');

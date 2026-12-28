@@ -24,6 +24,7 @@ function services(t, { serveIcons }) {
         async reapplyPlatformRuntimes() { calls.push('reapply'); return { status: 'nothing' }; },
       },
       appUrls: { publicUrls: () => () => null },
+      appWork: { whenFree: (label, work) => work() },
       attention: { watch() {} },
       catalogService: { async refresh() {}, schedule() {} },
       files: { async sweep() {} },
