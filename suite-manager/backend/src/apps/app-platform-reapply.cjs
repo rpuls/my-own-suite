@@ -10,9 +10,10 @@ const AGENT_WAIT = { attempts: 300, intervalMs: 2000 };
 // platform did not derive. This re-applies those, one app at a time, at start,
 // once the agent runs the same commit as this Suite Manager.
 class AppPlatformReapply {
-  constructor({ apps, platformRevision = null, agentWait = AGENT_WAIT, sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms)) }) {
+  constructor({ apps, platformRevision = null, agentWait = AGENT_WAIT, sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms)), updateState = null }) {
     this.apps = apps;
     this.platformRevision = platformRevision;
+    this.updateState = updateState;
     this.agentWait = agentWait;
     this.sleep = sleep;
     this.current = null;
@@ -42,10 +43,11 @@ class AppPlatformReapply {
   async reapplyStale(current, requestContext, startedAt, { onApp = () => {} }) {
     const report = (queue) => { current.queue = queue; onApp(queue); };
     const revision = this.platformRevision;
-    if (!revision) return this.finish(current, { apps: [], reason: 'MOS could not read which version it runs, so it cannot tell whether the app agent runs the same one.', startedAt, status: 'skipped' });
+    if (!revision) return this.finish(current, { apps: [], reason: 'MOS could not read which version it runs, so it cannot tell whether the app agent runs the same one. Your apps keep running as they were, and MOS tries again when it next starts.', startedAt, status: 'skipped' });
     const stale = this.apps.store.getAppInstances().filter((instance) => instance.status === 'installed' && this.appliedByAnotherPlatform(instance, revision));
     if (!stale.length) return this.finish(current, { apps: [], platformRevision: revision, startedAt, status: 'nothing' });
-    if (!await this.agentOnThisPlatform()) return this.finish(current, { apps: [], reason: 'The app agent did not come back on this version of MOS.', startedAt, status: 'skipped' });
+    if (await this.updateCutOff()) return this.finish(current, { apps: [], reason: 'The last MOS update did not finish. Once it does, by itself or with Finish update, your apps are brought onto this version.', startedAt, status: 'skipped' });
+    if (!await this.agentOnThisPlatform()) return this.finish(current, { apps: [], reason: 'The app agent did not come back on this version of MOS. Your apps keep running as they were, and MOS tries again when it next starts.', startedAt, status: 'skipped' });
 
     const outcomes = await this.apps.applyRuntimesInTurn(stale, {
       apply: (instance) => this.reapply(instance, requestContext),
@@ -73,6 +75,20 @@ class AppPlatformReapply {
     }));
     const failed = apps.some((app) => app.state === 'failed') || followUps.length > 0;
     return this.finish(current, { apps, platformRevision: revision, startedAt, status: failed ? 'partial' : 'applied', ...(followUps.length ? { reason: followUps.join(' ') } : {}) });
+  }
+
+  // A running update restarts Suite Manager before it has finished, so its end is
+  // awaited. One a reboot cut off is left to Finish update, whose restart re-applies
+  // the apps once the host is reconciled. An update agent that cannot say counts as finished.
+  async updateCutOff() {
+    if (!this.updateState) return false;
+    for (let attempt = 1; ; attempt += 1) {
+      const state = await Promise.resolve(this.updateState()).catch(() => null);
+      const running = ['queued', 'running'].includes(state?.currentJob?.status);
+      if (!running) return state?.unfinished === true;
+      if (attempt >= this.agentWait.attempts) return false;
+      await this.sleep(this.agentWait.intervalMs);
+    }
   }
 
   // An agent that names no revision predates this one, so it is still waiting for its restart.

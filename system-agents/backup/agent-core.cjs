@@ -425,6 +425,8 @@ class BackupAgentCore {
     const storedSnapshotIds = [];
     let repositoryStoredBytes = null;
     const stoppedContainers = await system.listAppContainers({ runningOnly: true });
+    // On the job, so the agent can start them again when a power cut kills this worker before its finally.
+    jobs.update(jobFile, (job) => { job.stoppedContainers = stoppedContainers; });
     try {
       jobs.stage(jobFile, 'Stopping app runtime for a consistent snapshot');
       for (const container of stoppedContainers) await system.stopContainer(container);

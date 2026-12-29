@@ -182,6 +182,7 @@ function normalizeStatus(agentPayload, serviceAvailable, summary = null, hostPat
       ref: typeof track.ref === 'string' ? track.ref : null,
       type: track.type === 'branch' || track.type === 'stable' ? track.type : null,
     },
+    resumeAt: typeof agentPayload?.resumeAt === 'string' ? agentPayload.resumeAt : null,
     trackConfigurationAvailable: capabilityAvailable(agentPayload?.capabilities, 'updates', 'configure-track'),
     unfinished: updaterStatus.unfinished === true,
     updateAvailable: checkFailure ? null : updaterStatus.updateAvailable === true ? true : updaterStatus.updateAvailable === false ? false : null,
@@ -269,7 +270,7 @@ class UpdateService {
     }
     const checkedAt = Date.parse(summary?.lastStatus?.checkedAt || '');
     if (!(this.now() - checkedAt < CHECK_MAX_AGE_MS)) return this.status();
-    return normalizeStatus({ currentJob: summary.currentJob, updaterStatus: summary.lastStatus }, true, null, await this.hostPatches());
+    return normalizeStatus({ currentJob: summary.currentJob, resumeAt: summary.resumeAt, updaterStatus: summary.lastStatus }, true, null, await this.hostPatches());
   }
 
   // What every Suite Manager page polls so an update holds the whole app. The agent's

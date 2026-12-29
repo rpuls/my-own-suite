@@ -14,7 +14,8 @@ const scratchRoot = fsSync.mkdtempSync(path.join(os.tmpdir(), 'mos-backup-agent-
 process.env.MOS_STATE_ROOT = scratchRoot;
 process.env.MOS_BACKUP_AGENT_STATE_DIR = path.join(scratchRoot, 'backup-agent');
 process.env.MOS_APP_AGENT_SOCKET = path.join(scratchRoot, 'no-such-agent.sock');
-const { RECOVERY_KEY_GATED_ROUTES, RECOVERY_KEY_UNACKNOWLEDGED, assertNoUpdateRunning, sha256, survey, validatePackagePayloads } = require('./agent.cjs');
+const { RECOVERY_KEY_GATED_ROUTES, RECOVERY_KEY_UNACKNOWLEDGED, assertNoUpdateRunning, reclaimRuntimeOfRemovedApps, sha256, survey, validatePackagePayloads } = require('./agent.cjs');
+const { assertOrphanReclaimRequest } = require('../apps/agent-core.cjs');
 
 // The app agent restarts during every platform update. Its drives must not
 // vanish from the Backups screen then, and the schedule must not call a drive
@@ -112,3 +113,15 @@ test('backup sha256 hashes files larger than one read chunk correctly', async ()
   assert.equal(sha256(file), expected);
 });
 
+test('after a restore the app agent is asked to keep exactly the installed apps, in a request it accepts', async () => {
+  const rows = [
+    { id: '11111111-1111-4111-8111-111111111111', packageId: 'memos', sourceRevision: 'a'.repeat(40), status: 'installed' },
+    { id: '22222222-2222-4222-8222-222222222222', packageId: 'immich', sourceRevision: 'b'.repeat(40), status: 'failed' },
+  ];
+  const asked = [];
+  const logged = [];
+  await reclaimRuntimeOfRemovedApps({ getAppInstances: () => rows }, (line) => logged.push(line), { reclaimOrphanedRuntime: async (input) => { asked.push(input); return { imagesReclaimed: 2 }; } });
+  assert.equal(asked.length, 1);
+  assert.deepEqual(assertOrphanReclaimRequest(asked[0]).map(({ instanceId }) => instanceId), ['11111111-1111-4111-8111-111111111111']);
+  assert.deepEqual(logged, ['Removed 2 app images this backup does not use']);
+});

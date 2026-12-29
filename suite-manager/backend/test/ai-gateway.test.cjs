@@ -606,3 +606,33 @@ test('a grant the host still holds for an assistant MOS no longer has is ended, 
   assert.equal(h.terminal.current(), null);
   assert.equal(stops.length, 1);
 });
+
+test('an End the host missed stays ended across a restart and is sent again until the host confirms', async (t) => {
+  const h = await harness();
+  t.after(h.close);
+  const { client } = await h.newClient();
+  await h.terminal.grant(client.id, '1h');
+  let agentUp = false;
+  const stops = [];
+  const hostGrant = h.terminal.current();
+  h.terminal.appAgent = {
+    request: async (method, agentPath) => {
+      if (!agentUp) throw Object.assign(new Error('connect ENOENT'), { code: 'APP_AGENT_UNAVAILABLE' });
+      if (agentPath === '/v1/terminal-access/stop') { stops.push(agentPath); return { grant: null }; }
+      return { grant: hostGrant };
+    },
+  };
+
+  await h.terminal.end();
+  assert.equal(h.terminal.current(), null);
+  await assert.rejects(h.terminal.grant(client.id, '1h'), { code: 'TERMINAL_AGENT_UNAVAILABLE' });
+
+  const restarted = new TerminalAccess({ aiStore: h.terminal.aiStore, appAgent: h.terminal.appAgent, now: h.terminal.now });
+  agentUp = true;
+  await restarted.refresh();
+
+  assert.equal(restarted.current(), null);
+  assert.equal(stops.length, 1);
+  assert.equal(h.terminal.aiStore.hasTerminalEnds(), false);
+  clearTimeout(h.terminal.endRetryTimer);
+});

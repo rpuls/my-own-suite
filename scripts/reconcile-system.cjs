@@ -1,5 +1,6 @@
 #!/usr/bin/env node
 
+const crypto = require('node:crypto');
 const fs = require('node:fs');
 const path = require('node:path');
 const { execFileSync } = require('node:child_process');
@@ -107,6 +108,7 @@ const {
 const dryRun = process.argv.includes('--dry-run');
 // The repo-built Caddy, which carries the Cloudflare DNS module the packaged one lacks.
 const CADDY_BINARY = '/usr/local/libexec/mos/caddy';
+const CADDY_RECIPE_PATH = `${CADDY_BINARY}.recipe`;
 
 function log(message) {
   process.stdout.write(`[mos:reconcile] ${message}\n`);
@@ -348,8 +350,13 @@ function homepageUnit(config = runtimeConfig) {
   });
 }
 
+// The build is pinned to the digest, so the same Dockerfile yields the same Caddy:
+// it is built, and Caddy restarted, only when that recipe changed. True when it was.
 function refreshCaddyBinary() {
-  run('docker', ['build', '--file', path.join(mosRoot, 'infrastructure/caddy/Dockerfile'), '--tag', 'mos-caddy-builder', mosRoot]);
+  const dockerfile = path.join(mosRoot, 'infrastructure/caddy/Dockerfile');
+  const recipe = crypto.createHash('sha256').update(fs.readFileSync(dockerfile)).digest('hex');
+  if (!dryRun && fs.existsSync(CADDY_BINARY) && readTextOrNull(CADDY_RECIPE_PATH) === recipe) return false;
+  run('docker', ['build', '--file', dockerfile, '--tag', 'mos-caddy-builder', mosRoot]);
   const container = dryRun ? 'dry-run-container' : run('docker', ['create', 'mos-caddy-builder'], { stdio: ['ignore', 'pipe', 'inherit'] }).trim();
   installDir('/usr/local/libexec/mos', 0o755);
   run('docker', ['cp', `${container}:/caddy`, `${CADDY_BINARY}.next`]);
@@ -361,7 +368,13 @@ function refreshCaddyBinary() {
     const missing = CADDY_REQUIRED_MODULES.filter((module) => !modules.includes(module));
     if (missing.length) throw new Error(`The rebuilt Caddy binary is missing ${missing.join(', ')}; the installed one was kept.`);
     fs.renameSync(`${CADDY_BINARY}.next`, CADDY_BINARY);
+    fs.writeFileSync(CADDY_RECIPE_PATH, recipe);
   }
+  return true;
+}
+
+function readTextOrNull(filePath) {
+  try { return fs.readFileSync(filePath, 'utf8'); } catch { return null; }
 }
 
 // Here as well as in the installer, which an updated machine never runs again:
@@ -550,7 +563,7 @@ function main() {
   writeFile(JOURNALD_CONFIG_PATH, renderJournaldConfig(), 0o644);
   if (!dryRun) run('systemctl', ['restart', 'systemd-journald'], { allowFailure: true });
 
-  refreshCaddyBinary();
+  const caddyRebuilt = refreshCaddyBinary();
   if (!dryRun) ensureHostTools();
   refreshNode();
   refreshBackupEngine();
@@ -560,6 +573,7 @@ function main() {
   // reflashed machines and no others. It records what it decided instead of
   // throwing — an update must not fail because apt could not reach an archive.
   applyHostPatching({ dryRun, log, repoRoot: mosRoot, stateRoot });
+  const caddyUnitChanged = readTextOrNull(CADDY_SERVICE_OVERRIDE_PATH) !== renderCaddyServiceOverride();
   writeFile(CADDY_SERVICE_OVERRIDE_PATH, renderCaddyServiceOverride(), 0o644);
   // The installer takes the caddy package from Ubuntu now. Caddy's own repository,
   // which it used to add, failed every apt update on the machine while it was down.
@@ -611,7 +625,10 @@ function main() {
   // Suite Manager last: it re-applies every app at start, through agents that should already run this code.
   for (const service of ['mos-vault-agent.service', 'mos-homepage.service', 'caddy.service', 'mos-https-agent.service', 'mos-homepage-agent.service', 'mos-app-agent.service', 'mos-backup-agent.service', 'mos-update-agent.service', 'mos-diagnostics-agent.service', 'mos-suite-manager.service']) {
     run('systemctl', ['enable', service]);
-    run('systemctl', ['restart', service]);
+    // A restart refuses connections while Caddy waits out its open streams, so it is
+    // reloaded, which keeps serving, unless the binary or its unit changed.
+    const caddyReloads = service === 'caddy.service' && !caddyRebuilt && !caddyUnitChanged;
+    run('systemctl', [caddyReloads ? 'reload-or-restart' : 'restart', service]);
   }
   // Running only while the owner has ChatGPT connected or an assistant has terminal access, so restarted only then.
   run('systemctl', ['try-restart', AI_TUNNEL_UNIT, TERMINAL_AGENT_UNIT], { allowFailure: true });

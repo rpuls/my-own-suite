@@ -609,6 +609,16 @@ test('backup stages suite state off the destination filesystem', async () => {
   assert.ok(stagedTargets.every((target) => !target.startsWith(destination)));
 });
 
+test('a backup records the apps it stops before it stops them, so a killed worker can be undone', async () => {
+  const w = await world();
+  await w.installApp(STIRLING);
+  const jobFile = w.createJob('backup', { destinationId: w.driveId });
+  const recordedAtStop = [];
+  w.system.stopContainer = async () => { recordedAtStop.push(JSON.parse(fs.readFileSync(jobFile, 'utf8')).stoppedContainers); };
+  await w.core().backup(jobFile);
+  assert.deepEqual(recordedAtStop, [['mos-app-stirling-pdf']]);
+});
+
 test('backup classifies volumes by ownership evidence, not bare prefix', async () => {
   const w = await world();
   await w.installApp(STIRLING);

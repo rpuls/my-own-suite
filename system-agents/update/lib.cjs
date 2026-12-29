@@ -397,20 +397,47 @@ function changesShippedCode(repoRoot, fromCommit, toCommit) {
 // No release before 0.25 records the commit it applied, so a server coming from
 // one counts as unfinished when its latest finished update job failed (the job
 // running now is the one asking). Carry-over for the 0.24 jump: delete in 0.26.
-function latestJobFailed(paths) {
+function latestFinishedJob(paths) {
+  let active = false;
   let latest = null;
   for (const name of fs.readdirSync(paths.jobsDir, { withFileTypes: true }).filter((entry) => entry.isFile() && entry.name.endsWith('.json')).map((entry) => entry.name)) {
     try {
       const job = JSON.parse(fs.readFileSync(path.join(paths.jobsDir, name), 'utf8'));
-      if (job.status === 'queued' || job.status === 'running') continue;
-      if (!latest || Date.parse(job.updatedAt || 0) > Date.parse(latest.updatedAt || 0)) latest = job;
+      if (job.status === 'queued' || job.status === 'running') active = true;
+      else if (!latest || Date.parse(job.updatedAt || 0) > Date.parse(latest.updatedAt || 0)) latest = job;
     } catch {}
   }
-  return latest?.status === 'failed';
+  return { active, latest };
+}
+
+function latestJobFailed(paths) {
+  return latestFinishedJob(paths).latest?.status === 'failed';
 }
 
 function readAppliedCommit(paths) {
   try { return fs.readFileSync(paths.appliedCommitPath, 'utf8').trim() || null; } catch { return null; }
+}
+
+function writeAppliedCommit(paths, commit) {
+  fs.mkdirSync(path.dirname(paths.appliedCommitPath), { recursive: true });
+  fs.writeFileSync(paths.appliedCommitPath, `${commit}\n`);
+}
+
+// The update from 0.24 succeeds under 0.24's worker, which writes no record, so the
+// new agent writes it once that job has succeeded and nothing runs. Delete in 0.26 too.
+function recordCarriedOverAppliedCommit(paths, track = resolveTrack(paths)) {
+  if (readAppliedCommit(paths) || !track.currentCommit || !fs.existsSync(paths.jobsDir)) return false;
+  const { active, latest } = latestFinishedJob(paths);
+  if (active || latest?.status !== 'succeeded') return false;
+  writeAppliedCommit(paths, track.currentCommit);
+  return true;
+}
+
+function platformUnfinished(paths, track = resolveTrack(paths)) {
+  const appliedCommit = readAppliedCommit(paths);
+  return appliedCommit
+    ? Boolean(track.currentCommit && appliedCommit !== track.currentCommit)
+    : fs.existsSync(paths.jobsDir) && latestJobFailed(paths);
 }
 
 async function collectStatus(paths = buildPaths(), { releaseLookup = fetchLatestRelease, retryDelaysMs } = {}) {
@@ -434,10 +461,7 @@ async function collectStatus(paths = buildPaths(), { releaseLookup = fetchLatest
     }
   }
 
-  const appliedCommit = readAppliedCommit(paths);
-  const unfinished = appliedCommit
-    ? Boolean(track.currentCommit && appliedCommit !== track.currentCommit)
-    : fs.existsSync(paths.jobsDir) && latestJobFailed(paths);
+  const unfinished = platformUnfinished(paths, track);
   const updateAvailable = checkFailure
     ? null
     : unfinished || (track.type === 'branch'
@@ -512,11 +536,15 @@ async function runApply(paths, { log = () => {}, releaseLookup } = {}) {
   ensurePrerequisites(paths);
   await ensureCleanWorkingTree(paths);
   const status = await collectStatus(paths, { releaseLookup });
-  if (status.updateAvailable === null) throw new Error(status.checkFailure?.reason || 'The update check could not be completed.');
-  if (!status.updateAvailable) throw new Error('This machine is already up to date on its current track.');
+  // An update still owed is already checked out, so a check that cannot reach the origin need not stop it.
+  const finishInPlace = status.updateAvailable === null && status.unfinished;
+  if (status.updateAvailable === null && !finishInPlace) throw new Error(status.checkFailure?.reason || 'The update check could not be completed.');
+  if (status.updateAvailable === false) throw new Error('This machine is already up to date on its current track.');
 
   log(`Repository before update: ${shortCommit(status.track.currentCommit) || 'unknown'}`);
-  if (status.track.type === 'stable') {
+  if (finishInPlace) {
+    log(`Finishing the update already on this machine, because the update check failed: ${status.checkFailure?.reason || 'unknown reason'}`);
+  } else if (status.track.type === 'stable') {
     await checkoutReleaseTag(paths, status.latestRelease?.version, log);
   } else {
     await checkoutBranch(paths, status.track.ref, log);
@@ -528,8 +556,7 @@ async function runApply(paths, { log = () => {}, releaseLookup } = {}) {
   await runNpm(paths, ['run', 'build:client'], log);
   log('Reconciling MOS host services and agents');
   await runNode(paths, path.join('scripts', 'reconcile-system.cjs'), [], log);
-  fs.mkdirSync(path.dirname(paths.appliedCommitPath), { recursive: true });
-  fs.writeFileSync(paths.appliedCommitPath, `${currentGitState(paths.repoRoot).commit}\n`);
+  writeAppliedCommit(paths, currentGitState(paths.repoRoot).commit);
   log('Managed core update completed; installed app runtimes remain bound to their package snapshots');
   return collectStatus(paths, { releaseLookup });
 }
@@ -540,6 +567,8 @@ module.exports = {
   buildPaths,
   collectStatus,
   readJson,
+  platformUnfinished,
+  recordCarriedOverAppliedCommit,
   readLastStatus,
   repoRootFrom,
   resolveTrack,

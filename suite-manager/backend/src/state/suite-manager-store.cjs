@@ -733,6 +733,19 @@ const MIGRATIONS = [
     `,
     version: 34,
   },
+  {
+    // An End of terminal access the host has not confirmed yet. MOS keeps asking
+    // the host until it does, and never shows that grant as open again meanwhile.
+    name: 'terminal-access-ends',
+    sql: `
+      CREATE TABLE terminal_access_ends (
+        client_id TEXT NOT NULL,
+        expires_at TEXT NOT NULL,
+        PRIMARY KEY (client_id, expires_at)
+      ) STRICT;
+    `,
+    version: 35,
+  },
 ];
 
 function assertNoForeignKeyViolations(database, migration) {
@@ -1991,6 +2004,22 @@ class SuiteManagerStore {
       });
     }
     return new Map([...preferred.keys()].map((serviceId) => [serviceId, held.get(serviceId)]));
+  }
+
+  // A program outside MOS took the port, so the service moves to the next one in the
+  // span no service holds. The table never learns about outside programs otherwise.
+  moveAppServicePort(instanceId, port, { base, span }) {
+    this.transaction(() => {
+      const held = this.database.prepare('SELECT service_id AS serviceId FROM app_service_ports WHERE instance_id = ? AND port = ?').get(instanceId, port);
+      if (!held) return;
+      const taken = new Set(this.database.prepare('SELECT port FROM app_service_ports').all().map((row) => row.port));
+      let next = port;
+      for (let tried = 0; taken.has(next); tried += 1) {
+        if (tried >= span) throw new Error('Every loopback port for apps is taken.');
+        next = base + (next - base + 1) % span;
+      }
+      this.database.prepare('UPDATE app_service_ports SET port = ? WHERE instance_id = ? AND service_id = ?').run(next, instanceId, held.serviceId);
+    });
   }
 
   getAppInstanceFolders(instanceId) {

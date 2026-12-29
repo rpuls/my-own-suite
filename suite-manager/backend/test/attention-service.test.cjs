@@ -75,6 +75,15 @@ test('a drive an app keeps its files on names both, and a drive holding only bac
   assert.deepEqual([overview.storage.places, overview.storage.systemFreeBytes], [1, 400e9]);
 });
 
+test('a drive the update could not reopen asks for Reopen on the storage tile', async () => {
+  const h = harness({ storage: [
+    { apps: ['paperless-ngx'], capabilities: { needsReopen: true }, connected: true, id: 'wd', kind: 'drive', name: 'WD passport', state: 'ready' },
+    { apps: [], capabilities: { needsReopen: true }, connected: true, id: 'spare', kind: 'drive', name: 'Spare', state: 'ready' },
+  ] });
+  const overview = await h.service.overview();
+  assert.deepEqual(overview.storage.issues.map((issue) => `${issue.text} ${issue.detail}`), ['WD passport needs to be reopened so it gets this version\'s settings.']);
+});
+
 test('a refused ChatGPT tunnel and an app with no token are named under AI assistants', async () => {
   const clients = [
     { enabled: true, id: 'cg', lastUsedAt: '2026-11-20T13:48:00Z', levels: { memos: 'act' }, name: 'ChatGPT' },
@@ -106,6 +115,9 @@ test('a failed automatic backup, an old backup and no backup at all are each rep
 
   const none = harness({ backups: { backups: [{ createdAt: '2026-11-22T03:00:00Z', owner: 'other' }], places: [{}], schedule: {} } });
   assert.deepEqual((await none.service.issues()).map((issue) => issue.text), ['No backups of this server yet']);
+
+  const unreachable = harness({ backups: { backups: [], places: [{ lastBackupAt: '2026-11-22T03:00:00Z', state: 'unreachable' }], schedule: {} } });
+  assert.deepEqual((await unreachable.service.issues()).map((issue) => issue.text), [], 'a bucket out of reach still remembers its last backup');
 });
 
 test('a source that cannot answer leaves its own tile unknown and the rest intact', async () => {
