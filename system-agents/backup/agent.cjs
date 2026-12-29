@@ -35,7 +35,6 @@ const { machineHasVault, readVaultDescriptor, vaultAsksForPassword } = require('
 const { VaultAgentClient } = require('../../suite-manager/backend/src/settings/vault-agent-client.cjs');
 const { AppAgentClient } = require('../../suite-manager/backend/src/apps/app-agent-client.cjs');
 const { AppPackageService } = require('../../suite-manager/backend/src/apps/app-package-service.cjs');
-const { readPlatformRevision } = require('../../shared/platform-revision.cjs');
 const { HomepageAgentClient } = require('../../suite-manager/backend/src/homepage/homepage-agent-client.cjs');
 const { HomepageService } = require('../../suite-manager/backend/src/homepage/homepage-service.cjs');
 const { BACKUPS_DIR, STORAGE_MOUNT_ROOT, STORAGE_REGISTRY_FILENAME } = require('../../shared/storage-contract.cjs');
@@ -281,11 +280,17 @@ function reconcileCurrentJob() {
   if (workerAlive(jobPath(job.id))) return job;
   // A killed worker ran no cleanup: whatever it wrote is referenced by nothing.
   if (job.kind === 'backup') core.noteUncollectedData(job.destinationId);
-  return updateJob(jobPath(job.id), (entry) => {
+  const lost = updateJob(jobPath(job.id), (entry) => {
     entry.error = `The ${entry.kind || 'backup'} stopped during "${entry.stage || 'an unknown step'}" because the backup worker is no longer running (for example after a power loss or restart).`;
     entry.stage = 'failed';
     entry.status = 'failed';
   });
+  if (lost.kind === 'backup') restartWhatTheBackupStopped(lost);
+  return lost;
+}
+function restartWhatTheBackupStopped(job) {
+  backupSystem.startService('mos-homepage.service');
+  for (const container of job.stoppedContainers || []) backupSystem.startContainer(container);
 }
 function latestJob() {
   return listJobFiles().map((file) => { try { const job = readJson(file); return { job, time: new Date(job.updatedAt || job.createdAt || 0).getTime() }; } catch { return null; } })
@@ -592,17 +597,31 @@ async function rebuildRestoredHomepage(logMessage) {
     store.close();
   }
 }
+// Wasted disk at worst, so a failure is logged and never fails the restore. An
+// app installed before MOS recorded source revisions cannot name its images, so then nothing is touched.
+async function reclaimRuntimeOfRemovedApps(store, logMessage, appAgent = new AppAgentClient()) {
+  const instances = store.getAppInstances().filter((instance) => instance.status === 'installed');
+  if (instances.some((instance) => !instance.sourceRevision)) return;
+  const installed = instances.map(({ id, packageId, sourceRevision }) => ({ installedSourceRevision: sourceRevision, instanceId: id, packageId }));
+  try {
+    const { imagesReclaimed } = await appAgent.reclaimOrphanedRuntime({ installed });
+    if (imagesReclaimed) logMessage(`Removed ${imagesReclaimed} app image${imagesReclaimed === 1 ? '' : 's'} this backup does not use`);
+  } catch (error) {
+    logMessage(`The images of apps this backup does not hold could not be removed: ${error.message}`);
+  }
+}
+
 // One app that will not start is reported and the rest carry on: its data is
 // restored either way, and its own page records why and can try again.
 async function reconcileRestoredApps(logMessage, onProgress = () => {}) {
   const store = new SuiteManagerStore(stateDir);
   const notStarted = [];
   try {
-    // Recording the revision it applies with stops Suite Manager re-applying every app again at its start.
+    // Without Suite Manager's sign-in, assistant and address values, so it records no
+    // platform revision: that is what makes Suite Manager's start apply each app again with them.
     const appPackages = new AppPackageService({
       agent: new AppAgentClient(),
       appsDir: path.join(repoDir, 'apps'),
-      platformReapply: { platformRevision: readPlatformRevision(repoDir) },
       store,
     });
     const instances = store.getAppInstances().filter((instance) => instance.status === 'installed' && instance.enabled);
@@ -618,6 +637,7 @@ async function reconcileRestoredApps(logMessage, onProgress = () => {}) {
         notStarted.push({ displayName, packageId: instance.packageId });
       }
     }
+    await reclaimRuntimeOfRemovedApps(store, logMessage);
     return notStarted;
   } finally {
     store.close();
@@ -1149,4 +1169,4 @@ if (require.main === module && process.argv[2] === '--worker') {
   });
 }
 
-module.exports = { RECOVERY_KEY_GATED_ROUTES, assertNoUpdateRunning, RECOVERY_KEY_UNACKNOWLEDGED, packageBackupInventory, sha256, survey, validatePackagePayloads };
+module.exports = { RECOVERY_KEY_GATED_ROUTES, assertNoUpdateRunning, RECOVERY_KEY_UNACKNOWLEDGED, packageBackupInventory, reclaimRuntimeOfRemovedApps, sha256, survey, validatePackagePayloads };

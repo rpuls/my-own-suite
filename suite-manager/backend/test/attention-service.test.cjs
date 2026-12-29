@@ -75,6 +75,15 @@ test('a drive an app keeps its files on names both, and a drive holding only bac
   assert.deepEqual([overview.storage.places, overview.storage.systemFreeBytes], [1, 400e9]);
 });
 
+test('a drive the update could not reopen asks for Reopen on the storage tile', async () => {
+  const h = harness({ storage: [
+    { apps: ['paperless-ngx'], capabilities: { needsReopen: true }, connected: true, id: 'wd', kind: 'drive', name: 'WD passport', state: 'ready' },
+    { apps: [], capabilities: { needsReopen: true }, connected: true, id: 'spare', kind: 'drive', name: 'Spare', state: 'ready' },
+  ] });
+  const overview = await h.service.overview();
+  assert.deepEqual(overview.storage.issues.map((issue) => `${issue.text} ${issue.detail}`), ['WD passport needs to be reopened so it gets this version\'s settings.']);
+});
+
 test('a refused ChatGPT tunnel and an app with no token are named under AI assistants', async () => {
   const clients = [
     { enabled: true, id: 'cg', lastUsedAt: '2026-11-20T13:48:00Z', levels: { memos: 'act' }, name: 'ChatGPT' },

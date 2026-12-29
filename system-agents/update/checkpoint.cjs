@@ -55,6 +55,29 @@ function waitingReason(error) {
   return WAITING_REASONS[error?.code] || null;
 }
 
+// Finishing an update a reboot or crash cut off reuses the backup it took just
+// before, rather than backing up the same suite twice. An older one is taken again,
+// since a restore to it would lose what the apps wrote since.
+const CHECKPOINT_REUSE_MS = 60 * 60_000;
+const CONCLUDED = Object.freeze(['succeeded', 'skipped']);
+
+// The resume at boot takes whatever the cut-off job concluded, however old: the server
+// was off from the cut to the boot, and the backup service may not start until the update is finished.
+function reusableCheckpoint(jobs, { currentJob, now, target }) {
+  if (currentJob.resumes) {
+    const checkpoint = jobs.find((job) => job?.id === currentJob.resumes)?.checkpoint;
+    return CONCLUDED.includes(checkpoint?.status) ? checkpoint : null;
+  }
+  const previous = jobs
+    .filter((job) => job && job.id !== currentJob.id && (job.kind ?? 'apply') === 'apply')
+    .sort((left, right) => Date.parse(right.createdAt || right.updatedAt || 0) - Date.parse(left.createdAt || left.updatedAt || 0))[0];
+  const checkpoint = previous?.checkpoint;
+  if (previous?.status !== 'failed' || checkpoint?.status !== 'succeeded' || !target || checkpoint.target !== target) return null;
+  // A job from before 0.25 records no takenAt; its start is older than its backup, so the age errs long.
+  const age = now.getTime() - Date.parse(checkpoint.takenAt || previous.createdAt || previous.updatedAt || '');
+  return age >= 0 && age < CHECKPOINT_REUSE_MS ? checkpoint : null;
+}
+
 function isActive(job) {
   return Boolean(job && (job.status === 'queued' || job.status === 'running'));
 }
@@ -125,4 +148,4 @@ async function takeCheckpoint({ backup, decision = async () => null, now = () =>
   }
 }
 
-module.exports = { CANCELLABLE_STAGES, CANCELLED, CheckpointFailure, checkpointTarget, POLL_INTERVAL_MS, SKIPPABLE_STAGES, takeCheckpoint, WAITING_REASONS };
+module.exports = { CANCELLABLE_STAGES, CANCELLED, CheckpointFailure, checkpointTarget, POLL_INTERVAL_MS, reusableCheckpoint, SKIPPABLE_STAGES, takeCheckpoint, WAITING_REASONS };

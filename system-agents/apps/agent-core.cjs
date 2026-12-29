@@ -276,6 +276,16 @@ function assertRuntimeRemoveRequest(input, { allowInstance = false } = {}) {
   return { installedSourceRevision: input.installedSourceRevision, instanceId: input.instanceId, packageId: input.packageId };
 }
 
+const MAX_INSTALLED_INSTANCES = 1000;
+
+// Every installed instance, so whatever is not named here counts as left behind.
+function assertOrphanReclaimRequest(input) {
+  if (!exactKeys(input, ['installed']) || !Array.isArray(input.installed) || input.installed.length > MAX_INSTALLED_INSTANCES) {
+    throw new AppRuntimeError('INVALID_APP_RUNTIME_REQUEST', 'Only the documented runtime reclaim fields are accepted.');
+  }
+  return input.installed.map((instance) => assertRuntimeRemoveRequest(instance, { allowInstance: true }));
+}
+
 // The holder owns the network the two packages meet on and the joiner is attached
 // to it. Which side is which is the caller's decision, taken from what the two
 // manifests say about each other, so the agent carries no policy about it.
@@ -769,6 +779,11 @@ class AppAgentCore {
     };
   }
 
+  async reclaimOrphanedRuntime(input) {
+    const installed = assertOrphanReclaimRequest(input);
+    return { ...await this.adapter.reclaimOrphanedRuntime(installed), status: 'reclaimed' };
+  }
+
   async stop(input) {
     const { packageId } = assertRuntimeRemoveRequest(input);
     const result = await this.adapter.stopAppService({ packageId });
@@ -789,4 +804,4 @@ class AppAgentCore {
   }
 }
 
-module.exports = { AppAgentCore, AppRuntimeError, aliasedEasyDoorBase, assertAiTokenRequest, assertClaimRequest, assertHealthCheckRequest, assertNetworkConnectRequest, assertPackageSnapshotExternalRequest, assertPackageSnapshotRequest, assertPackageUpdateActivateRequest, assertRuntimeRemoveRequest, assertRuntimeRequest, exactKeys, packageImageTag, renderAppRoutes, resolveEnvironment };
+module.exports = { AppAgentCore, AppRuntimeError, aliasedEasyDoorBase, assertAiTokenRequest, assertOrphanReclaimRequest, assertClaimRequest, assertHealthCheckRequest, assertNetworkConnectRequest, assertPackageSnapshotExternalRequest, assertPackageSnapshotRequest, assertPackageUpdateActivateRequest, assertRuntimeRemoveRequest, assertRuntimeRequest, exactKeys, packageImageTag, renderAppRoutes, resolveEnvironment };

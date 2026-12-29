@@ -333,6 +333,14 @@ class AppPackageService {
     return this.store.appServicePorts(instance.id, preferredLoopbackPorts(manifest, instance.packageId), { base: APP_LOOPBACK_PORT_BASE, span: APP_LOOPBACK_PORT_SPAN });
   }
 
+  // The failure stays the owner's to see; the move only makes their retry work.
+  moveTakenPort(instance, error) {
+    if (error?.code !== 'APP_PORT_TAKEN' || !Number.isInteger(error.port)) return;
+    try {
+      this.store.moveAppServicePort(instance.id, error.port, { base: APP_LOOPBACK_PORT_BASE, span: APP_LOOPBACK_PORT_SPAN });
+    } catch { /* the next retry fails the same way and says so */ }
+  }
+
   // The commit this Suite Manager runs from, which derives every app's wiring; null when it cannot say.
   get platformRevision() {
     return this.platformReapply.platformRevision;
@@ -578,6 +586,7 @@ class AppPackageService {
           ...buildOperationDiagnostics(error, { fallbackCode: 'APP_RUNTIME_APPLY_FAILED', secrets: this.redactionSecrets(packageId, configRows, envRows, appUrl) }),
         });
       } catch { /* the original failure is the one that matters */ }
+      this.moveTakenPort(instance, error);
       throw error;
     } finally {
       this.applying.delete(packageId);

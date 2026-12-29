@@ -50,7 +50,7 @@ const CHECKS = [
     tile: 'apps',
     inDiagnostics: false,
     find: ({ reapply }) => {
-      if (reapply?.status === 'skipped') return [{ detail: `${reapply.reason} They keep running as they were, and MOS tries again when it next starts.`, key: 'skipped', text: 'Your apps were not brought onto the new version' }];
+      if (reapply?.status === 'skipped') return [{ detail: reapply.reason, key: 'skipped', text: 'Your apps were not brought onto the new version' }];
       const failed = (reapply?.apps || []).filter((app) => app.state === 'failed').map((app) => ({
         app: app.packageId, detail: 'Its page under Apps says what happened.', key: app.packageId, text: `${app.name} did not come back after the update`,
       }));
@@ -82,6 +82,13 @@ const CHECKS = [
     grace: true,
     find: ({ storage }) => (storage || []).filter((entry) => DRIVE_TROUBLE[entry.state] && entry.state !== 'away' && !entry.apps?.length && entry.backups?.ours).map((entry) => ({
       detail: 'so no backup can be written to it.', key: entry.id, text: `${entry.name} ${DRIVE_TROUBLE[entry.state]}`,
+    })),
+  },
+  {
+    id: 'storage-reopen',
+    tile: 'storage',
+    find: ({ storage }) => (storage || []).filter((entry) => entry.capabilities?.needsReopen && entry.apps?.length).map((entry) => ({
+      detail: "so it gets this version's settings.", key: entry.id, text: `${entry.name} needs to be reopened`,
     })),
   },
   {

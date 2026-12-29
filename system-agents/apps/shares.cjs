@@ -267,6 +267,7 @@ class NetworkShares {
       model: null,
       mountPath: open ? target : null,
       name: record.label,
+      outdated: Boolean(open && found && !isCurrentShareMount(found)),
       reason: reasons[state] || null,
       removable: false,
       share: publicShare(record),

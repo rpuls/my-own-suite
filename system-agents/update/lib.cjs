@@ -413,6 +413,13 @@ function readAppliedCommit(paths) {
   try { return fs.readFileSync(paths.appliedCommitPath, 'utf8').trim() || null; } catch { return null; }
 }
 
+function platformUnfinished(paths, track = resolveTrack(paths)) {
+  const appliedCommit = readAppliedCommit(paths);
+  return appliedCommit
+    ? Boolean(track.currentCommit && appliedCommit !== track.currentCommit)
+    : fs.existsSync(paths.jobsDir) && latestJobFailed(paths);
+}
+
 async function collectStatus(paths = buildPaths(), { releaseLookup = fetchLatestRelease, retryDelaysMs } = {}) {
   ensurePrerequisites(paths);
   const track = resolveTrack(paths);
@@ -434,10 +441,7 @@ async function collectStatus(paths = buildPaths(), { releaseLookup = fetchLatest
     }
   }
 
-  const appliedCommit = readAppliedCommit(paths);
-  const unfinished = appliedCommit
-    ? Boolean(track.currentCommit && appliedCommit !== track.currentCommit)
-    : fs.existsSync(paths.jobsDir) && latestJobFailed(paths);
+  const unfinished = platformUnfinished(paths, track);
   const updateAvailable = checkFailure
     ? null
     : unfinished || (track.type === 'branch'
@@ -540,6 +544,7 @@ module.exports = {
   buildPaths,
   collectStatus,
   readJson,
+  platformUnfinished,
   readLastStatus,
   repoRootFrom,
   resolveTrack,

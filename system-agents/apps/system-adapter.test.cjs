@@ -1095,6 +1095,29 @@ test('an uninstall never reclaims images for a package its snapshot is not', asy
   assert.equal(fs.existsSync(instanceRoot), false);
 });
 
+test('after a restore, the images and networks of apps the restored state does not hold are reclaimed', async () => {
+  const root = await tempDir();
+  const instanceId = '12345678-1234-4123-8123-123456789abc';
+  const revision = 'e'.repeat(40);
+  const retained = `mos-app-example-tool-app:0.9.0-pkg-${'a'.repeat(12)}-src-${'b'.repeat(12)}`;
+  const { adapter, commands, installedDigest } = await uninstallableInstance(root, { instanceId, previousImageTags: [retained] });
+  const removedApp = `mos-app-immich-server:2.0.0-pkg-${'1'.repeat(12)}-src-${'2'.repeat(12)}`;
+  adapter.execute = async (file, args) => {
+    commands.push({ args, file });
+    if (args[0] === 'image' && args[1] === 'ls') {
+      return { stdout: [imageFor('app', installedDigest, revision), imageFor('db', installedDigest, revision), retained, removedApp, 'postgres:16', 'mos-suite-manager:latest'].join('\n') };
+    }
+    if (args[0] === 'network' && args[1] === 'ls') return { stdout: 'mos-app-example-tool\nmos-app-immich\nmos-app-\n' };
+    return { stdout: '' };
+  };
+
+  const result = await adapter.reclaimOrphanedRuntime([{ installedSourceRevision: revision, instanceId, packageId: 'example-tool' }]);
+
+  assert.deepEqual(removedImages(commands), [removedApp]);
+  assert.deepEqual(commands.filter(({ args }) => args[0] === 'network' && args[1] === 'rm').map(({ args }) => args[2]), ['mos-app-immich']);
+  assert.deepEqual(result, { imagesReclaimed: 1, networksRemoved: 1 });
+});
+
 test('an uninstall survives an image docker will not remove', async () => {
   const root = await tempDir();
   const instanceId = '12345678-1234-4123-8123-123456789abc';
@@ -1465,12 +1488,13 @@ async function realRunnerAdapter(root, { env = {}, waitForReady } = {}) {
   return { adapter, request };
 }
 
-test('a failed docker run reports the command output, bounded, and never the command line', async () => {
+test('a docker run that finds its port taken names the port, and reports the output bounded and never the command line', async () => {
   const { adapter, request } = await realRunnerAdapter(await tempDir());
 
   const error = await adapter.applyAppService(request).then(() => null, (failure) => failure);
 
-  assert.equal(error.code, 'APP_RUN_FAILED');
+  assert.equal(error.code, 'APP_PORT_TAKEN');
+  assert.equal(error.port, 18123);
   assert.equal(error.details[0], 'docker run for service "example-tool" exited with code 125.');
   const report = error.details.join('\n');
   assert.match(report, /port is already allocated/u);
