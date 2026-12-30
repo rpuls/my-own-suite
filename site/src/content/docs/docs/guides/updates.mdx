@@ -72,7 +72,13 @@ On the Stable track the screen compares your installed version against the newes
 
 It fetches the new code, rebuilds what needs rebuilding, and refreshes **all** of the platform's own services on your machine, including the small host services that power backups, HTTPS, and app management. A MOS update never half-applies: the platform treats "some parts updated, some didn't" as a bug, not a state you should have to manage.
 
-**Your installed apps are not touched.** Each app runs from a snapshot of the exact package it was installed with, so a platform update cannot quietly rebuild your apps from newer files, and nothing needs re-applying afterwards. When an app has a newer version available, it says so itself, in Apps, and you decide.
+**Your apps restart once, on the same version.** Each app runs from a snapshot of the exact package it was installed with, and a platform update never changes it. When MOS comes back on the new version it restarts your apps one after another, so each runs with the new platform, and the Updates screen shows each one as it comes back and names any that does not. When an app has a newer version available, it says so itself, in Apps, and you decide.
+
+### If an update is cut off
+
+A restart or a power cut in the middle of an update leaves part of MOS on the old version. The Updates screen then says the last update did not finish, never that you are up to date. Once the server is back, MOS finishes the update by itself with the backup it already took; if that fails, it tries again over the next hour and says when. **Finish update** does the same straight away. Neither has to reach GitHub first, so a failing update check does not stop it.
+
+An update also waits while an app is being installed or changed, instead of cutting it off.
 
 ## Before you update
 
