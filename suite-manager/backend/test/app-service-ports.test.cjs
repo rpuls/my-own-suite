@@ -53,3 +53,22 @@ test('an app whose preferred port another app holds is given a free one, and kee
   const restarted = new AppPackageService({ agent, appsDir, platformReapply: { platformRevision: REVISION }, store });
   assert.deepEqual(portsOf(restarted, 'radicale'), held);
 });
+
+test('a port another program took is given up, so the retry starts the app on a free one', async (t) => {
+  const root = await fsp.mkdtemp(path.join(os.tmpdir(), 'mos-service-ports-'));
+  const store = new SuiteManagerStore(path.join(root, 'state'));
+  t.after(() => store.close());
+  const agent = recordingAgent();
+  const service = new AppPackageService({ agent, appsDir, platformReapply: { platformRevision: REVISION }, store });
+  await service.installPackage('radicale', { config: { adminPassword: 'calendar passphrase', adminUsername: 'owner', calendarName: 'Family' } });
+  const [taken] = portsOf(service, 'radicale').compose;
+  const succeed = agent.apply;
+  agent.apply = async () => { throw Object.assign(new Error('Another program on this server uses the port MOS gave this app.'), { code: 'APP_PORT_TAKEN', port: taken }); };
+
+  await assert.rejects(service.applyPackageRuntime('radicale', publicUrlFor('radicale')), { code: 'APP_PORT_TAKEN' });
+  agent.apply = succeed;
+  await service.applyPackageRuntime('radicale', publicUrlFor('radicale'));
+
+  assert.equal(portsOf(service, 'radicale').compose.includes(taken), false);
+  assert.equal(agent.applied.get('radicale').compose.services.some((entry) => entry.loopbackPort === taken), false);
+});

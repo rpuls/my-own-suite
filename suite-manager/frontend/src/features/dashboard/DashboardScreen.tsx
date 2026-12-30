@@ -207,7 +207,7 @@ export function DashboardScreen({ onNavigate, owner }: DashboardScreenProps) {
         </OverviewTile> : null}
 
         {overview.updates ? <OverviewTile issues={overview.updates.issues} tile="updates">
-          <p><strong>{overview.updates.available ? `${overview.updates.available} is available` : overview.updates.available === false ? 'Up to date' : 'Could not check for updates'}</strong></p>
+          <p><strong>{overview.updates.unfinished ? 'An update is waiting to finish' : overview.updates.available ? `${overview.updates.available} is available` : overview.updates.available === false ? 'Up to date' : 'Could not check for updates'}</strong></p>
           {overview.updates.checkedAt && overview.updates.available !== null ? <p>Checked {lowerFirst(whenWords(overview.updates.checkedAt))}.</p> : null}
         </OverviewTile> : null}
 

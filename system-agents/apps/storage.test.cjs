@@ -290,11 +290,13 @@ test('a drive an older MOS opened with other options is opened again', async () 
   const { host, storage, target } = await claimedNtfs();
   host.mounts.set(target, { fsType: 'ntfs3', options: 'rw,uid=0,gid=61000,fmask=0113,dmask=0002', readOnly: false, source: '/dev/sdc1' });
   assert.equal(await storage.outdatedMount(NTFS.uuid), true);
+  assert.equal((await storage.drives())[0].outdated, true, 'the list says so, so a mount the update could not reopen is offered a Reopen');
   assert.equal(await storage.replacesMount(NTFS.uuid), true, 'its apps stop first');
   await storage.attach(NTFS.uuid);
   assert.deepEqual(host.calls.map((call) => call[0]), ['umount', 'systemctl', 'systemctl', 'systemd-mount']);
   assert.equal(host.calls[0].includes('--lazy'), false, 'a lazy unmount would leave the old mount alive under ntfs-3g, which then cannot open the drive');
   assert.equal(await storage.outdatedMount(NTFS.uuid), false);
+  assert.equal((await storage.drives())[0].outdated, false);
   assert.equal(await storage.replacesMount(NTFS.uuid), false);
 });
 

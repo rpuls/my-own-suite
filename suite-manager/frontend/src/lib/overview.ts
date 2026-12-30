@@ -21,7 +21,7 @@ export type Overview = {
   backups: { issues: AttentionIssue[]; lastAt: string | null; nextAt: string | null; timeZone: string | null } | null;
   storage: { issues: AttentionIssue[]; places: number; systemFreeBytes: number | null } | null;
   // The version waiting, false when there is none, null when the last check could not be made.
-  updates: { available: string | false | null; checkedAt: string | null; issues: AttentionIssue[] } | null;
+  updates: { available: string | false | null; checkedAt: string | null; issues: AttentionIssue[]; unfinished: boolean } | null;
 };
 
 export async function readOverview(): Promise<Overview> {

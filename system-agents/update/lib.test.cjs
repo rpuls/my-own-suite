@@ -5,7 +5,7 @@ const path = require('node:path');
 const test = require('node:test');
 const { execFileSync } = require('node:child_process');
 
-const { JOB_RECORD_VERSION, StepFailure, buildPaths, collectStatus, runApply, stageForLog, summarizeJob, upgradeJobRecord, writeUpdateTrack } = require('./lib.cjs');
+const { JOB_RECORD_VERSION, StepFailure, buildPaths, collectStatus, recordCarriedOverAppliedCommit, runApply, stageForLog, summarizeJob, upgradeJobRecord, writeUpdateTrack } = require('./lib.cjs');
 
 function run(cwd, args) {
   return execFileSync('git', args, { cwd, encoding: 'utf8' }).trim();
@@ -368,6 +368,39 @@ test('a checkout an update moved without finishing its build and reconcile is an
   } finally {
     delete process.env.MOS_UPDATE_SKIP_RELEASE_LOOKUP;
   }
+});
+
+test('an update still owed is finished from the checkout when the origin cannot be reached', async () => {
+  const repo = makeRepo();
+  const paths = buildPaths(repo, fs.mkdtempSync(path.join(os.tmpdir(), 'mos-update-state-')));
+  write(paths.appliedCommitPath, `${run(repo, ['rev-parse', 'HEAD'])}\n`);
+  write(path.join(repo, 'scripts', 'reconcile-system.cjs'), 'process.exit(0);\n');
+  run(repo, ['add', '.']);
+  run(repo, ['commit', '-m', 'checked out, never built']);
+  run(repo, ['remote', 'set-url', 'origin', path.join(os.tmpdir(), 'mos-update-missing-origin.git')]);
+  const logs = [];
+  process.env.MOS_UPDATE_SKIP_RELEASE_LOOKUP = '1';
+  try {
+    await runApply(paths, { log(message) { logs.push(message); } });
+  } finally {
+    delete process.env.MOS_UPDATE_SKIP_RELEASE_LOOKUP;
+  }
+  assert(logs.some((message) => /Finishing the update already on this machine/u.test(message)));
+  assert.equal(fs.readFileSync(paths.appliedCommitPath, 'utf8').trim(), run(repo, ['rev-parse', 'HEAD']));
+});
+
+test('the update from 0.24, which writes no record of its commit, is recorded once it has succeeded and nothing runs', () => {
+  const repo = makeRepo();
+  const paths = buildPaths(repo, fs.mkdtempSync(path.join(os.tmpdir(), 'mos-update-state-')));
+  const head = run(repo, ['rev-parse', 'HEAD']);
+  write(path.join(paths.jobsDir, 'a.json'), JSON.stringify({ id: 'a', status: 'running', updatedAt: '2026-12-29T10:00:00.000Z' }));
+  assert.equal(recordCarriedOverAppliedCommit(paths), false);
+  write(path.join(paths.jobsDir, 'a.json'), JSON.stringify({ id: 'a', status: 'failed', updatedAt: '2026-12-29T10:00:00.000Z' }));
+  assert.equal(recordCarriedOverAppliedCommit(paths), false);
+  write(path.join(paths.jobsDir, 'a.json'), JSON.stringify({ id: 'a', status: 'succeeded', updatedAt: '2026-12-29T10:00:00.000Z' }));
+  assert.equal(recordCarriedOverAppliedCommit(paths), true);
+  assert.equal(fs.readFileSync(paths.appliedCommitPath, 'utf8').trim(), head);
+  assert.equal(recordCarriedOverAppliedCommit(paths), false);
 });
 
 test('a server with no record of an applied commit owes an update only when its latest update job failed', async () => {

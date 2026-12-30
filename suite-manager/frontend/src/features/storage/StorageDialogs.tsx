@@ -102,6 +102,28 @@ export function UseAgainDialog({ act, appNames, entry, onClose }: { act: Act; ap
   </Dialog>;
 }
 
+// Reopening closes the drive under its apps, so the owner says when.
+export function ReopenDialog({ act, appNames, entry, onClose }: { act: Act; appNames: string[]; entry: StorageEntry; onClose: () => void }) {
+  const reopening = useDriveJob(entry, act);
+  const share = entry.kind === 'share';
+  const thing = share ? 'shared folder' : 'drive';
+  const working = reopening.phase === 'working';
+  const footer = reopening.phase === 'ask'
+    ? <><button className="mos-btn mos-btn-secondary" onClick={onClose} type="button">Cancel</button><button className="mos-btn mos-btn-primary" onClick={() => void reopening.start('use')} type="button">Reopen</button></>
+    : <button className="mos-btn mos-btn-primary" disabled={working} onClick={onClose} type="button">{reopening.phase === 'failed' ? 'Close' : 'Done'}</button>;
+  return <Dialog footer={footer} onClose={() => { if (!working) onClose(); }} title={`Reopen ${entry.name}?`}>
+    {reopening.phase === 'ask' ? <>
+      {appNames.length
+        ? <><p>These apps stop for a moment while the {thing} closes and opens again:</p><ul className="suite-storage-flow-list">{appNames.map((name) => <li key={name}>{name}</li>)}</ul></>
+        : <p>Nothing on this server is using it, so nothing stops.</p>}
+      <p className="suite-meta">Close anything else that has it open first, such as Browse files, and let a running backup finish.</p>
+    </> : null}
+    {reopening.phase === 'working' ? <p className="suite-storage-flow-working"><Spinner />Reopening the {thing}…</p> : null}
+    {reopening.phase === 'done' ? <Notice title="Reopened" variant="success"><p>{appNames.length ? `${joinNames(appNames)} ${appNames.length > 1 ? 'are' : 'is'} starting again with the new settings.` : `The ${thing} is open with the new settings.`}</p></Notice> : null}
+    {reopening.phase === 'failed' ? <Notice title={`The ${thing} was not reopened`} variant="warning"><p>{reopening.failure} Its apps are running again as they were.</p></Notice> : null}
+  </Dialog>;
+}
+
 // MOS does not repair NTFS itself: no Linux tool does it without risking saved files.
 export function WindowsCheckDialog({ appNames, entry, onClose }: { appNames: string[]; entry: StorageEntry; onClose: () => void }) {
   return <Dialog footer={<button className="mos-btn mos-btn-primary" onClick={onClose} type="button">Done</button>} onClose={onClose} title={`Checking the ${entry.name}`}>

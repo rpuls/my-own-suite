@@ -283,6 +283,20 @@ the list that keeps "we'll harden it at alpha" from being a sentence nobody wrot
   route deletes the assistant first, which cuts access at once, then stops the tunnel; when that stop
   fails, no assistant is left on the screen to press Remove on again, and the tunnel service has to be
   stopped some other way. A known shortcoming, accepted in 0.24.0. *(Small)*
+- **AL16 — One way to start an app, run and claimed by the agent that does the work.** A restore
+  starts every app through a bare package service without the sign-in, assistant and address values,
+  and only Suite Manager's start-time re-apply gives them those, by creating each app a second time;
+  when Suite Manager cannot read its own revision, that second pass is skipped and the apps stay
+  unwired. Install, update, re-apply and restore should share one builder of an app's runtime. In the
+  same slice the backup lock's claim for an app start moves from Suite Manager to the app agent, which
+  runs the start: an install Suite Manager loses in a crash keeps running in the agent while its claim
+  lapses after a minute, so a backup can begin beside it. On the cross-version surface, so it ships
+  with an `@upgrade` run. *(Medium)*
+- **AL17 — Uninstalling or restoring an app frees its base images too.** The app agent removes only
+  the `mos-app-*` images it built, never the upstream image each was built `FROM`, so removing a large
+  app frees a few percent of its disk (Stirling-PDF on 2026-12-29: 0.19 of 3.54 GB). Record each built
+  image's base image id beside it, and remove a base no kept image still uses, without widening what
+  `docker image rm` may ever be handed beyond what MOS itself recorded. *(Small)*
 
 ### Carried in — already tracked above, and alpha gates rather than 1.0 wishes
 

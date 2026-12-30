@@ -182,6 +182,7 @@ function normalizeStatus(agentPayload, serviceAvailable, summary = null, hostPat
       ref: typeof track.ref === 'string' ? track.ref : null,
       type: track.type === 'branch' || track.type === 'stable' ? track.type : null,
     },
+    resumeAt: typeof agentPayload?.resumeAt === 'string' ? agentPayload.resumeAt : null,
     trackConfigurationAvailable: capabilityAvailable(agentPayload?.capabilities, 'updates', 'configure-track'),
     unfinished: updaterStatus.unfinished === true,
     updateAvailable: checkFailure ? null : updaterStatus.updateAvailable === true ? true : updaterStatus.updateAvailable === false ? false : null,
@@ -269,7 +270,7 @@ class UpdateService {
     }
     const checkedAt = Date.parse(summary?.lastStatus?.checkedAt || '');
     if (!(this.now() - checkedAt < CHECK_MAX_AGE_MS)) return this.status();
-    return normalizeStatus({ currentJob: summary.currentJob, updaterStatus: summary.lastStatus }, true, null, await this.hostPatches());
+    return normalizeStatus({ currentJob: summary.currentJob, resumeAt: summary.resumeAt, updaterStatus: summary.lastStatus }, true, null, await this.hostPatches());
   }
 
   // What every Suite Manager page polls so an update holds the whole app. The agent's
@@ -317,10 +318,11 @@ class UpdateService {
     if (busy.length) {
       throw new CodedError('UPDATE_WAITS_FOR_APPS', `MOS is still installing or changing ${busy.join(', ')}. Update once that has finished.`, { statusCode: 409 });
     }
-    if (status.updateAvailable === null) {
+    // An unfinished update is already on this machine, so finishing it needs no check of the origin.
+    if (status.updateAvailable === null && !status.unfinished) {
       throw new CodedError('UPDATE_CHECK_FAILED', `Could not check for updates: ${status.checkFailure?.reason || 'the last check did not complete.'}`, { statusCode: 409 });
     }
-    if (!status.updateAvailable) {
+    if (!status.updateAvailable && !status.unfinished) {
       throw new CodedError('UPDATE_NOT_AVAILABLE', 'This machine is already up to date on its current track.', { statusCode: 409 });
     }
     // The agent refuses to begin on top of backup work, naming what is

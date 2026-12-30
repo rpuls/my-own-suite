@@ -69,7 +69,7 @@
     "paperless-ngx": {
       "appVersion": "3.5.1",
       "minimumMosVersion": "0.25.0",
-      "packageDigest": "sha256:c2ca42595a79d86899b798974bc3d051710879342afea8323a01dc491e768b83",
+      "packageDigest": "sha256:e2b010c077fe7c281648281096bb6ea24449057fbbe95af18acd357858a8c690",
       "packageVersion": "0.5.1",
       "path": "apps/paperless-ngx",
       "privacy": {
@@ -80,7 +80,7 @@
     "radicale": {
       "appVersion": "3.9.3.1",
       "minimumMosVersion": "0.24.0",
-      "packageDigest": "sha256:6637d20633a81833d7312daf5992ec46c6e28f2e5932d17cdec3a2086d661b84",
+      "packageDigest": "sha256:6139e11e46c4486a1f7c5f4955b145e690690972e96fac59761c3db822513ccd",
       "packageVersion": "0.6.3",
       "path": "apps/radicale",
       "privacy": {
@@ -91,7 +91,7 @@
     "seafile": {
       "appVersion": "13.0.28",
       "minimumMosVersion": "0.25.0",
-      "packageDigest": "sha256:d47cc5ecc699e8114bc0377c08cdfe53fc0d8657dcaa38160e95cd1890936d82",
+      "packageDigest": "sha256:f895f376e97f79e22bbd76a4721a2bf2fd37c5fedb89ce19324103493d00bcd6",
       "packageVersion": "0.5.2",
       "path": "apps/seafile",
       "privacy": {

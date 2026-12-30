@@ -312,6 +312,8 @@ class AppStorage {
         mountPath: mount ? target : null,
         name: claim?.name || null,
         notice: state === 'ready' ? claim?.notice || null : null,
+        // Still on the mount an older MOS made, because something held the drive when the update reopened it.
+        outdated: Boolean(mount && claim?.fileSystem && !isCurrentMount(claim.fileSystem, mount)),
         reason: drive.sameId ? SAME_ID_REASON : stateReason(state, claim) || drive.reason,
         removable: drive.removable,
         sizeBytes: drive.sizeBytes,

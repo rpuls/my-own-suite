@@ -214,7 +214,7 @@ function createServices({
     easyDoorBase: () => easyDoorBaseOf(addressService),
     mcpValues: (packageId, manifest) => appAssistants?.templateValues(packageId, { manifest }) || new Map(),
     oidcValues: (packageId, manifest) => oidcClients?.templateValues(packageId, { manifest }) || new Map(),
-    platformReapply: { platformRevision: readPlatformRevision() },
+    platformReapply: { platformRevision: readPlatformRevision(), updateState: () => updateAgent.summary() },
     store: setup.store,
     suiteAddress,
   });

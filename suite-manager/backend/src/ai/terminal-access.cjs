@@ -5,6 +5,7 @@ const { TERMINAL_AGENT_SOCKET, TERMINAL_COMMAND_TIMEOUT, TERMINAL_DURATIONS } = 
 const { requestAgent } = require('../agent-request.cjs');
 
 const ANSWER_MARGIN_MS = 15_000;
+const END_RETRY_MS = 10_000;
 
 class TerminalAccessError extends CodedError {
   constructor(code, message, statusCode = 400) {
@@ -43,6 +44,8 @@ class TerminalAccess {
     this.terminalAgent = terminalAgent;
     this.mirrored = null;
     this.expiryTimer = null;
+    this.endRetryTimer = null;
+    this.settling = null;
   }
 
   current() {
@@ -73,12 +76,17 @@ class TerminalAccess {
 
   // A grant for an assistant MOS no longer has is ended, since no row could offer to end it.
   async refresh() {
+    if (this.aiStore.hasTerminalEnds()) {
+      this.mirror(null);
+      await this.settleEnds();
+      return;
+    }
     let grant = null;
     try {
       grant = (await this.appAgent.request('GET', '/v1/terminal-access'))?.grant ?? null;
     } catch {}
     if (grant?.clientId && !this.aiStore.clientById(grant.clientId)) {
-      await this.end().catch(() => {});
+      await this.end(grant);
       return;
     }
     this.mirror(grant);
@@ -92,22 +100,42 @@ class TerminalAccess {
     if (!Object.hasOwn(TERMINAL_DURATIONS, duration)) throw new TerminalAccessError('TERMINAL_DURATION_INVALID', 'Choose how long the access lasts.');
     const held = this.current();
     if (held && held.clientId !== clientId) throw new TerminalAccessError('TERMINAL_HELD_BY_OTHER', `Another assistant has terminal access right now. End it there to give it to ${client.name}.`, 409);
+    // An End the host has not confirmed yet would otherwise stop this new grant when it lands.
+    await this.settleEnds();
+    if (this.aiStore.hasTerminalEnds()) throw new TerminalAccessError('TERMINAL_AGENT_UNAVAILABLE', 'The server is not answering right now. Try again in a minute.', 503);
     const expiresAt = new Date(this.now().getTime() + TERMINAL_DURATIONS[duration] * 1_000).toISOString();
     const answer = await this.appAgent.request('POST', '/v1/terminal-access/start', { clientId, expiresAt });
     this.mirror(answer.grant);
   }
 
-  // Mirrored as ended even when the agent did not answer: switching off must always look switched off.
-  async end() {
+  // Ended in MOS at once, so no assistant can run another command whatever the
+  // host answers. An End the host missed is kept and sent again until it confirms.
+  async end(grant = this.current()) {
+    this.mirror(null);
+    if (grant) this.aiStore.recordTerminalEnd(grant);
+    if (this.aiStore.hasTerminalEnds()) await this.settleEnds();
+    else await this.appAgent.request('POST', '/v1/terminal-access/stop', {}).catch(() => {});
+  }
+
+  settleEnds() {
+    this.settling ??= this.sendEnds().finally(() => { this.settling = null; });
+    return this.settling;
+  }
+
+  async sendEnds() {
+    clearTimeout(this.endRetryTimer);
+    if (!this.aiStore.hasTerminalEnds()) return;
     try {
       await this.appAgent.request('POST', '/v1/terminal-access/stop', {});
-    } finally {
-      this.mirror(null);
+      this.aiStore.clearTerminalEnds();
+    } catch {
+      this.endRetryTimer = setTimeout(() => void this.settleEnds(), END_RETRY_MS);
+      this.endRetryTimer.unref?.();
     }
   }
 
   async clientGone(clientId) {
-    if (this.current()?.clientId === clientId) await this.end().catch(() => {});
+    if (this.current()?.clientId === clientId) await this.end();
   }
 
   async run(client, { command, timeoutSeconds = TERMINAL_COMMAND_TIMEOUT.default }) {

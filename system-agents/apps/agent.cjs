@@ -51,15 +51,23 @@ const server = routeTable({
   'POST /v1/apps/update/promote': (body) => core.promotePackageUpdate(body),
   'POST /v1/apps/stop': (body) => core.stop(body),
   'POST /v1/apps/remove': (body) => core.remove(body),
+  'POST /v1/apps/reclaim-orphaned': (body) => core.reclaimOrphanedRuntime(body),
 }, {
   bodyLimit: 64 * 1024,
-  failure(error) {
+  failure(error, { body }) {
     const known = error instanceof AppRuntimeError || error instanceof AppApplyError || error instanceof StorageError || (error instanceof CodedError && Number.isInteger(error.statusCode));
+    // The details can quote a container's command line, so only the app, code, sentence and port reach
+    // the journal. A health check is a wait its caller repeats, so its misses are left out.
+    if (error instanceof AppApplyError && error.code !== 'APP_HEALTH_FAILED') {
+      const app = /^[a-z0-9][a-z0-9-]{0,63}$/u.test(String(body?.packageId)) ? ` ${body.packageId}` : '';
+      process.stdout.write(`[mos-app-agent] apply failed${app}: ${error.code}${Number.isInteger(error.port) ? ` port ${error.port}` : ''}: ${error.message}\n`);
+    }
     return {
       payload: {
         code: known ? error.code : 'APP_RUNTIME_APPLY_FAILED',
         details: Array.isArray(error.details) ? error.details : [],
         error: known ? error.message : 'The app runtime operation failed.',
+        ...(known && Number.isInteger(error.port) ? { port: error.port } : {}),
       },
       statusCode: known ? error.statusCode : 502,
     };

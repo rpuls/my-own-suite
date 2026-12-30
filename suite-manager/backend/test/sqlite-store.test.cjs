@@ -81,6 +81,7 @@ test('fresh state creates the SQLite schema and records every migration', async 
     'sessions',
     'sign_in_alert_state',
     'smtp_settings',
+    'terminal_access_ends',
   ]);
   assert.deepEqual(migrations, MIGRATIONS.map(({ name, version }) => ({ name, version })));
 });
@@ -331,6 +332,7 @@ test('an existing version-one database receives the named HTTPS migration', asyn
     'connection-values-derived',
     'app-sign-in-derived',
     'app-service-ports',
+    'terminal-access-ends',
   ]);
   upgraded.close();
 });
@@ -922,4 +924,9 @@ test('two apps that want one loopback port each hold a different one, kept until
   store.deleteAppInstance({ instanceId: 'first' });
   install('third');
   assert.deepEqual([...store.appServicePorts('third', new Map([['web', 18999]]), span)], [['web', 18999]]);
+
+  store.moveAppServicePort('third', 18999, span);
+  assert.deepEqual([...store.appServicePorts('third', new Map([['web', 18999]]), span)], [['web', 18002]]);
+  store.moveAppServicePort('third', 18500, span);
+  assert.deepEqual([...store.appServicePorts('third', new Map([['web', 18999]]), span)], [['web', 18002]]);
 });

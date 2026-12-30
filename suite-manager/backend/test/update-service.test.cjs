@@ -138,6 +138,19 @@ test('starting an update after a failed check refuses with the reason, not with 
   assert.equal(started, false);
 });
 
+test('an unfinished update can be finished while the check fails, because it is already on the machine', async () => {
+  let started = false;
+  const service = new UpdateService({
+    agent: {
+      startUpdate: async () => { started = true; return {}; },
+      status: async () => agentPayload({ checkFailure: { details: [], reason: REASON }, unfinished: true, updateAvailable: null }),
+    },
+  });
+
+  await service.start();
+  assert.equal(started, true);
+});
+
 function hostPayload(overrides = {}) {
   return {
     allowedOrigins: ['Ubuntu:noble-security'],
