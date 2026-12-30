@@ -10,6 +10,8 @@ Suite Manager shows these entries on its update screen, and `npm run release:che
 
 ## [Unreleased]
 
+## [0.25.0] - 2026-12-30
+
 ### Security
 
 - **Immich 3.4.3 closes a critical flaw that let an uploaded photo run code on your server.** Package 0.10.1 fixes a remote code execution in exiftool, which reads every photo and video you upload, along with fixes to integrity report downloads, the slideshow controls and the camera filter. Going back to 3.4.1 after the update means restoring a backup.
