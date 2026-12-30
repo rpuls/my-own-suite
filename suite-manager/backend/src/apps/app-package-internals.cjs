@@ -16,6 +16,8 @@ const { CodedError } = require('../../../../shared/coded-error.cjs');
 const {
   SUPPORTED_ARCHITECTURES,
   effectiveRouteHost,
+  folderAccess,
+  packageIconUrl,
   reviewOutbound,
   stableJson,
 } = require('./package-contracts.cjs');
@@ -69,9 +71,8 @@ function fingerprintFor(value) {
   return digestFor(String(value));
 }
 
-function loopbackPortFor(manifestOrPackageId, serviceId = null) {
-  const packageId = typeof manifestOrPackageId === 'string' ? manifestOrPackageId : manifestOrPackageId.id;
-  const digest = crypto.createHash('sha256').update(`${packageId}:${serviceId || packageId}`).digest();
+function hashedLoopbackPort(packageId, serviceId) {
+  const digest = crypto.createHash('sha256').update(`${packageId}:${serviceId}`).digest();
   return APP_LOOPBACK_PORT_BASE + digest.readUInt16BE(0) % APP_LOOPBACK_PORT_SPAN;
 }
 
@@ -79,6 +80,29 @@ function serviceForHealth(manifest) {
   const parsed = new URL(manifest.health.url);
   const serviceIds = new Set(Object.keys(manifest.resources.services || {}));
   return serviceIds.has(parsed.hostname) ? parsed.hostname : manifest.routes[0]?.service;
+}
+
+// Suite Manager calls an app's MCP server itself, so that service is published
+// on loopback even when no route reaches it.
+function serviceSuiteManagerCalls(manifest) {
+  const mcp = Object.values(isRecord(manifest.exports) ? manifest.exports : {}).find((entry) => entry?.type === 'mcp-server');
+  return typeof mcp?.service === 'string' ? mcp.service : null;
+}
+
+// Only services the host reaches get a port: Caddy for a route, the health probe,
+// and Suite Manager for an MCP server. This is the port each would like; the store
+// hands out the ports actually held, so services across apps never share one.
+function preferredLoopbackPorts(manifest, packageId = manifest.id) {
+  const reached = new Set([...manifest.routes.map((route) => route.service), serviceForHealth(manifest), serviceSuiteManagerCalls(manifest)]);
+  const ports = new Map();
+  const taken = new Set();
+  for (const serviceId of Object.keys(manifest.resources.services).filter((id) => reached.has(id)).sort()) {
+    let port = hashedLoopbackPort(packageId, serviceId);
+    while (taken.has(port)) port = APP_LOOPBACK_PORT_BASE + (port - APP_LOOPBACK_PORT_BASE + 1) % APP_LOOPBACK_PORT_SPAN;
+    taken.add(port);
+    ports.set(serviceId, port);
+  }
+  return ports;
 }
 
 function healthTargetFor(manifest, port) {
@@ -118,6 +142,15 @@ function generateValue(field) {
   return value.toString('base64url');
 }
 
+// An owner key is made in the browser, so the owner sees it before it is used.
+// MOS still holds it to the strength the package declared.
+function ownerKeyValid(field, value) {
+  if (field.ownerKey !== true || !isRecord(field.generated) || typeof value !== 'string') return false;
+  const { bytes, encoding } = field.generated;
+  if (encoding === 'hex') return new RegExp(`^[0-9a-f]{${bytes * 2}}$`, 'u').test(value);
+  return new RegExp(`^[A-Za-z0-9_-]{${Math.ceil((bytes * 4) / 3)}}$`, 'u').test(value);
+}
+
 function configValueMap(configRows, { includeSecrets = false } = {}) {
   const map = new Map();
   for (const row of configRows || []) {
@@ -132,11 +165,11 @@ function configValueMap(configRows, { includeSecrets = false } = {}) {
   return map;
 }
 
-// `ownerEnv` is a projection-only namespace: MOS writes ${ownerEnv.NAME} into
-// stored projections and resolves it here at materialize time, exactly as
-// integration env does with ${config.*}/${secret.*}. It is deliberately absent
-// from KNOWN_NAMESPACES in manifest-semantics.cjs, so an authored manifest that
-// references it still fails validation — package authors must never see it.
+// `ownerEnv` and `integration` are projection-only namespaces: MOS writes
+// ${ownerEnv.NAME} and ${integration.key} into rendered projections and resolves
+// them here at materialize time. Both are deliberately absent from
+// KNOWN_NAMESPACES in manifest-semantics.cjs, so an authored manifest that
+// references either still fails validation — package authors must never see them.
 //
 // Resolved last, and in a single pass over the original string, so an owner's
 // value is inserted as literal text and can never be re-read as a template.
@@ -147,18 +180,19 @@ function configValueMap(configRows, { includeSecrets = false } = {}) {
 // materialized runtime handed to the agent. An unconfigured relay (null map)
 // leaves the reference untouched, exactly as an unset owner-env name does.
 // `ai` is the AI service the owner chose for this app, resolved the same way.
-function resolveConfigTemplate(value, configRows, { ai = null, app = {}, includeSecrets = false, ownerEnv = null, smtp = null } = {}) {
+// `integration` holds what the app's connections hand it, read from each provider
+// as it is now, so a provider that is gone simply hands nothing.
+const TEMPLATE_REFERENCE = /\$\{(ai|app|config|integration|mcp|oidc|ownerEnv|secret|smtp)\.([A-Za-z_][A-Za-z0-9_]*)\}/gu;
+
+function resolveConfigTemplate(value, configRows, { ai = null, app = {}, includeSecrets = false, integration = null, mcp = null, oidc = null, ownerEnv = null, smtp = null } = {}) {
   if (typeof value !== 'string') return value;
   const values = configValueMap(configRows, { includeSecrets });
-  return value
-    .replace(/\$\{app\.publicUrl\}/gu, () => (typeof app.publicUrl === 'string' ? app.publicUrl : '${app.publicUrl}'))
-    .replace(/\$\{app\.host\}/gu, () => (typeof app.host === 'string' ? app.host : '${app.host}'))
-    .replace(/\$\{app\.scheme\}/gu, () => (typeof app.scheme === 'string' ? app.scheme : '${app.scheme}'))
-    .replace(/\$\{config\.([a-z][A-Za-z0-9]*)\}/gu, (match, key) => (values.has(key) ? String(values.get(key)) : match))
-    .replace(/\$\{secret\.([a-z][A-Za-z0-9]*)\}/gu, (match, key) => (values.has(key) ? String(values.get(key)) : match))
-    .replace(/\$\{smtp\.([a-z][A-Za-z0-9]*)\}/gu, (match, key) => (smtp?.has(key) ? String(smtp.get(key)) : match))
-    .replace(/\$\{ai\.([a-z][A-Za-z0-9]*)\}/gu, (match, key) => (ai?.has(key) ? String(ai.get(key)) : match))
-    .replace(/\$\{ownerEnv\.([A-Za-z_][A-Za-z0-9_]*)\}/gu, (match, name) => (ownerEnv?.has(name) ? String(ownerEnv.get(name)) : match));
+  const appValues = new Map(Object.entries(app).filter(([, field]) => typeof field === 'string'));
+  // The store-time render keeps a value that itself reads like a template as its
+  // reference, so the materialize render inserts it verbatim instead of re-reading it.
+  const config = new Map([...values].filter(([, field]) => includeSecrets || !String(field).includes('${')));
+  const namespaces = { ai, app: appValues, config, integration, mcp, oidc, ownerEnv, secret: values, smtp };
+  return value.replace(TEMPLATE_REFERENCE, (match, namespace, key) => (namespaces[namespace]?.has(key) ? String(namespaces[namespace].get(key)) : match));
 }
 
 // When a relay is present but unconfigured, an env var that references ${smtp.*}
@@ -171,19 +205,27 @@ function resolveConfigTemplate(value, configRows, { ai = null, app = {}, include
 //
 // ${ai.*} follows the same rule one value at a time: a variable that reads an AI
 // value MOS does not have is left out, so an app with no service, or a service
-// with no key or search model, sees those variables unset.
-// A materialized variable that reads a secret MOS does not hold is left out, never shipped as literal text.
+// with no key or search model, sees those variables unset. ${oidc.*} likewise:
+// an app the owner has not let sign them in with MOS sees none of them, and
+// ${mcp.*} the same for an app that cannot reach the suite's tools, and
+// ${integration.*} for a connection whose provider cannot hand its values over.
+// A materialized variable that reads a setup value MOS does not hold, an optional
+// field left empty or a missing secret, is left out, never shipped as literal text.
 function renderEnvironment(environment, configRows, options = {}) {
-  const { ai = null, includeSecrets = false, smtp = null } = options;
+  const { ai = null, includeSecrets = false, integration = null, mcp = null, oidc = null, smtp = null } = options;
   const relayUnconfigured = smtp instanceof Map && smtp.get('configured') !== 'true';
-  const missingAiValue = (value) => ai instanceof Map
-    && [...String(value).matchAll(/\$\{ai\.([a-z][A-Za-z0-9]*)\}/gu)].some(([, key]) => !ai.get(key));
+  const missingValue = (namespace, values) => (value) => values instanceof Map
+    && [...String(value).matchAll(new RegExp(`\\$\\{${namespace}\\.([a-z][A-Za-z0-9]*)\\}`, 'gu'))].some(([, key]) => !values.get(key));
+  const missingAiValue = missingValue('ai', ai);
+  const missingOidcValue = missingValue('oidc', oidc);
+  const missingMcpValue = missingValue('mcp', mcp);
+  const missingIntegrationValue = missingValue('integration', integration);
   const heldKeys = new Set((configRows || []).map((row) => row.key));
-  const missingSecret = (value) => includeSecrets
-    && [...String(value).matchAll(/\$\{secret\.([a-z][A-Za-z0-9]*)\}/gu)].some(([, key]) => !heldKeys.has(key));
+  const missingSetupValue = (value) => includeSecrets
+    && [...String(value).matchAll(/\$\{(?:config|secret)\.([a-z][A-Za-z0-9]*)\}/gu)].some(([, key]) => !heldKeys.has(key));
   return Object.fromEntries(
     Object.entries(environment || {})
-      .filter(([, value]) => !(relayUnconfigured && /\$\{smtp\./u.test(String(value))) && !missingAiValue(value) && !missingSecret(value))
+      .filter(([, value]) => !(relayUnconfigured && /\$\{smtp\./u.test(String(value))) && !missingAiValue(value) && !missingOidcValue(value) && !missingMcpValue(value) && !missingIntegrationValue(value) && !missingSetupValue(value))
       .map(([key, value]) => [key, resolveConfigTemplate(value, configRows, options)]),
   );
 }
@@ -197,11 +239,14 @@ function resolveTemplatesDeep(value, configRows, options = {}) {
   return value;
 }
 
+// A folder's own service, or one of its additionalMounts, gets it at that mount's path.
 function serviceFolders(manifest, serviceId, placed) {
   const driveByName = new Map(placed.map((folder) => [folder.name, folder.driveId]));
   const folders = (Array.isArray(manifest.storage?.folders) ? manifest.storage.folders : [])
-    .filter((folder) => folder.service === serviceId && driveByName.has(folder.name))
-    .map((folder) => ({ drive: driveByName.get(folder.name), name: folder.name, path: folder.path }));
+    .filter((folder) => driveByName.has(folder.name))
+    .flatMap((folder) => [folder, ...(Array.isArray(folder.additionalMounts) ? folder.additionalMounts : [])]
+      .filter((mount) => mount.service === serviceId)
+      .map((mount) => ({ access: folderAccess(mount), drive: driveByName.get(folder.name), name: folder.name, path: mount.path })));
   return folders.length ? { folders } : {};
 }
 
@@ -212,27 +257,16 @@ function serviceFolders(manifest, serviceId, placed) {
 // that ship the same manifest id from different sources stay isolated.
 // `folders` are the instance's placed folders ({ name, driveId }); a folder the
 // manifest declares but the owner gave no drive is simply not mounted.
-// Suite Manager calls an app's MCP server itself, so that service is published
-// on loopback even when no route reaches it.
-function serviceSuiteManagerCalls(manifest) {
-  const routed = new Set(manifest.routes.map((route) => route.service));
-  const mcp = Object.values(isRecord(manifest.exports) ? manifest.exports : {}).find((entry) => entry?.type === 'mcp-server');
-  return typeof mcp?.service === 'string' && !routed.has(mcp.service) ? mcp.service : null;
-}
-
-function renderDryRunProjections(manifest, configRows = [], { folders = [], packageId = manifest.id } = {}) {
-  const calledService = serviceSuiteManagerCalls(manifest);
+function renderDryRunProjections(manifest, configRows = [], { folders = [], packageId = manifest.id, ports: servicePorts = preferredLoopbackPorts(manifest, packageId) } = {}) {
   const services = Object.entries(manifest.resources.services).map(([id, service]) => ({
     build: { context: `apps/${packageId}`, dockerfile: service.dockerfile },
     environment: renderEnvironment(service.env, configRows),
     id,
     internalPort: service.internalPort,
-    loopbackPort: loopbackPortFor(packageId, id),
-    ...(id === calledService ? { loopback: true } : {}),
+    ...(servicePorts.has(id) ? { loopbackPort: servicePorts.get(id) } : {}),
     volumes: service.volumes || [],
     ...serviceFolders(manifest, id, folders),
   }));
-  const servicePorts = new Map(services.map((service) => [service.id, service.loopbackPort]));
   const healthService = serviceForHealth(manifest);
   const volumes = [...new Set(services.flatMap((service) => service.volumes.map((volume) => volume.split(':')[0])))].sort();
   const projections = [
@@ -336,7 +370,6 @@ function publicInstance(instance, projections = [], configRows = [], envRows = [
     lastFailure: instance.lastFailure || null,
     projections: projections.map((projection) => ({
       appliedDigest: projection.appliedDigest,
-      content: projection.content,
       digest: projection.digest,
       kind: projection.kind,
       status: projection.status,
@@ -428,14 +461,18 @@ function createConfigRows({ input = {}, instanceId, manifest, secretDir }) {
   try {
     for (const field of setupFields(manifest)) {
       const hasUserValue = Object.hasOwn(supplied, field.id) && supplied[field.id] !== undefined && supplied[field.id] !== null && supplied[field.id] !== '';
-      const generated = generateValue(field);
+      // An owner key exists only once the owner makes one: an unused key is a way in nobody needs.
+      const generated = field.ownerKey === true ? undefined : generateValue(field);
       // ${owner.*} defaults resolve in the setup form, which knows the owner
       // profile. A caller that skips the form must supply the value itself —
       // storing the unresolved reference would ship it into a container as
       // literal text.
       const fallbackDefault = typeof field.default === 'string' && /\$\{owner\./u.test(field.default) ? undefined : field.default;
       const value = hasUserValue ? supplied[field.id] : generated ?? fallbackDefault;
-      if ((value === undefined || value === null || value === '') && field.required === true) {
+      if (hasUserValue && field.ownerKey === true && !ownerKeyValid(field, supplied[field.id])) {
+        throw new AppPackageServiceError('APP_SETUP_INVALID', `${field.label || field.id} is not a key MOS made.`, 400);
+      }
+      if ((value === undefined || value === null || value === '') && field.required === true && field.ownerKey !== true) {
         throw new AppPackageServiceError('APP_SETUP_REQUIRED', `${field.label || field.id} is required.`, 400);
       }
       if (value === undefined || value === null || value === '') continue;
@@ -448,7 +485,7 @@ function createConfigRows({ input = {}, instanceId, manifest, secretDir }) {
           redactedLabel: field.redactedLabel || field.label || 'Secret value',
           secret: true,
           secretRef: writeSecretFile(secretDir, instanceId, field.id, rawValue),
-          source: generated !== undefined && !hasUserValue ? 'generated' : 'user',
+          source: field.ownerKey === true || (generated !== undefined && !hasUserValue) ? 'generated' : 'user',
         });
       } else {
         rows.push({
@@ -489,7 +526,9 @@ function ownerEnvValueMap(envRows, service) {
   return map;
 }
 
-function materializeRuntimeCompose(compose, configRows, envRows = [], { ai = null, smtp = null } = {}) {
+// hostAliases are the suite's own names, which the agent points at the host. They
+// are derived here on every apply and never part of the stored projection.
+function materializeRuntimeCompose(compose, configRows, envRows = [], { ai = null, hostAliases = [], integration = null, mcp = null, oidc = null, smtp = null } = {}) {
   return {
     ...compose,
     services: compose.services.map((service) => ({
@@ -497,9 +536,13 @@ function materializeRuntimeCompose(compose, configRows, envRows = [], { ai = nul
       environment: renderEnvironment(service.environment, configRows, {
         includeSecrets: true,
         ai,
+        integration,
+        mcp,
+        oidc,
         ownerEnv: ownerEnvValueMap(envRows, service.id),
         smtp,
       }),
+      ...(hostAliases.length > 0 ? { hostAliases } : {}),
     })),
   };
 }
@@ -544,7 +587,19 @@ function appRouteForHomepage(projections) {
   return route;
 }
 
-function linkEntryForHomepage(instance, projections, requestContext = {}) {
+// The name a tile carried before tiles showed the package's own icon.
+function bareTileIcon(instance, homepage) {
+  return homepage.icon || instance.packageId;
+}
+
+// The package's own icon, served from the installed snapshot by Suite Manager.
+function tileIcon(instance, manifest, homepage) {
+  return typeof manifest?.icon === 'string' && manifest.icon.trim()
+    ? packageIconUrl(instance.packageId)
+    : bareTileIcon(instance, homepage);
+}
+
+function linkEntryForHomepage(instance, projections, manifest, requestContext = {}) {
   const homepage = projections.find((projection) => projection.kind === 'homepage')?.content;
   const route = appRouteForHomepage(projections);
   const baseHost = String(requestContext.baseHost || '').trim().toLowerCase();
@@ -557,14 +612,14 @@ function linkEntryForHomepage(instance, projections, requestContext = {}) {
   return {
     description: homepage.description || instance.displayNameSnapshot,
     group: homepage.group || instance.categorySnapshot,
-    icon: homepage.icon || instance.packageId,
+    icon: tileIcon(instance, manifest, homepage),
     name: homepage.name || instance.displayNameSnapshot,
     url: `${scheme}://${route.host}.${baseHost}/`,
   };
 }
 
-function homepageEntryForHomepage(instance, projections, configRows, requestContext = {}) {
-  const base = linkEntryForHomepage(instance, projections, requestContext);
+function homepageEntryForHomepage(instance, projections, manifest, configRows, requestContext = {}) {
+  const base = linkEntryForHomepage(instance, projections, manifest, requestContext);
   const homepage = projections.find((projection) => projection.kind === 'homepage')?.content;
   if (!isRecord(homepage?.widget)) return base;
   return {
@@ -632,9 +687,10 @@ function networkConnectRequest(consumer, provider) {
   };
 }
 
-function integrationConfigKey(slotId, envKey) {
+// The ${integration.*} key one connected slot hands one variable under.
+function integrationValueKey(slotId, envKey) {
   const pascal = String(envKey).toLowerCase().replace(/_([a-z0-9])/gu, (_match, letter) => letter.toUpperCase());
-  return `integration${slotId.slice(0, 1).toUpperCase()}${slotId.slice(1)}${pascal.slice(0, 1).toUpperCase()}${pascal.slice(1)}`;
+  return `${slotId}${pascal.slice(0, 1).toUpperCase()}${pascal.slice(1)}`;
 }
 
 function templateSecretRef(value) {
@@ -702,45 +758,33 @@ function cloneProjectionWithServiceEnv(projections, targetService, values) {
 }
 
 // The integration env an instance's compose must carry is a pure function of
-// its manifest, its config rows, and its integration relationships — never a
-// patch left behind in stored projections. Values stay `${config.*}` and
-// `${secret.*}` references (the config rows hold the resolved values), so the
-// rendered projection is reproducible and secret-free. A relationship whose
-// slot the manifest no longer declares contributes nothing, which is how an
-// update that drops a slot sheds its env without special-casing.
-function integrationEnvPatches(manifest, configRows, integrations, instanceId) {
+// its manifest and its connections. Values stay `${integration.*}` references,
+// resolved from the provider only at materialize time, so nothing the provider
+// owns is ever copied into the consumer's records. A relationship whose slot
+// the manifest no longer declares contributes nothing, which is how an update
+// that drops a slot sheds its env without special-casing.
+function integrationEnvPatches(manifest, integrations, instanceId) {
   const patches = [];
   for (const relationship of integrations || []) {
     if (relationship.consumerInstanceId !== instanceId || relationship.status === 'removed') continue;
     const [slotId, slot] = integrationSlots(manifest).find(([id]) => id === relationship.consumerIntegrationSlot) || [];
     const target = slot?.apply?.kind === 'service-env' ? manifest.configTargets?.[slot.apply.target] : null;
     if (!target || target.kind !== 'service-env') continue;
-    const values = {};
-    for (const envKey of Object.keys(slot.apply.values || {})) {
-      const configKey = integrationConfigKey(slotId, envKey);
-      const row = configRows.find((item) => item.key === configKey);
-      if (!row) continue;
-      values[envKey] = row.secretRef ? `\${secret.${configKey}}` : `\${config.${configKey}}`;
-    }
+    const values = Object.fromEntries(Object.keys(slot.apply.values || {}).map((envKey) => [envKey, `\${integration.${integrationValueKey(slotId, envKey)}}`]));
     if (Object.keys(values).length) patches.push({ service: target.service, values });
   }
   return patches;
 }
 
-// The one way an instance's projections are produced. Everything that persists
-// projections for an instance with integration relationships must render
-// through here, so that stored projections are always reproducible from their
-// inputs and an update rendered from the candidate manifest cannot lose the
-// integration env a connect once carried.
 // Every environment variable name on a service that MOS itself decides: the
 // keys the manifest declares, plus the keys a connected integration contributes
 // to that service for this instance. Computed rather than listed, so a package
 // that adds a variable, or an integration that is connected later, narrows the
 // owner's key space without anyone remembering to update a table.
-function managedEnvNames(manifest, configRows, integrations, instanceId, service) {
+function managedEnvNames(manifest, integrations, instanceId, service) {
   const declared = manifest.resources?.services?.[service]?.env;
   const names = new Set(Object.keys(isRecord(declared) ? declared : {}));
-  for (const patch of integrationEnvPatches(manifest, configRows, integrations, instanceId)) {
+  for (const patch of integrationEnvPatches(manifest, integrations, instanceId)) {
     if (patch.service !== service) continue;
     for (const key of Object.keys(patch.values)) names.add(key);
   }
@@ -754,11 +798,11 @@ function managedEnvNames(manifest, configRows, integrations, instanceId, service
 // refuses them with a message naming the key, and this makes it structurally
 // impossible for a stale owner row to shadow a manifest or integration value if
 // the managed set later grows over it.
-function ownerEnvPatches(manifest, configRows, integrations, instanceId, envRows) {
+function ownerEnvPatches(manifest, integrations, instanceId, envRows) {
   const services = new Map();
   for (const row of envRows || []) {
     if (!manifest.resources?.services?.[row.service]) continue;
-    if (managedEnvNames(manifest, configRows, integrations, instanceId, row.service).has(row.name)) continue;
+    if (managedEnvNames(manifest, integrations, instanceId, row.service).has(row.name)) continue;
     const values = services.get(row.service) || {};
     values[row.name] = `\${ownerEnv.${row.name}}`;
     services.set(row.service, values);
@@ -766,18 +810,34 @@ function ownerEnvPatches(manifest, configRows, integrations, instanceId, envRows
   return [...services].map(([service, values]) => ({ service, values }));
 }
 
-function renderInstanceProjections(manifest, configRows = [], { folders = [], instanceId, integrations = [], ownerEnv = [], packageId = manifest.id } = {}) {
-  let projections = renderDryRunProjections(manifest, configRows, { folders, packageId });
+// The one way an instance's projections are produced, on every use and never
+// stored: a connect's integration env or an owner's variable is part of the
+// render because its row exists, not because anything patched a stored copy.
+function renderInstanceProjections(manifest, configRows = [], { folders = [], instanceId, integrations = [], ownerEnv = [], packageId = manifest.id, ports } = {}) {
+  let projections = renderDryRunProjections(manifest, configRows, { folders, packageId, ports });
   // Owner env first, integration env second: a later patch wins the key, so
   // this ordering is the second half of the guarantee that a MOS-managed name
   // is never overridden by an owner-set one.
-  for (const patch of ownerEnvPatches(manifest, configRows, integrations, instanceId, ownerEnv)) {
+  for (const patch of ownerEnvPatches(manifest, integrations, instanceId, ownerEnv)) {
     projections = cloneProjectionWithServiceEnv(projections, patch.service, patch.values);
   }
-  for (const patch of integrationEnvPatches(manifest, configRows, integrations, instanceId)) {
+  for (const patch of integrationEnvPatches(manifest, integrations, instanceId)) {
     projections = cloneProjectionWithServiceEnv(projections, patch.service, patch.values);
   }
   return projections;
+}
+
+// A rendered projection with what the host was last told about it. Only an
+// applied digest equal to the rendered one counts as applied, except for one an
+// earlier platform applied: its containers run, and the platform re-apply brings it over.
+function withAppliedIdentity(projection, applied, fallbackUpdatedAt, platformRevision = null) {
+  const current = applied?.digest === projection.digest || Boolean(applied?.digest && applied.platformRevision !== platformRevision);
+  return {
+    ...projection,
+    appliedDigest: current ? projection.digest : null,
+    status: current ? applied.status : 'rendered',
+    updatedAt: applied?.updatedAt ?? fallbackUpdatedAt,
+  };
 }
 
 function runtimeConnectionState(app) {
@@ -807,24 +867,28 @@ module.exports = {
   fingerprintFor,
   healthHostFor,
   healthTargetFor,
+  bareTileIcon,
   homepageEntryForHomepage,
+  tileIcon,
   homepageProjectionApplied,
   hostArchitectureOf,
-  integrationConfigKey,
+  integrationValueKey,
   integrationSlots,
   isRecord,
-  loopbackPortFor,
+  preferredLoopbackPorts,
   managedEnvNames,
   materializeRuntimeCaddy,
   materializeRuntimeCompose,
   networkConnectRequest,
   ownerEnvSecretKey,
+  ownerKeyValid,
   privacyReviewPresentation,
   publicInstance,
   readSecretValue,
   redactionSecretsFor,
   renderDryRunProjections,
   renderInstanceProjections,
+  withAppliedIdentity,
   requestContextForPackage,
   resolveCapabilityValue,
   resolveConfigTemplate,

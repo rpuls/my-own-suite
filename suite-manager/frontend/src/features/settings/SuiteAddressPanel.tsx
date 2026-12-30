@@ -1,4 +1,4 @@
-import { Notice, Panel, PanelBody, PanelHead } from '../../components/ui';
+import { Notice, Panel, PanelBody, PanelHead, Spinner } from '../../components/ui';
 import { HomeServerAddress } from './address/HomeServerAddress';
 import { useSuiteAddress } from './address/model';
 import { PublicServerAddress } from './address/PublicServerAddress';
@@ -16,8 +16,8 @@ export function SuiteAddressPanel() {
       <PanelHead heading="h3" title="Suite address"><p>Where every app and your Homepage are published.</p></PanelHead>
       <PanelBody>
         {loadError ? <Notice title="The suite address could not be loaded" variant="error"><p>{loadError}</p></Notice> : null}
-        <ContactNotices contact={contact} movingTo={null} />
-        {contact === 'ok' && !loadError ? <p className="suite-meta">Loading the suite address...</p> : null}
+        <ContactNotices status={null} suite={suite} />
+        {contact === 'ok' && !loadError ? <p className="suite-meta suite-storage-flow-working"><Spinner />Loading the suite address…</p> : null}
       </PanelBody>
     </Panel>;
   }

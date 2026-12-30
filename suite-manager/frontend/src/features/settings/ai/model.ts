@@ -3,7 +3,7 @@ import { jsonResponse } from '../../../lib/api';
 
 export type AiLevel = 'act' | 'off' | 'see';
 export type AiException = 'allow' | 'block';
-export type AiRoute = 'direct' | 'public' | 'tunnel';
+export type AiRoute = 'app' | 'direct' | 'public' | 'tunnel';
 export type OfferedKind = 'add' | 'change' | 'read';
 
 export type AiTool = {
@@ -27,6 +27,8 @@ export type AiSource = {
 };
 
 export type AiClient = {
+  // For an installed app that is an assistant: the app it is, named and pictured as that app.
+  appPackageId?: string | null;
   createdAt: string;
   defaultLevel: AiLevel;
   enabled: boolean;
@@ -44,14 +46,18 @@ export type AiClient = {
 export type TunnelState = 'connected' | 'off' | 'refused' | 'starting';
 export type AiTunnel = { clientId: string; state: TunnelState; tunnelId: string };
 
+export type TerminalDuration = '1h' | '24h' | '7d';
+export type AiTerminal = { durations: TerminalDuration[]; grant: { clientId: string; expiresAt: string } | null };
+
 export type AiStatus = {
   clients: AiClient[];
   mcpUrl: string | null;
   sources: AiSource[];
+  terminal: AiTerminal | null;
   tunnel: AiTunnel | null;
 };
 
-export type IssuedToken = { client?: AiClient; status: AiStatus; token: string };
+export type IssuedToken = { client?: AiClient; status: AiStatus; token: string | null };
 
 export type AiOutcome = 'failed' | 'limit-reached' | 'needs-review' | 'never-offered' | 'not-allowed' | 'not-running' | 'ok' | 'too-large' | 'tool-error';
 

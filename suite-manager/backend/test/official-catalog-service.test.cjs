@@ -687,12 +687,27 @@ test('a ref that cannot be resolved refuses the fetch instead of guessing a bran
   assert.equal(service.catalog(), null);
 });
 
-test('a stable server is held to a package minimum MOS version, a server on a branch is not', () => {
-  const service = catalogService({ platformVersion: '0.22.0', stateDir: tempDir() });
-  assert.equal(service.meetsMinimumMos('0.23.0'), false, 'before any catalog is read');
-  service.cache = { ref: 'main' };
+test('a stable server is held to a package minimum MOS version, a server on a branch is not', async () => {
+  let ref = null;
+  const service = catalogService({ platformVersion: '0.22.0', resolveCatalogRef: async () => ref, stateDir: tempDir() });
+  assert.equal(service.meetsMinimumMos('0.23.0'), false, 'an unknown track is held to the release rule');
+  ref = 'main';
+  await service.resolveTrack();
   assert.equal(service.meetsMinimumMos('0.23.0'), false);
   assert.equal(service.meetsMinimumMos('0.22.0'), true);
-  service.cache = { ref: 'staging' };
+  ref = 'staging';
+  await service.resolveTrack();
+  assert.equal(service.meetsMinimumMos('0.23.0'), true);
+});
+
+test('a branch server with no catalog yet, or a failed download, still knows its track', async () => {
+  const service = catalogService({
+    fetchImpl: async () => { throw new Error('offline'); },
+    platformVersion: '0.22.0',
+    resolveCatalogRef: async () => 'staging',
+    stateDir: tempDir(),
+  });
+  await assert.rejects(() => service.refresh());
+  assert.equal(service.catalog(), null);
   assert.equal(service.meetsMinimumMos('0.23.0'), true);
 });

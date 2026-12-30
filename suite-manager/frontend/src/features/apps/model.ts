@@ -1,12 +1,12 @@
 import type { AdvancedFact } from '../../components/ui';
 import { appSourceLabel, fetchTime, sourceCheckedLabel, sourceFetchSummary } from '../../lib/app-sources';
 import type { AppSource } from '../../lib/app-sources';
-import type { AppJob, AppPackageSummary, CatalogStatus, ExternalCard, InstallStep, ServiceRequires, UpdateComparison, UpdateStep } from './types';
+import type { AppJob, AppPackageSummary, CatalogStatus, ExternalCard, InstallStep, ServiceRequires, StartWait, UpdateComparison, UpdateStep } from './types';
 
 const UPDATE_STEPS: UpdateStep[] = [
   { detail: 'Making sure both versions are still the ones you reviewed.', id: 'check', label: 'Checking the update', status: 'pending' },
   { detail: 'Building the new version on your server. This is the long part.', id: 'build', label: 'Building the new version', status: 'pending' },
-  { detail: 'Starting the new version in place of the current one and checking it works. The app is briefly unavailable.', id: 'switch', label: 'Switching over', status: 'pending' },
+  { detail: 'Starting the new version in place of the current one and checking it works. The app is briefly unavailable.', id: 'switch', label: 'Switching over', reason: 'apps', status: 'pending' },
   { detail: 'Recording the new version.', id: 'finish', label: 'Finishing', status: 'pending' },
 ];
 
@@ -14,7 +14,6 @@ export function updateJobSteps(job: AppJob<UpdateStep> | null | undefined): Upda
   return job ? job.steps.map((step) => ({ ...UPDATE_STEPS.find((template) => template.id === step.id)!, seconds: step.seconds, status: step.status })) : [];
 }
 
-const INSTALL_STEP_MIN_MS = 1000;
 
 const CATEGORY_LABELS: Record<string, string> = {
   files: 'Files',
@@ -90,18 +89,22 @@ function healthFailed(app: AppPackageSummary) {
 // agent's own message says what broke and stays in the panel below with the
 // code; this is the half a person who did not build MOS can act on.
 const FAILURE_COPY: Record<string, { detail: string; title: string }> = {
-  APP_AGENT_TIMEOUT: { detail: 'Heavy apps can need around ten minutes the first time they start, so try again before assuming it is broken.', title: 'This app took too long to start' },
+  APP_AGENT_TIMEOUT: { detail: 'The part of MOS that starts apps stopped answering. Restarting the server usually clears this.', title: 'MOS lost touch with its own app service' },
   APP_AGENT_UNAVAILABLE: { detail: 'The part of MOS that starts apps is not responding. Restarting the server usually clears this.', title: 'MOS could not reach its own app service' },
   APP_BUILD_FAILED: { detail: 'This is most often the server running out of disk space, or a download that failed part way.', title: 'This app could not be prepared' },
   APP_CADDY_RELOAD_FAILED: { detail: 'The app itself is running, and other apps are unaffected. Trying again usually publishes the address.', title: 'This app is running but has no web address' },
   APP_CADDY_VALIDATION_FAILED: { detail: 'The address came out wrong, so MOS left it unpublished rather than risk the addresses that already work.', title: 'This app is running but has no web address' },
+  APP_CERTIFICATE_PENDING: { detail: 'The app itself is running. Its address opens as soon as its certificate arrives; MOS keeps asking for it.', title: 'This app is running but waits for its certificate' },
   APP_HEALTH_FAILED: { detail: 'It started but never reported itself ready, which usually means it needs more memory than this server has free.', title: 'This app started but never became ready' },
   APP_NETWORK_CONNECT_FAILED: { detail: 'This app could not be connected to the app it depends on. Check that the other app is running.', title: 'This app could not reach the app it depends on' },
   APP_PACKAGE_SNAPSHOT_FAILED: { detail: 'The app package could not be saved to disk. Check that the server has free space.', title: 'This app could not be saved to disk' },
   APP_ROUTE_WRITE_FAILED: { detail: 'The app itself is running. Trying again usually publishes the address.', title: 'This app is running but has no web address' },
   APP_RUNTIME_REMOVE_FAILED: { detail: 'Parts of it may still be on the server. Removing it again is safe.', title: 'This app was not fully removed' },
   APP_RUNTIME_STOP_FAILED: { detail: 'It may still be running. Stopping it again is safe.', title: 'This app did not stop cleanly' },
+  APP_PORT_TAKEN: { detail: 'Another program on this server uses the port MOS gave it. MOS has picked a free one, so trying again works.', title: 'This app did not start' },
   APP_RUN_FAILED: { detail: 'It was prepared successfully but would not start.', title: 'This app did not start' },
+  APP_START_CANCELLED: { detail: 'Nothing of it runs now, and its data and folders are kept. Finish the install to try again, or uninstall it.', title: 'You stopped this install' },
+  APP_STORAGE_UNAVAILABLE: { detail: 'Its data is safe. Check that the drive it keeps its files on is plugged in, then start it again.', title: 'This app cannot reach its drive' },
   APP_VOLUME_STALE: { detail: 'Data from an earlier installation is still on the server. Restore it or remove it before installing again.', title: 'This app has data from a previous install' },
 };
 
@@ -222,9 +225,20 @@ export function statusFor(app: AppPackageSummary, { paused = false } = {}) {
   if (app.instance?.awaitingAccount) return { className: 'is-attention', label: 'Choose your sign-in', tone: 'warning' };
   if (runtimeApplied(app) && paused) return { className: 'is-progress', label: 'Paused', tone: 'info' };
   if (runtimeApplied(app) && app.containersDown) return { className: 'is-attention', label: 'Not running', tone: 'error' };
+  if (runtimeApplied(app) && app.starting) return { className: 'is-progress', label: awaitsCertificate(app) ? 'Waiting for certificate' : 'Starting', tone: 'info' };
   if (runtimeApplied(app)) return { className: 'is-ready', label: 'Running', tone: 'success' };
   if (installIncomplete(app)) return { className: 'is-attention', label: 'Install incomplete', tone: 'warning' };
+  if (app.unmetRequirements?.length) return { className: 'is-attention', label: 'Cannot install yet', tone: 'warning' };
   return { className: 'is-available', label: 'Available', tone: 'info' };
+}
+
+export function awaitsCertificate(app: AppPackageSummary) {
+  return app.starting === true && app.awaiting === 'certificate';
+}
+
+// The same words an install uses when it finishes before the certificate has arrived.
+export function certificateWaitMessage(app: AppPackageSummary) {
+  return `${appAddress(app)} does not open yet because its certificate has not arrived. The app is installed and running, and the address opens as soon as the certificate does; MOS keeps asking for it.`;
 }
 
 export function resourceLabel(app: AppPackageSummary) {
@@ -292,19 +306,15 @@ export function requirementsFor(app: AppPackageSummary) {
   };
 }
 
-function defaultInstallSteps(showOnHomepage = true): InstallStep[] {
+// The server decides which steps a job has; these are only their words.
+function installStepTemplates(appName: string): InstallStep[] {
   return [
     { detail: 'Saving the app choice and generating any safe defaults.', id: 'prepare', label: 'Preparing app', status: 'pending' },
-    { detail: 'Building and starting the app. Its first start can take a few minutes.', id: 'runtime', label: 'Starting app', status: 'pending' },
-    { detail: 'Creating your sign-in inside the app. Its address stays closed until it exists.', id: 'account', label: 'Your sign-in', status: 'pending' },
-    { detail: 'Waiting until its web address opens, certificate included.', id: 'address', label: 'Web address', status: 'pending' },
-    ...(showOnHomepage ? [{
-      detail: showOnHomepage ? 'Adding a clean shortcut to your private Homepage.' : 'Leaving Homepage unchanged for now.',
-      id: 'homepage',
-      label: 'Homepage shortcut',
-      status: 'pending',
-    } satisfies InstallStep] : []),
-    { detail: 'The app is ready to open.', id: 'ready', label: 'Ready', status: 'pending' },
+    { detail: 'Building and starting the app. Its first start can take a few minutes.', id: 'runtime', label: 'Starting app', reason: 'apps', status: 'pending' },
+    { detail: `Setting up the username and password you chose inside ${appName}.`, id: 'account', label: 'Creating your user', reason: 'network', status: 'pending' },
+    { detail: `Waiting until ${appName}'s own page loads at its address.`, id: 'address', label: `Checking ${appName} is ready`, reason: 'network', status: 'pending' },
+    { detail: 'Adding a clean shortcut to your private Homepage.', id: 'homepage', label: 'Adding Homepage shortcut', reason: 'network', status: 'pending' },
+    { detail: `${appName} is installed.`, id: 'ready', label: 'Finished', status: 'pending' },
   ];
 }
 
@@ -312,29 +322,31 @@ function defaultInstallSteps(showOnHomepage = true): InstallStep[] {
 // progress. A finished job has nothing left to show; a failed one keeps its steps.
 export function installJobSteps(app: AppPackageSummary): InstallStep[] {
   const job = app.installJob;
-  if (!job || job.status === 'succeeded') return [];
-  const templates = defaultInstallSteps(true);
-  return job.steps.map((step) => ({ ...templates.find((template) => template.id === step.id)!, seconds: step.seconds, status: step.status }));
+  if (!job) return [];
+  const templates = installStepTemplates(app.name);
+  return job.steps.map((step) => {
+    const template = templates.find((item) => item.id === step.id)!;
+    return { ...template, detail: step.wait ? startWaitDetail(app.name, step.wait) : template.detail, seconds: step.seconds, status: step.status };
+  });
+}
+
+// The runtime step in the agent's own words while it runs, so a long wait is never a silent spinner.
+function startWaitDetail(appName: string, wait: StartWait) {
+  if (wait.phase === 'build') return `Building ${appName}. A first build can take several minutes.`;
+  if (wait.phase === 'start') return `Starting ${appName}'s containers.`;
+  if (wait.phase === 'route') return `Publishing ${appName}'s address.`;
+  const answer = wait.lastProbe?.startsWith('HTTP ') ? `It answered ${wait.lastProbe}` : 'It does not answer yet';
+  const left = Math.max(0, (wait.budgetSeconds ?? 0) - wait.seconds);
+  const deadline = left >= 60 ? `MOS gives up in ${Math.ceil(left / 60)} min` : 'MOS gives up within a minute';
+  return `Waiting for ${appName} to say it is ready. ${answer}; a first start can take minutes. ${deadline}.`;
+}
+
+export function cancellableStart(app: AppPackageSummary) {
+  return app.installJob?.status === 'running' && app.installJob.steps.some((step) => step.wait?.cancellable === true);
 }
 
 export function installJobError(app: AppPackageSummary) {
   return app.installJob?.status === 'failed' ? app.installJob.error?.message || `Unable to install ${app.name}.` : '';
-}
-
-function sleep(ms: number) {
-  return new Promise<void>((resolve) => {
-    window.setTimeout(resolve, ms);
-  });
-}
-
-export async function withMinimumInstallStep<T>(work: () => Promise<T>): Promise<T> {
-  const startedAt = Date.now();
-  try {
-    return await work();
-  } finally {
-    const remaining = INSTALL_STEP_MIN_MS - (Date.now() - startedAt);
-    if (remaining > 0) await sleep(remaining);
-  }
 }
 
 export function resolveGuideValue(app: AppPackageSummary, value: string) {
@@ -422,11 +434,13 @@ export function permissionLabel(permission: string): { detail: string; label: st
   const separator = permission.indexOf(':');
   const kind = separator === -1 ? permission : permission.slice(0, separator);
   const value = separator === -1 ? '' : permission.slice(separator + 1);
-  if (kind === 'route') return { detail: 'Gets its own HTTPS address under your MOS domain.', label: `Web address: ${value}` };
+  if (kind === 'route') return { detail: 'Gets its own web address on your suite.', label: `Web address: ${value}` };
   if (kind === 'volume') return { detail: 'Reads and writes its own private, named storage volume.', label: `Storage: ${value}` };
   if (kind === 'folder') return { detail: 'Reads its own folder on a drive you pick, which you fill from any computer.', label: `Folder: ${value}` };
+  if (kind === 'folder-write') return { detail: 'Saves its files in its own folder on a drive you pick. They stay yours, outside MOS backups.', label: `Folder: ${value}` };
   if (kind === 'integration') return { detail: 'Can connect to a compatible app you choose. Nothing connects automatically.', label: `Integration: ${value}` };
   if (permission === 'ai-tools') return { detail: 'Use it from any AI chat that supports MCP. Nothing is shared until you choose, under Settings → AI assistants, what each AI may do.', label: 'Works with your AI' };
+  if (permission === 'ai-assistant') return { detail: 'It can use your other apps through MOS. It sees nothing until you choose, under Settings → AI assistants, what it may do.', label: 'Acts as an AI assistant' };
   if (permission === 'provides-capability') return { detail: 'Other installed apps can connect to this one.', label: 'Provides a capability to other apps' };
   return { detail: '', label: permission };
 }
@@ -439,6 +453,7 @@ export type AccountRules = { maxBytes: number | null; minLength: number; usernam
 // The same checks the server makes before anything is built, so a refusal shows while typing.
 export function accountProblem(rules: AccountRules, { password, username }: { password: string; username: string }) {
   if (rules.usernameField && !username.trim()) return { field: 'username', message: 'Choose a sign-in name.' };
+  if (rules.usernameField && username !== username.trim()) return { field: 'username', message: 'Type the sign-in name without spaces before or after it.' };
   if (rules.usernameField && rules.usernamePattern && username && !new RegExp(`^(?:${rules.usernamePattern})$`, 'u').test(username)) {
     return { field: 'username', message: 'This app does not accept that sign-in name.' };
   }

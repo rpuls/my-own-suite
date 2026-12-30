@@ -40,10 +40,16 @@ const request = {
 // handshake: both ends ship in one managed update, so there is nothing to
 // negotiate and no list of capabilities for either side to probe.
 test('app agent reports the contract version it shares with Suite Manager', async () => {
-  const core = new AppAgentCore({ applyAppServices: async () => ({ steps: [] }), checkAppHealth: async () => ({}) });
+  const core = new AppAgentCore({ applyAppServices: async () => ({ steps: [] }), checkAppHealth: async () => ({}), platformRevision: 'c'.repeat(40) });
   const status = await core.status();
   assert.equal(status.contractVersion, APP_AGENT_CONTRACT_VERSION);
-  assert.deepEqual(Object.keys(status).sort(), ['contractVersion', 'hostArchitecture', 'service']);
+  assert.deepEqual(Object.keys(status).sort(), ['contractVersion', 'hostArchitecture', 'platformRevision', 'service']);
+});
+
+test('app agent reports the platform revision it runs from, and null when its adapter has none', async () => {
+  assert.equal((await new AppAgentCore({ platformRevision: 'c'.repeat(40) }).status()).platformRevision, 'c'.repeat(40));
+  assert.equal((await new AppAgentCore({ platformRevision: null }).status()).platformRevision, null);
+  assert.equal((await new AppAgentCore({}).status()).platformRevision, null);
 });
 
 // The agent runs on the host and is what invokes `docker build`, so it answers
@@ -70,6 +76,20 @@ test('reading the storage inventory writes paused pages only when a drive\'s sta
   assert.deepEqual((await core.storageInventory()).drives[0].state, 'away');
   await core.storageInventory();
   assert.deepEqual(synced, [['ready', 'available'], ['away', 'available']], 'a pulled drive is told within one read');
+});
+
+test('a drive writable again starts the writers held off it before their address stops saying paused', async () => {
+  const order = [];
+  let drives = [{ id: '1A2B-3C4D', state: 'read-only', writers: ['immich'] }];
+  const core = new AppAgentCore({
+    holdReadOnlyWriters: async () => { order.push('writers'); },
+    storage: { inventory: async () => ({ drives }) },
+    syncPausedPages: async (seen) => { order.push(`pages ${seen[0].state}`); },
+  });
+  await core.storageInventory();
+  drives = [{ ...drives[0], state: 'ready' }];
+  await core.storageInventory();
+  assert.deepEqual(order, ['writers', 'pages read-only', 'writers', 'pages ready']);
 });
 
 test('app update promotion accepts only digest-bound snapshot identity', async () => {
@@ -241,12 +261,22 @@ test('app apply validates internal iCal bridge shape', async () => {
   }), AppRuntimeError);
 });
 
-test('a service only Suite Manager calls is published on loopback like a routed one, and an internal one is not', async () => {
+test('a service is published on loopback exactly when Suite Manager gave it a port', async () => {
   const calls = [];
   const core = new AppAgentCore({ async applyAppServices(input) { calls.push(input); return { steps: [] }; } });
-  const service = (id, loopbackPort, extra = {}) => ({ ...request.compose.services[0], id, loopbackPort, ...extra });
-  await core.apply({ ...request, compose: { ...request.compose, services: [request.compose.services[0], service('mcp', 18124, { loopback: true }), service('broker', 18125)] } });
-  assert.deepEqual(calls[0].services.map(({ id, public: published }) => [id, published]), [['web', true], ['mcp', true], ['broker', false]]);
+  const service = (id, extra = {}) => ({ ...request.compose.services[0], id, ...extra });
+  const { loopbackPort: _unused, ...internal } = request.compose.services[0];
+  await core.apply({ ...request, compose: { ...request.compose, services: [request.compose.services[0], service('mcp', { loopbackPort: 18124 }), { ...internal, id: 'broker' }] } });
+  assert.deepEqual(calls[0].services.map(({ id, loopbackPort, public: published }) => [id, loopbackPort, published]), [['web', 18123, true], ['mcp', 18124, true], ['broker', undefined, false]]);
+});
+
+test('a package runs up to 32 services, and a route needs a service with a port', async () => {
+  const core = new AppAgentCore({ applyAppServices: async () => ({ steps: [] }) });
+  const { loopbackPort: _unused, ...internal } = request.compose.services[0];
+  const workers = (count) => Array.from({ length: count }, (_, index) => ({ ...internal, id: `worker-${index}` }));
+  await core.apply({ ...request, compose: { ...request.compose, services: [request.compose.services[0], ...workers(31)] } });
+  await assert.rejects(() => core.apply({ ...request, compose: { ...request.compose, services: [request.compose.services[0], ...workers(32)] } }), AppRuntimeError);
+  await assert.rejects(() => core.apply({ ...request, compose: { ...request.compose, services: [{ ...internal, id: 'web' }] } }), AppRuntimeError);
 });
 
 test('app apply validates exact shape and delegates sanitized runtime fields', async () => {
@@ -279,10 +309,10 @@ test('app apply passes a service its drive folders and refuses any that could na
   const calls = [];
   const core = new AppAgentCore({ async applyAppServices(input) { calls.push(input); return { steps: [] }; } });
   const withFolders = (folders) => ({ ...request, compose: { ...request.compose, services: [{ ...request.compose.services[0], folders }] } });
-  const movies = { drive: '1A2B-3C4D', name: 'Movies', path: '/media/movies' };
+  const movies = { access: 'read', drive: '1A2B-3C4D', name: 'Movies', path: '/media/movies' };
 
-  await core.apply(withFolders([movies]));
-  assert.deepEqual(calls[0].services[0].folders, [movies]);
+  await core.apply(withFolders([movies, { ...movies, access: 'write', name: 'Footage', path: '/footage' }]));
+  assert.deepEqual(calls[0].services[0].folders.map((folder) => folder.access), ['read', 'write']);
   await core.apply(request);
   assert.equal('folders' in calls[1].services[0], false);
 
@@ -292,10 +322,27 @@ test('app apply passes a service its drive folders and refuses any that could na
     { ...movies, path: 'relative' },
     { ...movies, path: '/media/movies,readonly=false' },
     { ...movies, source: '/etc' },
+    { ...movies, access: 'admin' },
+    (({ access, ...rest }) => rest)(movies),
   ]) {
     await assert.rejects(() => core.apply(withFolders([folder])), AppRuntimeError);
   }
   await assert.rejects(() => core.apply(withFolders([])), AppRuntimeError);
+});
+
+test('app apply passes a service the suite names it resolves to the host, sorted, and refuses anything else', async () => {
+  const calls = [];
+  const core = new AppAgentCore({ async applyAppServices(input) { calls.push(input); return { steps: [] }; } });
+  const withAliases = (hostAliases) => ({ ...request, compose: { ...request.compose, services: [{ ...request.compose.services[0], hostAliases }] } });
+
+  await core.apply(withAliases(['office.mos.home', 'home.mos.home', 'home.mos.home']));
+  assert.deepEqual(calls[0].services[0].hostAliases, ['home.mos.home', 'office.mos.home']);
+  await core.apply(request);
+  assert.deepEqual(calls[1].services[0].hostAliases, []);
+
+  for (const aliases of [['192.168.1.10'], ['home.mos.home:10.0.0.1'], ['localhost'], [{ name: 'home.mos.home' }], 'home.mos.home', ['Home.mos.home'], ['home.mos.home --privileged']]) {
+    await assert.rejects(() => core.apply(withAliases(aliases)), AppRuntimeError);
+  }
 });
 
 test('app apply renders HTTPS Caddy routes when public URL is HTTPS', async () => {
@@ -336,7 +383,6 @@ test('app apply delegates multiple services while exposing only declared public 
           environment: { MYSQL_ROOT_PASSWORD: 'secret' },
           id: 'database',
           internalPort: 3306,
-          loopbackPort: 18124,
           volumes: ['mysql-data:/var/lib/mysql'],
         },
       ],
@@ -428,7 +474,29 @@ test('an address check takes only an app address, which it probes through this m
   await assert.rejects(() => core.waitForAddress({ host: '10.0.0.1', publicUrl: 'https://paperless.example.org/' }), AppRuntimeError);
 });
 
-test('app remove accepts only documented removal fields and delegates volumes', async () => {
+test('an address check may name the app\'s page, only on the app\'s own address', async () => {
+  const calls = [];
+  const core = new AppAgentCore({ async waitForAppAddress(input) { calls.push(input); return { seconds: 3, status: 'ready' }; } });
+  const publicUrl = 'https://seafile.example.org/';
+
+  await core.waitForAddress({ page: 'https://seafile.example.org/accounts/login/', publicUrl });
+  assert.deepEqual(calls, [{ page: 'https://seafile.example.org/accounts/login/', publicUrl }]);
+  for (const page of ['https://other.example.org/accounts/login/', 'http://seafile.example.org/accounts/login/', 'https://seafile.example.org/a b', 'file:///etc/passwd']) {
+    await assert.rejects(() => core.waitForAddress({ page, publicUrl }), AppRuntimeError, page);
+  }
+});
+
+test('a health check may name the app\'s page, which the adapter loads after the health URL', async () => {
+  const calls = [];
+  const core = new AppAgentCore({ async checkAppHealth(input) { calls.push(input); return { status: 'healthy' }; } });
+  const health = { host: 'seafile', target: 'http://127.0.0.1:18123/api2/ping/', type: 'http' };
+
+  await core.checkHealth({ health, packageId: 'seafile', page: 'https://seafile.example.org/accounts/login/' });
+  assert.deepEqual(calls, [{ healthHost: 'seafile', healthTarget: 'http://127.0.0.1:18123/api2/ping/', packageId: 'seafile', page: 'https://seafile.example.org/accounts/login/' }]);
+  await assert.rejects(() => core.checkHealth({ health, packageId: 'seafile', page: '/accounts/login/' }), AppRuntimeError);
+});
+
+test('app remove accepts only documented removal fields', async () => {
   const calls = [];
   const core = new AppAgentCore({
     async removeAppService(input) {
@@ -441,13 +509,10 @@ test('app remove accepts only documented removal fields and delegates volumes', 
   const result = await core.remove(uninstall);
 
   assert.equal(result.status, 'removed');
-  assert.deepEqual(calls, [{ ...uninstall, serviceIds: [], volumes: [] }]);
-  await core.remove({ ...uninstall, services: ['web', 'database'], volumes: ['data', 'cache'] });
-  assert.deepEqual(calls[1], { ...uninstall, serviceIds: ['web', 'database'], volumes: ['data', 'cache'] });
-  await assert.rejects(() => core.remove({ ...uninstall, volumes: true }), AppRuntimeError);
-  await assert.rejects(() => core.remove({ ...uninstall, volumes: ['../bad'] }), AppRuntimeError);
+  assert.deepEqual(calls, [uninstall]);
+  await assert.rejects(() => core.remove({ ...uninstall, volumes: ['data'] }), AppRuntimeError);
+  await assert.rejects(() => core.remove({ ...uninstall, services: ['web'] }), AppRuntimeError);
   await assert.rejects(() => core.remove({ ...uninstall, packageId: '../example-tool' }), AppRuntimeError);
-  await assert.rejects(() => core.remove({ ...uninstall, services: ['../bad'] }), AppRuntimeError);
   // What an uninstall leaves behind is named by the instance and the revision,
   // so a removal that names neither is refused rather than served as a stop.
   await assert.rejects(() => core.remove({ packageId: 'example-tool' }), AppRuntimeError);
@@ -466,8 +531,6 @@ test('app remove takes the instance and revision that name what an uninstall lea
     installedSourceRevision: request.sourceRevision,
     instanceId: request.instanceId,
     packageId: 'example-tool',
-    services: ['web'],
-    volumes: ['data'],
   });
 
   assert.equal(result.status, 'removed');
@@ -476,8 +539,6 @@ test('app remove takes the instance and revision that name what an uninstall lea
     installedSourceRevision: request.sourceRevision,
     instanceId: request.instanceId,
     packageId: 'example-tool',
-    serviceIds: ['web'],
-    volumes: ['data'],
   });
   await assert.rejects(() => core.remove({ instanceId: 'not-a-uuid', packageId: 'example-tool' }), AppRuntimeError);
   await assert.rejects(() => core.remove({ installedSourceRevision: 'HEAD', instanceId: request.instanceId, packageId: 'example-tool' }), AppRuntimeError);
@@ -502,10 +563,11 @@ test('app stop accepts only package service ids and leaves route removal to unin
     },
   });
 
-  const result = await core.stop({ packageId: 'example-tool', services: ['web'] });
+  const result = await core.stop({ packageId: 'example-tool' });
 
   assert.equal(result.status, 'stopped');
-  assert.deepEqual(calls, [{ packageId: 'example-tool', serviceIds: ['web'] }]);
+  assert.deepEqual(calls, [{ packageId: 'example-tool' }]);
+  await assert.rejects(() => core.stop({ packageId: 'example-tool', services: ['web'] }), AppRuntimeError);
   await assert.rejects(() => core.stop({ packageId: 'example-tool', volumes: ['data'] }), AppRuntimeError);
   await assert.rejects(() => core.stop({ packageId: 'example-tool', removeRoutes: true }), AppRuntimeError);
   await assert.rejects(() => core.stop({ packageId: '../example-tool' }), AppRuntimeError);

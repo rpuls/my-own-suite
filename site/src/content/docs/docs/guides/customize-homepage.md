@@ -12,6 +12,8 @@ The **Add to Homepage** dialog covers the common cases without touching any conf
 - **A website or shortcut** — any link you want on the dashboard: your webmail, the school portal, a favorite site.
 - **An app on your home network** — something else already running in your house (a printer's admin page, a NAS, Home Assistant). Give it a name and its address and it becomes a first-class tile.
 
+For a tile's icon, type in the **Icon** field to search thousands of icons by name or category, and pick one by its picture. The icons are installed on your server with MOS, so picking one and showing it on your dashboard contacts no one.
+
 Tiles for apps installed through MOS appear automatically and stay correct on their own — when your suite's domain changes (say, after [setting up HTTPS](/docs/guides/https-domain/)), MOS-managed tiles update themselves. Links you added by hand are yours: MOS never rewrites them.
 
 ## The power-user way: edit the configuration

@@ -11,7 +11,7 @@ There is no My Own Suite account, no sign-up, and nothing in your installation t
 
 Your suite does reach outward for a few things, and they are all the boring kind:
 
-- **GitHub** — for platform updates, and every few hours to check the signed app catalog and the security-advisory feed. That check is what lets MOS tell you an app has an update, or a published problem, without you going looking.
+- **GitHub** — for platform updates, and every few hours to check the signed app catalog and the security-advisory feed. That check is what lets MOS tell you an app has an update, or a published problem, without you going looking. Installing or updating MOS also downloads the set of dashboard icons from there, so your server holds every icon and your dashboard never asks anyone else for one.
 - **Container registries** — to download app images when you install or update an app.
 - **Ubuntu** — to install security updates for the operating system underneath, from Ubuntu's own channel.
 - **Let's Encrypt** — a few times a year, for the certificate behind the lock in your suite's address.
@@ -19,7 +19,7 @@ Your suite does reach outward for a few things, and they are all the boring kind
 - **sslip.io** — on a rented server, the free naming service behind its generated address.
 - **Cloudflare** — only if you set up a real domain with HTTPS, and only to prove the domain is yours.
 - **An email relay or a storage bucket** — only if you connect one, and only the provider you chose.
-- **An AI assistant** — only if you add one under Settings → AI assistants, and only what the apps you opened to it return. Whoever runs the assistant's AI model reads that: usually an AI company, even when the program is installed on your computer. Only a model on a computer of your own keeps it off any AI company's servers. For ChatGPT, your server keeps a connection open to OpenAI while ChatGPT is connected, and ChatGPT's requests come back through it.
+- **An AI assistant** — only if you add one under Settings → AI assistants, and only what the apps you opened to it return. Whoever runs the assistant's AI model reads that: usually an AI company, even when the program is installed on your computer. Only a model on a computer of your own keeps it off any AI company's servers. For ChatGPT, your server keeps a connection open to OpenAI while ChatGPT is connected, and ChatGPT's requests come back through it. While an assistant has terminal access, what it reads can be anything on your server.
 - **An AI service** — only if you add one under Settings → AI in your apps and turn it on for an app, and only what that app sends for its AI features. A model on a computer of your own keeps that off any AI company's servers; a provider online receives it on its servers.
 
 Those services see the ordinary metadata any download involves: your server's address, and what it asked for. A container registry therefore knows an image was pulled, exactly as it would for anyone using Docker. But nothing about how you *use* your suite — your files, your photos, your passwords, who signs in, what you do all day — leaves it unless you send it somewhere yourself: through an email relay, to an AI assistant you connected, or to an AI service you turned on for an app.

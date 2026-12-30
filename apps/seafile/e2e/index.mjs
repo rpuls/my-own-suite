@@ -20,7 +20,7 @@ async function signIn(page, env, state) {
   await expect(email).toBeVisible({ timeout: 30000 });
   await email.fill(adminEmail(env));
   await password.fill(adminPassword(state));
-  await page.getByRole('button', { name: /log in|sign in/iu }).click();
+  await page.getByRole('button', { name: /^(log in|sign in)$/iu }).click();
   await expect(body).toContainText(/Libraries|My Libraries|Files/iu, { timeout: 90000 });
   await closeWelcome(page);
 }
@@ -222,6 +222,19 @@ export default {
       expect((await call('search_files', { query: state.upload.name.replace(/\.txt$/u, '') })).text).toContain(`/${state.upload.name}`);
       expect((await call('read_file', { library: state.library, path: `/${state.upload.name}` })).text).toContain(state.upload.content.trim());
     });
+  },
+
+  // Seahub's own button links to its OAuth login, whatever its label says.
+  async suiteSignIn({ freshPage, signInToSuite, state, step, url }) {
+    if (!state.library) throw new Error('Seafile suiteSignIn needs the library its journey made (run app:seafile first, or carry it in with --continue).');
+    const page = await freshPage();
+    await page.goto(new URL('/accounts/login/', url).toString());
+    await step('sign in with My Own Suite', async () => {
+      await page.locator('#sso').click();
+      await signInToSuite(page);
+    });
+    await closeWelcome(page);
+    await expect(page.getByRole('link', { exact: true, name: state.library }), "the administrator's library should be listed").toBeVisible({ timeout: 60000 });
   },
 
   async verify({ connected, env, freshPage, page, shot, state, step, url }) {

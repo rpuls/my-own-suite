@@ -21,6 +21,11 @@ mint_key() {
   [ -n "$KEY" ] && (umask 077 && printf '%s' "$KEY" > "$KEY_FILE")
 }
 
+# The link needs the administrator, so a fresh install makes it here rather than at start.
+link_suite_sign_in() {
+  /usr/local/bin/mos-sign-in apply || fail failed 'could not link Sign in with My Own Suite to the administrator'
+}
+
 profile=$(wget -q -O - http://127.0.0.1:5230/api/instance/profile 2>/dev/null)
 [ -n "$profile" ] || fail not-ready 'Memos is not answering'
 
@@ -28,6 +33,7 @@ case "$profile" in
   *'"needsSetup":true'*)
     create_admin
     mint_key || fail failed 'could not make the MOS access key'
+    link_suite_sign_in
     echo '{"result":"created"}'
     exit 0 ;;
 esac
@@ -37,4 +43,5 @@ call UserService/UpdateUser "{\"user\":{\"name\":\"users/$USER_NAME\",\"password
   || fail not-ready 'UpdateUser did not answer'
 [ "$STATUS" = 404 ] && create_admin "$KEY"
 [ "$STATUS" = 200 ] || fail failed "could not set the password ($STATUS)"
+link_suite_sign_in
 echo '{"result":"updated"}'

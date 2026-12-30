@@ -1,0 +1,62 @@
+#!/bin/sh
+# Writes "Sign in with My Own Suite" into Memos's declarative configuration: the provider
+# while MOS allows it, the owner's link once the administrator exists, and their removal
+# otherwise. With "apply" it also applies it to the running instance, as startup does.
+set -eu
+CONFIG=/etc/memos/config/mos-sign-in.json
+KEY_FILE=/var/opt/memos/.mos-api-key
+USER_NAME=${MOS_ADMIN_USERNAME:-}
+case "$USER_NAME" in '' | -* | *- | *[!a-zA-Z0-9-]*) USER_NAME='' ;; esac
+case "${MOS_OIDC_SUBJECT:-}" in *[!a-zA-Z0-9-]*) echo 'MOS: the sign-in subject is not a plain identifier' >&2; exit 1 ;; esac
+
+# The administrator exists once the account command has kept its access key.
+admin_exists() { [ -n "$USER_NAME" ] && [ -s "$KEY_FILE" ]; }
+
+provider() {
+  cat <<EOF
+  "identityProviders": [{
+    "name": "identity-providers/mos",
+    "type": "OAUTH2",
+    "title": "My Own Suite",
+    "identifierFilter": "^$MOS_OIDC_SUBJECT\$",
+    "config": { "oauth2Config": {
+      "clientId": "\${env:MOS_OIDC_CLIENT_ID}",
+      "clientSecret": "\${env:MOS_OIDC_CLIENT_SECRET}",
+      "authUrl": "\${env:MOS_OIDC_AUTHORIZATION_ENDPOINT}",
+      "tokenUrl": "\${env:MOS_OIDC_TOKEN_ENDPOINT}",
+      "userInfoUrl": "\${env:MOS_OIDC_USERINFO_ENDPOINT}",
+      "scopes": ["openid", "profile", "email"],
+      "fieldMapping": { "identifier": "sub", "displayName": "name", "email": "email" }
+    } }
+  }]
+EOF
+}
+
+owner_link() {
+  cat <<EOF
+  ,"users": [{ "name": "users/$USER_NAME", "username": "$USER_NAME", "role": "ADMIN" }],
+  "linkedIdentities": [{ "name": "users/$USER_NAME/linkedIdentities/mos", "externalUid": "\${env:MOS_OIDC_SUBJECT}" }]
+EOF
+}
+
+removal() {
+  printf '  "removed": [{ "resource": "identity-providers/mos", "destroy": true }'
+  [ -z "$USER_NAME" ] || printf ',\n    { "resource": "users/%s/linkedIdentities/mos", "destroy": true },\n    { "resource": "users/%s", "destroy": false }' "$USER_NAME" "$USER_NAME"
+  printf ']\n'
+}
+
+{
+  echo '{'
+  if [ -n "${MOS_OIDC_CLIENT_ID:-}" ] && [ -n "${MOS_OIDC_SUBJECT:-}" ]; then
+    provider
+    if admin_exists; then owner_link; fi
+  else
+    removal
+  fi
+  echo '}'
+} > "$CONFIG.tmp"
+chmod 0644 "$CONFIG.tmp"
+mv "$CONFIG.tmp" "$CONFIG"
+
+[ "${1:-}" = apply ] || exit 0
+su-exec 10001:10001 /usr/local/memos/memos config apply --data /var/opt/memos >&2

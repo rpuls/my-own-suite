@@ -118,6 +118,7 @@ class SuiteAddressService {
     this.store = store;
     this.suiteAddress = suiteAddress;
     this.running = null;
+    this.interruptedMove = false;
     this.probeCertificate = probeCertificate;
     this.watchIntervalMs = watchIntervalMs;
     this.certificate = { host: null, notAfter: null, state: 'pending' };
@@ -131,10 +132,32 @@ class SuiteAddressService {
     if (!this.suiteAddress.exists()) {
       this.suiteAddress.write(addressForHost(this.bootstrapHost, { scheme: this.bootstrapScheme }), { at: this.now().toISOString(), by: 'install' });
     }
-    if (this.store.getAddressChange().status === 'applying') {
-      this.store.failAddressChange({ at: this.now().toISOString(), diagnostics: 'Suite Manager restarted while the address was being changed, so the change did not finish. The address it reached is the one recorded now.', errorCode: 'ADDRESS_CHANGE_INTERRUPTED' });
+    const change = this.store.getAddressChange();
+    if (change.status === 'applying') {
+      // Past `recorded` the suite is already on the new address, and only some apps have moved with it.
+      this.interruptedMove = ['recorded', 'apps'].includes(change.stage);
+      const diagnostics = this.interruptedMove
+        ? 'Suite Manager restarted while your apps were moving to the new address. It moves the rest now.'
+        : 'Suite Manager restarted while the address was being changed, so the change did not finish. The address it reached is the one recorded now.';
+      this.store.failAddressChange({ at: this.now().toISOString(), diagnostics, errorCode: 'ADDRESS_CHANGE_INTERRUPTED' });
     }
     return this.address();
+  }
+
+  // Finishes the apps stage of a move a restart cut short, after `before` (the platform re-apply).
+  // It holds the watch off until done: rendering from the new address alone would drop the old
+  // domain's certificate while apps still have routes on it.
+  resumeInterruptedMove(before = Promise.resolve()) {
+    if (!this.interruptedMove) return null;
+    this.interruptedMove = false;
+    this.running = (async () => {
+      await before;
+      await this.rebake(this.address(), {});
+      await this.agent.ensure();
+    })()
+      .catch((error) => this.logger?.error('suite-address-resume-failed', { code: error?.code, error }))
+      .finally(() => { this.running = null; });
+    return this.running;
   }
 
   address() {
@@ -211,17 +234,26 @@ class SuiteAddressService {
     return easyDoorHomeHost(this.detectAddress(), this.readEasyDoorId);
   }
 
-  // Every name Suite Manager itself answers on: the recorded address, both
-  // doors, and the name a change in flight is moving to — so the screen polling
-  // through the new name is admitted the moment Caddy serves it.
+  // The names served while `address` is the suite's address: it and the two
+  // doors. A name the suite moved away from is not kept, not even to redirect:
+  // MOS may no longer hold its DNS, its certificate or its token.
+  servedHosts(address) {
+    return new Set([this.bootstrapHost, address?.host, this.easyDoorHost()].filter(Boolean));
+  }
+
+  // Every name Suite Manager itself answers on, plus the name a change in flight
+  // is moving to, so the screen polling through it is admitted the moment Caddy serves it.
   allowedHosts() {
     const change = this.store.getAddressChange();
-    return new Set([
-      this.bootstrapHost,
-      this.suiteAddress.readOrNull()?.host,
-      this.easyDoorHost(),
-      change.status === 'applying' ? change.target?.host : null,
-    ].filter(Boolean));
+    const hosts = this.servedHosts(this.suiteAddress.readOrNull());
+    if (change.status === 'applying' && change.target?.host) hosts.add(change.target.host);
+    return hosts;
+  }
+
+  // A page on a name the move closes loses its server partway through, by
+  // design, so it is told before that happens rather than left to guess.
+  closesHost(host, target) {
+    return Boolean(host && target) && !this.servedHosts(target).has(host);
   }
 
   // Onboarding: the owner completed setup through this door, so this is where
@@ -242,7 +274,7 @@ class SuiteAddressService {
     return { addressMoved: Boolean(recordedAddress) && recordedAddress !== parseEasyDoorHost(live).address, from: address.host, to: live };
   }
 
-  async status() {
+  async status({ requestHost = null } = {}) {
     let agentAvailable = false;
     try {
       const status = await this.agent.status();
@@ -274,6 +306,7 @@ class SuiteAddressService {
         diagnostics: change.diagnostics,
         errorCode: change.errorCode,
         result: change.result,
+        closesThisAddress: change.status === 'applying' && this.closesHost(requestHost, change.target),
         live: this.liveProgress(),
         stage: change.stage,
         stages: CHANGE_STAGES,
@@ -292,7 +325,7 @@ class SuiteAddressService {
   //   { kind: 'domain', baseDomain, acmeEmail, cloudflareApiToken }  a home server's own domain
   //   { kind: 'domain', useOffered: true }                            the domain a restore offered, with its parked credential
   //   { kind: 'easy-door' }                                           follow the machine's live Easy Door name
-  async change(rawInput) {
+  async change(rawInput, { requestHost = null } = {}) {
     const input = rawInput && typeof rawInput === 'object' ? rawInput : {};
     if (!CHANGE_KINDS.includes(input.kind)) throw new HttpsSettingsError('INVALID_ADDRESS_CHANGE', 'Only a domain or the Easy Door can be the suite address.');
     const { credential, target } = input.kind === 'domain' ? await this.domainTarget(input) : this.easyDoorTarget();
@@ -300,13 +333,13 @@ class SuiteAddressService {
     // The scheme travels with the target, because the screen has to be able to
     // link to where the suite went and only the address module decides whether
     // a kind is served over TLS.
-    if (!this.store.beginAddressChange({ at: startedAt, target: { host: target.host, kind: target.kind, scheme: target.scheme, ...(target.baseDomain ? { baseDomain: target.baseDomain } : {}) } })) {
+    if (this.running || !this.store.beginAddressChange({ at: startedAt, target: { host: target.host, kind: target.kind, scheme: target.scheme, ...(target.baseDomain ? { baseDomain: target.baseDomain } : {}) } })) {
       throw new HttpsSettingsError('ADDRESS_CHANGE_IN_PROGRESS', 'The suite address is already being changed. Wait for that change to finish.', 409);
     }
     this.live = {};
     this.cancelRequested = false;
     this.running = this.run(target, credential).finally(() => { this.running = null; });
-    return { startedAt, status: 'applying', target: { host: target.host, kind: target.kind, scheme: target.scheme } };
+    return { closesThisAddress: this.closesHost(requestHost, target), startedAt, status: 'applying', target: { host: target.host, kind: target.kind, scheme: target.scheme } };
   }
 
   // Only while the change waits for DNS, when nothing has been touched yet.
@@ -438,21 +471,27 @@ class SuiteAddressService {
         rollbackId = null;
         throw error;
       }
-      // From here the suite is on the new address. A commit that fails leaves a
-      // checkpoint directory behind, nothing more, and must not undo a change
-      // the owner may already be looking at through the new name.
-      if (rollbackId) { try { await this.agent.commit(rollbackId); } catch {} }
-      const offer = this.suiteAddress.readOffer();
-      if (target.kind === 'domain' && offer && offer.baseDomain === target.baseDomain) await this.dismissOffer();
-
-      this.store.advanceAddressChange({ stage: 'apps' });
+      // From here the suite is on the new address, and nothing undoes it.
+      const moved = rollbackId;
+      rollbackId = null;
       let rebake;
       try {
-        const startedAt = at();
-        rebake = await this.rebake(this.suiteAddress.read(), { onApp: (queue) => { this.live.apps = { queue, startedAt }; } });
-      } catch (error) {
-        this.logger?.error('suite-address-rebake-failed', { error });
-        rebake = { errorCode: error?.code || 'APP_PUBLIC_URL_RECONCILE_FAILED', skipped: false, status: 'failed' };
+        const offer = this.suiteAddress.readOffer();
+        if (target.kind === 'domain' && offer && offer.baseDomain === target.baseDomain) await this.dismissOffer();
+
+        this.store.advanceAddressChange({ stage: 'apps' });
+        try {
+          const startedAt = at();
+          rebake = await this.rebake(this.suiteAddress.read(), { onApp: (queue) => { this.live.apps = { queue, startedAt }; } });
+        } catch (error) {
+          this.logger?.error('suite-address-rebake-failed', { error });
+          rebake = { errorCode: error?.code || 'APP_PUBLIC_URL_RECONCILE_FAILED', skipped: false, status: 'failed' };
+        }
+      } finally {
+        // Only once the apps' routes have left the old domain does the agent drop
+        // its wildcard. A commit that fails leaves that wildcard and a checkpoint
+        // behind, and must not undo a change the owner may already see.
+        if (moved) { try { await this.agent.commit(moved); } catch {} }
       }
       this.store.completeAddressChange({ at: at(), result: rebake });
     } catch (error) {

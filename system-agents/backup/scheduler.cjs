@@ -28,6 +28,7 @@ const RETENTION_ATTEMPTS = 20;
 const DRIVE_ABSENT = 'The backup drive was not connected, so this backup has not run yet. MOS keeps checking and backs up as soon as the drive is back.';
 const STORAGE_UNREACHABLE = 'The storage bucket could not be reached, so this backup has not run yet. MOS keeps checking and backs up as soon as it answers again.';
 const SUITE_BUSY = 'Another backup or restore was running, so this backup has not started yet. MOS retries shortly.';
+const APPS_BUSY = 'MOS was installing or changing an app, so this backup has not started yet. It starts once that has finished.';
 const UPDATE_IN_PROGRESS = 'An update is in progress, so this backup has not started yet. It runs when the update finishes.';
 const NO_PRIMARY = 'No destination is set for automatic backups, so this backup has not run. Choose one under Backup & Restore.';
 
@@ -147,7 +148,7 @@ class BackupScheduler {
     try {
       job = this.createJob('backup', { destinationId: destination.id, initiator: 'schedule' });
     } catch (error) {
-      return this.recordWaiting(schedule, occurrence, error?.message || SUITE_BUSY);
+      return this.recordWaiting(schedule, occurrence, error?.code === 'APP_WORK_ACTIVE' ? APPS_BUSY : error?.message || SUITE_BUSY);
     }
     this.log(`Automatic backup started for ${occurrence.toISOString()}`);
     // lastRunAt moves when the run starts, not when it succeeds: a backup that
@@ -209,4 +210,4 @@ class BackupScheduler {
   }
 }
 
-module.exports = { BackupScheduler, DRIVE_ABSENT, NO_PRIMARY, SCHEDULE_FILENAME, STORAGE_UNREACHABLE, TICK_INTERVAL_MS, UPDATE_IN_PROGRESS };
+module.exports = { APPS_BUSY, BackupScheduler, DRIVE_ABSENT, NO_PRIMARY, SCHEDULE_FILENAME, STORAGE_UNREACHABLE, TICK_INTERVAL_MS, UPDATE_IN_PROGRESS };

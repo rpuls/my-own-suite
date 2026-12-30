@@ -49,7 +49,7 @@ test('connecting ChatGPT makes one tunnel AI and hands the agent its keys', asyn
   assert.deepEqual(await h.tunnel.status(), { clientId: client.id, state: 'connected', tunnelId: TUNNEL_ID });
 
   await assert.rejects(h.tunnel.connect({ runtimeKey: RUNTIME_KEY, tunnelId: TUNNEL_ID }), { code: 'AI_TUNNEL_EXISTS' });
-  assert.throws(() => h.aiConnections.rotateClientToken(client.id), { code: 'AI_TUNNEL_TOKEN' });
+  await assert.rejects(h.aiConnections.rotateClientToken(client.id), { code: 'AI_TUNNEL_TOKEN' });
 });
 
 test('a tunnel ID or key that is not one is refused before anything starts', async () => {

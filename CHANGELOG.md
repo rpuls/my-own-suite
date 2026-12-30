@@ -10,6 +10,89 @@ Suite Manager shows these entries on its update screen, and `npm run release:che
 
 ## [Unreleased]
 
+## [0.25.0] - 2026-12-30
+
+### Security
+
+- **Immich 3.4.3 closes a critical flaw that let an uploaded photo run code on your server.** Package 0.10.1 fixes a remote code execution in exiftool, which reads every photo and video you upload, along with fixes to integrity report downloads, the slideshow controls and the camera filter. Going back to 3.4.1 after the update means restoring a backup.
+
+### Added
+
+- **Sign in to your apps with your My Own Suite account.** Immich, Memos, Paperless-ngx and Seafile now offer **Sign in with My Own Suite**: while you are signed in to Suite Manager, one click takes you into the app as its administrator, with no second password. Each app keeps its own password too, so its phone and TV apps and your household's accounts work as before. It needs your suite on HTTPS.
+  - **Compatibility:** Suite Manager is now an OpenID Connect provider at `https://<your suite address>/oidc`, built on `oidc-provider`; its signing key and the owner's subject live in `oidc-provider.json` in Suite Manager's state, which is backed up. A package declares `oidc` with its redirect paths, reads `${oidc.*}` and must set `minimumMosVersion` to `0.25.0`; apps installed before get it with their next app update. App containers now get `--add-host <suite name>:host-gateway`, plus the names of apps they are connected to, so they reach the suite on routers that do not route a request back inside; this needs app agent contract 18.
+
+- **Apps can save their files on a drive or shared folder you pick.** An app such as a recorder or a download manager can keep what it makes in its own folder there instead of on the server's own disk. Those files are yours: you can open them from any computer, they stay when you uninstall the app, and they are not in MOS backups. While the drive can only be read, that app waits stopped and says why, and starts by itself once it can save there again.
+  - **Compatibility:** a package marks a folder `"access": "write"` under `storage.folders`, may share it with more of its services through `additionalMounts`, and must set `minimumMosVersion` to `0.25.0`. Every file on a drive or shared folder now shows as user and group 61000, and a service that writes to a folder runs as 61000 whatever its image says. NTFS drives now open through ntfs-3g instead of the kernel's ntfs3 driver, which writes more slowly on fast drives. The update opens every drive and shared folder again, restarting the apps on it; one that something else holds says so in Storage, with a **Reopen** that asks before it stops the apps there. This needs app agent contract 18.
+
+- **An app you install can be one of your AI assistants.** It appears under Settings → AI assistants as soon as it is installed, with every app at Off, and you choose what it may do exactly as for Claude or ChatGPT. Uninstalling the app removes it. Tools you newly allow now reach every connected assistant at once, without a restart.
+  - **Compatibility:** a package declares `assistant`, reads `${mcp.url}`, `${mcp.token}` and `${mcp.enabled}` in a service environment, and must set `minimumMosVersion` to `0.25.0`; the token is a machine secret MOS mints at install and keeps, backed up, in Suite Manager's state. An update that adds `assistant` asks for your consent. MOS announces changed tools with the standard MCP notification.
+
+- **You can let one AI assistant run commands on your server for a while.** With Developer mode on, **Allow terminal access** on an assistant's row under Settings → AI assistants lets it run commands as root for 1 hour, 24 hours or 7 days, after your Suite Manager password, for example to look into a problem with you. The access ends by itself, when you press **End terminal access**, when you remove the assistant and when the server restarts. Only one assistant has it at a time, and an app that is an assistant never gets it.
+  - **Compatibility:** adds the never-enabled unit `mos-terminal-agent.service` and its socket `/run/mos-terminal-agent/agent.sock`; the grant lives only in `/run`, so it is never backed up or restored.
+
+- **An app's key exists only once you ask for one.** When an app offers a key to use somewhere else, such as an API key, you make it at install or later in the app's settings. MOS shows it once to copy, and you can replace or remove it at any time.
+  - **Compatibility:** a package marks a generated secret setup field `"ownerKey": true` and must set `minimumMosVersion` to `0.25.0`.
+
+- **A slow install says what it waits on, and you can stop it.** The Starting app step shows what the app last answered and when MOS will give up. **Stop installing** removes the app's containers and keeps its data, and **Finish install** tries again.
+  - **Compatibility:** app agent contract 19.
+
+### Changed
+
+- **Your dashboard's icons come from your own server, and you pick one by searching.** Your browser no longer fetches tile icons from a third-party CDN: app tiles show the app's own icon, and the Icon field in Add to Homepage searches the Dashboard Icons set installed with MOS and shows each picture. An icon you picked yourself stays. A tile whose icon the set lacks shows none, and an `mdi-`, Simple Icons or selfh.st name you type still loads from that CDN.
+  - **Compatibility:** install and every update download the Dashboard Icons set (about 70 MB) from GitHub into the MOS checkout's `.cache/dashboard-icons/`, only when its pinned version changes. If that download fails, the update still completes and the next one tries again.
+
+- **Your own domain gets one certificate for the whole suite.** A home server on its own domain now holds a single `*.<your domain>` certificate instead of one per app, so the names of your apps no longer appear in public certificate logs, and moving to another domain orders one certificate instead of about twelve. The certificates you have keep serving until it arrives. Cloud servers keep one certificate per app.
+
+- **Every app restarts once after a platform update.** MOS brings each installed app onto the new platform, one after another, and the Updates screen shows each one as it comes back and names any that does not. App versions still change only through the Apps screen.
+  - **Compatibility:** Suite Manager keeps only what was last applied for each app and renders the rest from the app's settings each time; app agent contract 18.
+
+- **Your suite keeps answering during an update.** An update now rebuilds and restarts the Caddy web server only when its build changes, and otherwise reloads it. Caddy stays on 2.11.9, rebuilt with Go 1.27.5 for Go's latest security fixes, and Suite Manager is built with Vite 8.4.2, `@vitejs/plugin-react` 6.3.1 and CodeMirror's editor view 6.44.3.
+
+- **The Apps screen lists apps by where they come from.** The MOS catalog comes first, with companion apps such as ONLYOFFICE in the same panel, then a section per source you added. Each app is one row, and an installed app says when an update is ready.
+
+- **An app package can run up to 32 services.** Packages were held to eight services and eight routes, which stopped apps that bring several background workers. Only services the server reaches get a port, and each keeps it until the app is uninstalled, so two apps no longer clash over one; a port another program took is moved on the next try.
+  - **Compatibility:** a package with more than eight services or routes must set `minimumMosVersion` to `0.25.0`; the manifest schema now caps both at 32. App agent contract 20.
+
+- **Radicale 3.9.3 hardens sign-in and runs on a production web server.** Package 0.6.3 pads failed sign-ins to a steady time, rejects malformed requests, fixes a calendar search that could come back empty, and serves through cheroot instead of Radicale's built-in test server. Calendar apps can now move a calendar or address book; moving the calendar MOS created takes it off the dashboard widget.
+
+### Removed
+
+- **MOS no longer repairs an NTFS drive itself.** The quick repair behind Check drive could lose files that were saved while a drive was pulled. A drive pulled in use now opens as normal and says so until you eject it; one that needs a real check opens read-only, and **How to fix** on its row shows how to check it on a Windows computer.
+
+### Fixed
+
+- **An update that a restart or power cut stopped part-way now finishes.** The Updates screen used to say you were up to date while part of MOS still ran the old version. MOS now finishes such an update by itself once the server is back, with the backup it already took, and tries again over the next hour, saying when. **Finish update** does the same by hand, including for the update from 0.24. An update also waits while an app is being installed or changed, instead of cutting it off.
+
+- **A backup taken while an app updates can be restored.** Backups and app work no longer overlap: each waits for the other to finish, an automatic backup starts once app work is done, and **Back up now** is refused while a platform update runs. Stopping and uninstalling an app always work. A power cut during a backup no longer leaves your apps stopped, and a restore removes the images of the apps it took away.
+
+- **Drives and shared folders fail safely.**
+  - A NAS that stops accepting MOS's password is noticed within seconds: MOS stops that share and its apps instead of retrying until it is locked out, and Storage asks for the new password.
+  - A NAS that stops answering no longer freezes Suite Manager; Storage says so and the rest carries on.
+  - An app whose drive or shared folder is away refuses to start instead of saving onto the server's own disk.
+  - A drive and a copy of it plugged in together show as one entry, and MOS asks you to unplug the copy.
+  - Storage shows the real free space of a cloud server's system drive, not the space left on `/boot`.
+
+- **An app shows Running, and opens, only once its own page loads.** Until then it shows Starting, or Waiting for certificate when only its certificate is missing, and an install or app update finishes only once that page loads.
+  - **Compatibility:** a package names its page as `health.page` and must set `minimumMosVersion` to `0.25.0`. Without it, an app counts as ready when its address answers, as before.
+
+- **Apps shut down cleanly instead of being killed.** Every app now gets 30 seconds to save its state and stop on an update, an uninstall, a drive eject and a server shutdown, instead of having its database cut off mid-write.
+
+- **Uninstalling an app another app uses no longer breaks the other app.** Removing ONLYOFFICE, for example, used to leave Seafile unable to start. The apps that used the removed one now restart without it.
+  - **Compatibility:** what a connection hands an app is read from the other app on every start and no longer stored in the app's own settings; the update deletes the stored copies.
+
+- **Installs and app changes are harder to break.**
+  - A server can run far more than about thirty apps: each app's network now takes a small address range of its own, so installs no longer fail once Docker's short list of ranges runs out.
+  - A slow install, update or drive change is no longer given up on halfway.
+  - An app that fails to start no longer leaves the services it did start running.
+  - A registry that refuses an image download for a moment is tried again.
+  - An optional install field left empty reaches the app unset, not as the text `${config.…}`.
+  - An app from an added source keeps the drive you chose when installing it.
+  - **Compatibility:** new app networks are `/24` subnets from `172.16.0.0/12`, then `192.168.0.0/16`, then `10.0.0.0/8`, skipping any range the server's own networks and routes use. An app keeps its network and addresses until it is uninstalled.
+
+- **Moving your suite to another domain no longer leaves Settings waiting forever.** Settings says beforehand that the old address stops answering, and sends you to Settings at the new one.
+
+- **Apps from added sources show their screenshots, and a source added from a branch link stays on that branch.** Settings shows the branch an added source follows, and your browser still never contacts the source itself.
+
 ## [0.24.0] - 2026-12-01
 
 ### Added

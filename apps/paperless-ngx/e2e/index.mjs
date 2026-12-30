@@ -10,7 +10,7 @@ async function signIn(page, env, state) {
   if (/\/accounts\/login/iu.test(page.url())) {
     await page.getByRole('textbox', { name: 'Username' }).fill(adminUsername(env));
     await page.getByRole('textbox', { name: 'Password' }).fill(adminPassword(state));
-    await page.getByRole('button', { name: 'Sign in' }).click();
+    await page.getByRole('button', { exact: true, name: 'Sign in' }).click();
   }
   await expect(page.getByRole('link', { exact: true, name: 'Documents' }), 'Paperless should open its dashboard once signed in').toBeVisible({ timeout: 60000 });
 }
@@ -129,6 +129,21 @@ export default {
     });
     const sentText = ai.received().some((request) => request.kind === 'chat' && JSON.stringify(request.body).includes(state.reference));
     expect(sentText, "the document's text reached the AI service").toBe(true);
+  },
+
+  async suiteSignIn({ env, freshPage, signInToSuite, step, url }) {
+    const page = await freshPage();
+    await page.goto(new URL('/accounts/login/', url).toString());
+    await step('sign in with My Own Suite', async () => {
+      await page.locator('a, button').filter({ hasText: 'My Own Suite' }).first().click();
+      // allauth may ask once more on its own page before it leaves for the provider.
+      await page.waitForURL((address) => address.host !== new URL(url).host || address.pathname.startsWith('/accounts/oidc/'));
+      if (new URL(page.url()).host === new URL(url).host) await page.getByRole('button', { name: /continue/iu }).click();
+      await signInToSuite(page);
+    });
+    await expect(page.getByRole('link', { exact: true, name: 'Documents' }), 'Paperless should open its dashboard').toBeVisible({ timeout: 60000 });
+    const user = await page.evaluate(async () => (await (await fetch('/api/ui_settings/', { headers: { Accept: 'application/json' } })).json()).user);
+    expect(user?.username, 'signed in as the administrator MOS created').toBe(adminUsername(env));
   },
 
   async verify({ env, page, shot, state, step, url }) {

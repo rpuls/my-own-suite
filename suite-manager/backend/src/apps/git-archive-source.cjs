@@ -132,15 +132,22 @@ async function requestJson(fetchImpl, url, limits) {
 
 // Resolve a repository ref (or the default branch) to an immutable commit before
 // any archive content is trusted.
-async function resolveCommit(fetchImpl, { host, owner, ref, repo }, limits = DEFAULT_LIMITS) {
+function hostDescriptor(host) {
   const descriptor = HOST_DESCRIPTORS[host];
   if (!descriptor) throw new ExternalSourceError('SOURCE_URL_INVALID', 'This git host is not supported.');
-  let targetRef = ref;
-  if (!targetRef) {
-    const info = await requestJson(fetchImpl, descriptor.repoInfoUrl(owner, repo), limits);
-    targetRef = descriptor.defaultBranch(info);
-    if (!targetRef) throw new ExternalSourceError('SOURCE_REVISION_INVALID', 'Could not determine the repository default branch.');
-  }
+  return descriptor;
+}
+
+async function resolveDefaultBranch(fetchImpl, { host, owner, repo }, limits = DEFAULT_LIMITS) {
+  const descriptor = hostDescriptor(host);
+  const branch = descriptor.defaultBranch(await requestJson(fetchImpl, descriptor.repoInfoUrl(owner, repo), limits));
+  if (!branch) throw new ExternalSourceError('SOURCE_REVISION_INVALID', 'Could not determine the repository default branch.');
+  return branch;
+}
+
+async function resolveCommit(fetchImpl, { host, owner, ref, repo }, limits = DEFAULT_LIMITS) {
+  const descriptor = hostDescriptor(host);
+  const targetRef = ref || await resolveDefaultBranch(fetchImpl, { host, owner, repo }, limits);
   const response = await request(fetchImpl, descriptor.commitUrl(owner, repo, targetRef), limits, descriptor.commitIdHeaders);
   const sha = (await boundedBytes(response, 1024)).toString('utf8').trim();
   if (!COMMIT_PATTERN.test(sha)) throw new ExternalSourceError('SOURCE_REVISION_INVALID', 'The git host did not resolve the ref to an immutable commit.');
@@ -280,4 +287,5 @@ module.exports = {
   extractMosPackage,
   parseGitPackageUrl,
   resolveCommit,
+  resolveDefaultBranch,
 };

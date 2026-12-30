@@ -31,18 +31,20 @@ function bodyReader(limit) {
 }
 
 // `routes` maps `METHOD /path` to a handler whose result is answered 200. A GET
-// handler is given no body; `failure(error)` returns the `{ statusCode, payload }` to answer.
+// handler is given no body; `failure(error, { body })` returns the `{ statusCode, payload }` to answer.
 function routeTable(routes, { bodyLimit, failure }) {
   return http.createServer(async (request, response) => {
+    let body = {};
     try {
       const handler = routes[`${request.method} ${new URL(request.url || '/', 'http://localhost').pathname}`];
       if (!handler) {
         respond(response, 404, { code: 'NOT_FOUND', error: 'Not found.' });
         return;
       }
-      respond(response, 200, await handler(request.method === 'GET' ? {} : await readBody(request, bodyLimit)));
+      if (request.method !== 'GET') body = await readBody(request, bodyLimit);
+      respond(response, 200, await handler(body));
     } catch (error) {
-      const { payload, statusCode } = failure(error);
+      const { payload, statusCode } = failure(error, { body });
       respond(response, statusCode, payload);
     }
   });

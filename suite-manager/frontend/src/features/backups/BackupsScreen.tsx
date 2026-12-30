@@ -382,7 +382,7 @@ export function BackupsScreen() {
         <Panel>
           <PanelHead title={progress?.headline || 'Restoring your backup'}>
             <p className="suite-bk-working">
-              {progress || !silent ? <Spinner /> : null}
+              {progress || !silent ? <Spinner reason="apps" /> : null}
               {progress ? progress.sentence : silent ? 'MOS is not saying where this has got to.' : stageWords(activeJob)}{stepLine(progress)}
             </p>
             {count ? <>
@@ -419,7 +419,7 @@ export function BackupsScreen() {
         {/* What a restore that worked has left undone, at the top rather than in
             the activity list: the browser looking fine is why nobody would look for it. */}
         {aftermath ? <Notice title={`Your suite is restored — ${['', 'one thing is', 'two things are', 'three things are'][aftermath.left]} left`} variant="warning">
-          {aftermath.appsNotStarted.length ? <p><strong>{new Intl.ListFormat('en', { type: 'conjunction' }).format(aftermath.appsNotStarted)} did not start.</strong> {aftermath.appsNotStarted.length > 1 ? 'Their data is' : 'Its data is'} restored, and every other app is running. Open {aftermath.appsNotStarted.length > 1 ? 'each one' : 'it'} under <a className="mos-link" href="/suite-manager/apps">Apps</a> to see why, and choose Restart to try again.</p> : null}
+          {aftermath.appsNotStarted.length ? <p><strong>{new Intl.ListFormat('en', { type: 'conjunction' }).format(aftermath.appsNotStarted)} did not start.</strong> {aftermath.appsNotStarted.length > 1 ? 'Their data is' : 'Its data is'} restored, and every other app is running. Open {aftermath.appsNotStarted.length > 1 ? 'each one' : 'it'} under <a className="mos-link" href="/suite-manager/apps">Apps</a> to see why and what to do.</p> : null}
           {aftermath.routesLive ? null :<p><strong>This server is still serving the routes it had before the restore.</strong> The web server refused the restored ones, so some apps may not open yet. Restarting this server picks them up.</p>}
           {aftermath.domain ? <>
             <p>Your suite is running here, on this server&rsquo;s own address, and you are signed in to it. Anything set up against <strong>{aftermath.domain}</strong> — phone apps, sync clients, browser extensions — keeps failing until that name points at this server, because it still points at the server this restore point came from.</p>
@@ -449,7 +449,7 @@ export function BackupsScreen() {
             </div>
           </div>
           <div className="suite-bk-banner-action">
-            {backingUp ? <p className="suite-bk-working"><Spinner />{jobLine(activeJob)}. Apps come back on their own.</p>
+            {backingUp ? <p className="suite-bk-working"><Spinner reason="apps" />{jobLine(activeJob)}. Apps come back on their own.</p>
               : workingLine ? <p className="suite-bk-working"><Spinner />{workingLine}</p>
               : places.length ? <button
                 className="mos-btn mos-btn-primary"

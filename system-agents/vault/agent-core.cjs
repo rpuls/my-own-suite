@@ -43,13 +43,14 @@ const { planLayout } = require('./layout.cjs');
 const {
   VAULT_DESCRIPTOR_PATH,
   VAULT_HANDOVER,
+  VAULT_MOUNTPOINT,
   VAULT_STATES,
   VAULT_TPM_MODES,
   VAULT_TPM_SLOTS,
 } = require('../../shared/vault-contract.cjs');
 
 const MAPPER_NAME = 'mos-vault';
-const MOUNTPOINT = '/var/lib/mos-vault';
+const MOUNTPOINT = VAULT_MOUNTPOINT;
 const DESCRIPTOR_PATH = VAULT_DESCRIPTOR_PATH;
 const FILESYSTEM_LABEL = 'mos-vault';
 

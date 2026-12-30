@@ -13,12 +13,15 @@ const http = require('node:http');
 const os = require('node:os');
 const path = require('node:path');
 const test = require('node:test');
+const { preferredLoopbackPorts } = require('../src/apps/app-package-internals.cjs');
 
 const { AiConnectionsService, WRITES_PER_HOUR, withFixedArguments } = require('../src/ai/ai-connections-service.cjs');
 const { AiGateway } = require('../src/ai/ai-gateway.cjs');
 const { ACTIVITY_MAX_ROWS, AiStore } = require('../src/ai/ai-store.cjs');
 const { AiToolCatalog } = require('../src/ai/ai-tool-catalog.cjs');
 const { createMosTools } = require('../src/ai/mos-tools.cjs');
+const { TerminalAccess } = require('../src/ai/terminal-access.cjs');
+const { ToolListStreams } = require('../src/ai/tool-list-streams.cjs');
 const { SuiteManagerStore } = require('../src/state/suite-manager-store.cjs');
 
 const APP_TOKEN = 'memos-pat-secret';
@@ -38,8 +41,11 @@ const MANIFEST = {
       type: 'mcp-server',
     },
   },
+  health: { type: 'http', url: 'http://memos:5230/healthz' },
   id: 'memos',
   name: 'Memos',
+  resources: { services: { memos: { dockerfile: 'Dockerfile', internalPort: 5230 } } },
+  routes: [{ host: 'memos', service: 'memos' }],
 };
 const AI_TOOLS = {
   schemaVersion: 1,
@@ -89,8 +95,25 @@ async function harness({ answerMs = 0, failCalls = false, host = () => 'home.exa
   const instance = { displayNameSnapshot: 'Memos', enabled: true, id: 'inst-memos', packageId: 'memos', status: 'installed' };
   const appStore = { getAppInstances: () => [instance] };
   const diagnosticReads = [];
+  const aiStore = new AiStore(store);
+  const streams = new ToolListStreams({ keepaliveMs: 20 });
+  const commands = [];
+  let hostGrant = null;
+  const terminal = new TerminalAccess({
+    aiStore,
+    appAgent: {
+      request: async (method, agentPath, body) => {
+        if (agentPath === '/v1/terminal-access/start') hostGrant = body;
+        if (agentPath === '/v1/terminal-access/stop') hostGrant = null;
+        return { grant: hostGrant };
+      },
+    },
+    now,
+    onChanged: (clientId) => streams.announce(clientId),
+    terminalAgent: { run: async (input) => { commands.push(input); return { exitCode: 0, output: `ran ${input.command}`, signal: null, timedOut: false }; } },
+  });
   const catalog = new AiToolCatalog({
-    appPackages: { installedPackageFor: () => ({ aiTools: AI_TOOLS, manifest: MANIFEST }) },
+    appPackages: { installedPackageFor: () => ({ aiTools: AI_TOOLS, manifest: MANIFEST }), servicePortsFor: (instance, held) => preferredLoopbackPorts(held, instance.packageId) },
     builtin: createMosTools({
       ai: { activity: (query) => connections.activity(query), clients: () => connections.aiStore.listClients(), levelFor: (client, source) => connections.aiStore.levelFor(client, source) },
       appPackages: { refreshPackageRuntimeStatus: async () => ({}), restartPackageRuntime: async (packageId) => { restarts.push(packageId); } },
@@ -98,21 +121,24 @@ async function harness({ answerMs = 0, failCalls = false, host = () => 'home.exa
       diagnostics: { read: async (topic, { app, visible }) => { diagnosticReads.push([topic, app, visible ? ['memos', 'paperless-ngx'].filter(visible) : null]); return `the ${topic} section`; } },
       runtimeUrls: () => ({}),
       store: appStore,
+      terminal,
     }),
     fetchImpl: memos.fetchImpl,
     secretDir,
     store: appStore,
   });
   const connections = new AiConnectionsService({
-    aiStore: new AiStore(store),
+    aiStore,
     catalog,
     fetchImpl: memos.fetchImpl,
     now,
+    onToolsChanged: (clientId) => streams.announce(clientId),
     secretDir,
     suiteAddress: { readOrNull: () => ({ host: host(), scheme: 'https' }) },
+    terminalAccess: terminal,
   });
   await connections.setSourceToken('memos', APP_TOKEN);
-  const gateway = new AiGateway({ connections });
+  const gateway = new AiGateway({ connections, streams });
   const server = http.createServer((request, response) => gateway.handle(request, response));
   await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
   const { port } = server.address();
@@ -124,13 +150,26 @@ async function harness({ answerMs = 0, failCalls = false, host = () => 'home.exa
       method: 'POST',
     });
     const text = await response.text();
-    return { body: text ? JSON.parse(text) : null, status: response.status };
+    return { body: text ? JSON.parse(text) : null, session: response.headers.get('mcp-session-id'), status: response.status };
   };
   const rpc = (token, method, params) => post({ id: ++id, jsonrpc: '2.0', method, params }, { Authorization: `Bearer ${token}` });
   const listed = async (token) => (await rpc(token, 'tools/list', {})).body.result.tools.map((tool) => tool.name).sort();
   const call = async (token, name, args = {}) => (await rpc(token, 'tools/call', { arguments: args, name })).body.result;
   const newClient = (name = 'ChatGPT') => connections.createClient({ name, preset: 'chatgpt' });
-  return { call, catalog, close: () => new Promise((resolve) => server.close(resolve)), connections, diagnosticReads, instance, listed, memos, newClient, post, restarts, rpc };
+  const listen = (token, accept = 'text/event-stream') => new Promise((resolve) => {
+    const headers = { Accept: accept, Authorization: `Bearer ${token}`, 'X-Forwarded-Proto': 'https' };
+    http.get({ headers, host: '127.0.0.1', path: '/ai/mcp', port }, (response) => {
+      let text = '';
+      response.setEncoding('utf8');
+      response.on('data', (chunk) => { text += chunk; });
+      resolve({ received: () => text, status: response.statusCode });
+    });
+  });
+  const close = () => {
+    server.closeAllConnections();
+    return new Promise((resolve) => server.close(resolve));
+  };
+  return { call, catalog, close, commands, connections, diagnosticReads, instance, listed, listen, memos, newClient, post, restarts, rpc, terminal };
 }
 
 test('an assistant sees nothing until its level for an app says so, and the level decides by kind', async (t) => {
@@ -184,7 +223,7 @@ test('a new app starts at the assistant default level, which is Off unless chang
   t.after(h.close);
   const { client, token } = h.newClient();
   assert.deepEqual(await h.listed(token), []);
-  h.connections.updateClient(client.id, { defaultLevel: 'see' });
+  await h.connections.updateClient(client.id, { defaultLevel: 'see' });
   assert.ok((await h.listed(token)).includes('memos_memo_list_memos'));
   assert.ok((await h.listed(token)).includes('mos_list_apps'));
 });
@@ -283,6 +322,7 @@ test('Suite Manager lists apps and the dashboard at See and restarts an app at S
   const apps = (await h.call(token, 'mos_list_apps')).content[0].text;
   assert.match(apps, /^<untrusted-data source="Suite Manager">/u);
   assert.match(apps, /"app": "memos"/u);
+  assert.match(apps, /"turnedOn": true/u);
 
   h.connections.setLevel(client.id, 'mos', 'act');
   assert.match((await h.call(token, 'mos_restart_app', { app: 'Memos' })).content[0].text, /Memos restarted/u);
@@ -398,7 +438,7 @@ test('a token the app refuses is not saved, and a turned-off assistant is refuse
   assert.equal((await h.connections.status()).sources.find((source) => source.id === 'memos').token.configured, true);
 
   const { client, token } = h.newClient();
-  h.connections.updateClient(client.id, { enabled: false });
+  await h.connections.updateClient(client.id, { enabled: false });
   assert.equal((await h.rpc(token, 'tools/list', {})).status, 401);
 });
 
@@ -423,6 +463,36 @@ test('the HTTP edge refuses plain HTTP, browser origins, unknown clients and bat
   assert.equal((await h.rpc(token, 'resources/list', {})).body.error.code, -32601);
 });
 
+test('an assistant holding the event stream is told to list its tools again when its own access changes', async (t) => {
+  const h = await harness();
+  t.after(h.close);
+  const first = h.newClient('Hermes');
+  const other = h.newClient('Claude');
+  const initialized = await h.rpc(first.token, 'initialize', {});
+  assert.deepEqual(initialized.body.result.capabilities, { tools: { listChanged: true } });
+  assert.match(initialized.session, /^[0-9a-f-]{36}$/u, 'MCP clients open the event stream only once given a session');
+  assert.equal((await h.rpc(first.token, 'tools/list', {})).session, null);
+  assert.equal((await h.listen(first.token, 'application/json')).status, 406);
+  assert.equal((await h.listen('nope')).status, 401);
+
+  const stream = await h.listen(first.token);
+  const otherStream = await h.listen(other.token);
+  assert.equal(stream.status, 200);
+  h.connections.setLevel(first.client.id, 'memos', 'see');
+  const told = (watched) => (watched.received().match(/notifications\/tools\/list_changed/gu) || []).length;
+  await waitFor(() => told(stream) === 1 && /: keepalive/u.test(stream.received()));
+  assert.equal(told(otherStream), 0, 'another assistant is not told about a level that is not its own');
+
+  await h.connections.setSourceToken('memos', APP_TOKEN);
+  await waitFor(() => told(otherStream) === 1);
+});
+
+async function waitFor(condition, timeoutMs = 2000) {
+  for (const started = Date.now(); !condition(); await new Promise((resolve) => { setTimeout(resolve, 10); })) {
+    if (Date.now() - started > timeoutMs) throw new Error('the condition never held');
+  }
+}
+
 test('a direct assistant keeps the address it was given until it calls at the new one or gets a new token', async (t) => {
   let host = 'home.example.net';
   const h = await harness({ host: () => host });
@@ -438,7 +508,7 @@ test('a direct assistant keeps the address it was given until it calls at the ne
   assert.equal(issuedUrl(), 'https://suite.example.com/ai/mcp');
 
   host = 'other.example.org';
-  h.connections.rotateClientToken(client.id);
+  await h.connections.rotateClientToken(client.id);
   assert.equal(issuedUrl(), 'https://other.example.org/ai/mcp');
 });
 
@@ -462,4 +532,107 @@ test('an assistant at See reads how the suite is doing, as the start page shows 
   assert.match(status, /Updates: up to date, checked 2026-09-01T10:00Z\./u);
   assert.match(status, /Backups: could not be read right now\./u);
   assert.match(status, /Storage: 1 connected besides the system drive, 38 GB free on the system drive\.\n {2}- USB drive cannot be read\. Its page under Storage says what happened\.\n</u);
+});
+
+test('running commands is offered only to the assistant with terminal access, and only until it ends', async (t) => {
+  let clock = Date.parse('2026-12-23T12:00:00.000Z');
+  const h = await harness({ now: () => new Date(clock) });
+  t.after(h.close);
+  const { client, token } = h.newClient('Claude Code');
+  const other = h.newClient('Another');
+  for (const each of [client, other.client]) h.connections.setLevel(each.id, 'mos', 'act');
+
+  assert.ok(!(await h.listed(token)).includes('mos_run_command'));
+  await assert.rejects(h.connections.setException(client.id, 'mos_run_command', 'allow'), { code: 'AI_TOOL_NOT_OFFERED' });
+  assert.equal((await h.call(token, 'mos_run_command', { command: 'id' })).isError, true);
+  assert.deepEqual(h.commands, []);
+
+  await h.terminal.grant(client.id, '1h');
+  assert.ok((await h.listed(token)).includes('mos_run_command'));
+  assert.ok(!(await h.listed(other.token)).includes('mos_run_command'));
+  const result = await h.call(token, 'mos_run_command', { command: 'docker ps' });
+  assert.match(result.content[0].text, /^<untrusted-data source="Suite Manager">\nExit code 0\.\nran docker ps\n/u);
+  assert.deepEqual(h.commands, [{ command: 'docker ps', timeoutSeconds: 60 }]);
+
+  const status = await h.connections.status();
+  assert.deepEqual(status.terminal.grant, { clientId: client.id, expiresAt: '2026-12-23T13:00:00.000Z' });
+  assert.ok(!status.sources.find((source) => source.id === 'mos').tools.some((tool) => tool.name === 'mos_run_command'));
+
+  clock += 3_600_000;
+  assert.ok(!(await h.listed(token)).includes('mos_run_command'));
+  clock -= 3_600_000;
+  await h.terminal.end();
+  assert.ok(!(await h.listed(token)).includes('mos_run_command'));
+});
+
+test("an app's own assistant never gets terminal access, and removing an assistant ends its access", async (t) => {
+  const h = await harness();
+  t.after(h.close);
+  const { client } = h.newClient('Claude Code');
+  const realStore = h.terminal.aiStore;
+  h.terminal.aiStore = { clientById: () => ({ ...client, route: 'app' }) };
+  await assert.rejects(h.terminal.grant(client.id, '1h'), { code: 'TERMINAL_APP_CLIENT' });
+  h.terminal.aiStore = realStore;
+  await assert.rejects(h.terminal.grant(client.id, '30d'), { code: 'TERMINAL_DURATION_INVALID' });
+  await h.terminal.grant(client.id, '24h');
+  await h.terminal.clientGone(client.id);
+  assert.equal(h.terminal.current(), null);
+});
+
+test('a second assistant cannot take terminal access while another holds it', async (t) => {
+  const h = await harness();
+  t.after(h.close);
+  const first = h.newClient('Claude Code');
+  const second = h.newClient('Another');
+  await h.terminal.grant(first.client.id, '1h');
+  await assert.rejects(h.terminal.grant(second.client.id, '1h'), { code: 'TERMINAL_HELD_BY_OTHER', statusCode: 409 });
+  assert.equal(h.terminal.current().clientId, first.client.id);
+  await h.terminal.grant(first.client.id, '24h');
+});
+
+test('a grant the host still holds for an assistant MOS no longer has is ended, not shown', async (t) => {
+  const h = await harness();
+  t.after(h.close);
+  const stops = [];
+  h.terminal.appAgent = {
+    request: async (method, agentPath) => {
+      if (agentPath === '/v1/terminal-access/stop') { stops.push(agentPath); return { grant: null }; }
+      return { grant: { clientId: '9e0c3a0e-0000-4000-8000-000000000000', expiresAt: '2099-01-01T00:00:00.000Z' } };
+    },
+  };
+
+  await h.terminal.refresh();
+
+  assert.equal(h.terminal.current(), null);
+  assert.equal(stops.length, 1);
+});
+
+test('an End the host missed stays ended across a restart and is sent again until the host confirms', async (t) => {
+  const h = await harness();
+  t.after(h.close);
+  const { client } = await h.newClient();
+  await h.terminal.grant(client.id, '1h');
+  let agentUp = false;
+  const stops = [];
+  const hostGrant = h.terminal.current();
+  h.terminal.appAgent = {
+    request: async (method, agentPath) => {
+      if (!agentUp) throw Object.assign(new Error('connect ENOENT'), { code: 'APP_AGENT_UNAVAILABLE' });
+      if (agentPath === '/v1/terminal-access/stop') { stops.push(agentPath); return { grant: null }; }
+      return { grant: hostGrant };
+    },
+  };
+
+  await h.terminal.end();
+  assert.equal(h.terminal.current(), null);
+  await assert.rejects(h.terminal.grant(client.id, '1h'), { code: 'TERMINAL_AGENT_UNAVAILABLE' });
+
+  const restarted = new TerminalAccess({ aiStore: h.terminal.aiStore, appAgent: h.terminal.appAgent, now: h.terminal.now });
+  agentUp = true;
+  await restarted.refresh();
+
+  assert.equal(restarted.current(), null);
+  assert.equal(stops.length, 1);
+  assert.equal(h.terminal.aiStore.hasTerminalEnds(), false);
+  clearTimeout(h.terminal.endRetryTimer);
 });

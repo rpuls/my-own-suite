@@ -16,7 +16,7 @@ function harness({ backups, clients = [], down = [], instances, sources = [], st
       aiStore: { levelFor: (client, source) => client.levels[source] || client.defaultLevel || 'off', listClients: () => clients },
       catalog: { sources: () => sources, tokenOf: (source) => tokens[source.id] || null },
     },
-    appPackages: { containersDown: async () => (id) => down.includes(id) },
+    appPackages: { runtimeStates: async () => (id) => (down.includes(id) ? 'down' : 'running') },
     backupAgent: { status: async () => backups ?? { backups: [{ createdAt: '2026-11-22T03:00:00Z', owner: 'this' }], places: [{ id: 'nas' }], schedule: { enabled: true, nextRunAt: '2026-11-23T03:00:00Z', timeZone: 'Europe/Amsterdam' } } },
     chatGptTunnel: { status: async () => tunnel },
     installJobs: { get: () => null },
@@ -45,9 +45,9 @@ test('an app that recovers within the grace period is never reported, and its cl
   const h = harness({ down: ['memos'] });
   await h.service.issues();
   h.later(GRACE_MS / 2);
-  h.service.appPackages.containersDown = async () => () => false;
+  h.service.appPackages.runtimeStates = async () => () => 'running';
   await h.service.issues();
-  h.service.appPackages.containersDown = async () => (id) => id === 'memos';
+  h.service.appPackages.runtimeStates = async () => (id) => (id === 'memos' ? 'down' : 'running');
   h.later(GRACE_MS / 2);
   assert.deepEqual(await h.service.issues(), []);
 });
@@ -73,6 +73,15 @@ test('a drive an app keeps its files on names both, and a drive holding only bac
   assert.deepEqual(overview.apps.issues.map((issue) => `${issue.text} ${issue.detail}`), ['Paperless-ngx cannot open its files because WD passport is not connected.']);
   assert.deepEqual(overview.storage.issues.map((issue) => `${issue.text} ${issue.detail}`), ['backup_mos cannot be reached so no backup can be written to it.']);
   assert.deepEqual([overview.storage.places, overview.storage.systemFreeBytes], [1, 400e9]);
+});
+
+test('a drive the update could not reopen asks for Reopen on the storage tile', async () => {
+  const h = harness({ storage: [
+    { apps: ['paperless-ngx'], capabilities: { needsReopen: true }, connected: true, id: 'wd', kind: 'drive', name: 'WD passport', state: 'ready' },
+    { apps: [], capabilities: { needsReopen: true }, connected: true, id: 'spare', kind: 'drive', name: 'Spare', state: 'ready' },
+  ] });
+  const overview = await h.service.overview();
+  assert.deepEqual(overview.storage.issues.map((issue) => `${issue.text} ${issue.detail}`), ['WD passport needs to be reopened so it gets this version\'s settings.']);
 });
 
 test('a refused ChatGPT tunnel and an app with no token are named under AI assistants', async () => {
@@ -106,6 +115,9 @@ test('a failed automatic backup, an old backup and no backup at all are each rep
 
   const none = harness({ backups: { backups: [{ createdAt: '2026-11-22T03:00:00Z', owner: 'other' }], places: [{}], schedule: {} } });
   assert.deepEqual((await none.service.issues()).map((issue) => issue.text), ['No backups of this server yet']);
+
+  const unreachable = harness({ backups: { backups: [], places: [{ lastBackupAt: '2026-11-22T03:00:00Z', state: 'unreachable' }], schedule: {} } });
+  assert.deepEqual((await unreachable.service.issues()).map((issue) => issue.text), [], 'a bucket out of reach still remembers its last backup');
 });
 
 test('a source that cannot answer leaves its own tile unknown and the rest intact', async () => {
@@ -179,7 +191,7 @@ test('an update check that failed reads as unknown, never as up to date', async 
 
 test('apps whose containers the app agent cannot report leave the apps tile unknown', async () => {
   const h = harness();
-  h.service.appPackages.containersDown = async () => null;
+  h.service.appPackages.runtimeStates = async () => null;
   assert.equal((await h.service.overview()).apps, null);
 });
 

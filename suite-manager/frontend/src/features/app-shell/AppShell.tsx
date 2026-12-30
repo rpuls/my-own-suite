@@ -1,6 +1,6 @@
 import { Component, useCallback, useEffect, useState, type ErrorInfo, type ReactNode } from 'react';
 
-import { Drawer, Icon } from '../../components/ui';
+import { Drawer, Icon, Mark } from '../../components/ui';
 import { navigateTo } from '../../lib/navigation';
 import { AiActivityScreen } from '../ai-activity/AiActivityScreen';
 import { AppsScreen } from '../apps/AppsScreen';
@@ -81,13 +81,7 @@ export function AppShell({ onLogout, owner }: AppShellProps) {
     <div className="suite-shell">
       <header className="suite-shell-header">
         <div className="suite-shell-brand">
-          <img
-            alt=""
-            className="suite-shell-mark"
-            height="40"
-            src="/suite-manager/assets/brand/my-own-suite-mark.png"
-            width="40"
-          />
+          <Mark className="suite-shell-mark" />
           <div className="suite-shell-title">
             <span className="mos-eyebrow">My Own Suite</span>
             <strong className="mos-card-title">Suite Manager</strong>

@@ -66,7 +66,7 @@ function jobsHarness(claims) {
 test('an install with an account sets it after the start, retries while the app is not ready, then lets go of the password', async () => {
   const { calls, jobs } = jobsHarness(['APP_ACCOUNT_NOT_READY', 'APP_AGENT_TIMEOUT']);
   const input = { account: { password: PASSWORD }, config: { adminUsername: 'owner' } };
-  const begun = jobs.begin('paperless-ngx', input);
+  const begun = await jobs.begin('paperless-ngx', input);
   assert.deepEqual(begun.steps.map((step) => step.id), ['prepare', 'runtime', 'account', 'address', 'ready']);
   await jobs.lastRun;
 
@@ -78,7 +78,7 @@ test('an install with an account sets it after the start, retries while the app 
 
 test('a refused password fails the account step and leaves the rest to a new sign-in', async () => {
   const { jobs } = jobsHarness(['APP_ACCOUNT_PASSWORD_REJECTED']);
-  jobs.begin('paperless-ngx', { account: { password: PASSWORD }, config: {} });
+  await jobs.begin('paperless-ngx', { account: { password: PASSWORD }, config: {} });
   await jobs.lastRun;
   const job = jobs.get('paperless-ngx');
   assert.equal(job.status, 'failed');
@@ -116,6 +116,7 @@ test('the password reaches only the claim: no config row, no projection, no secr
 
   assert.throws(() => h.service.checkInstallAccount('paperless-ngx', { config: { adminUsername: 'owner' }, password: 'short' }), { code: 'APP_ACCOUNT_INPUT_INVALID' });
   assert.throws(() => h.service.checkInstallAccount('paperless-ngx', { config: { adminUsername: 'not allowed!' }, password: PASSWORD }), { code: 'APP_ACCOUNT_INPUT_INVALID' });
+  assert.throws(() => h.service.checkInstallAccount('paperless-ngx', { config: { adminUsername: '  owner  ' }, password: PASSWORD }), { code: 'APP_ACCOUNT_INPUT_INVALID', message: /without spaces/u });
   assert.ok(h.service.checkInstallAccount('paperless-ngx', { config: { adminUsername: 'owner' }, password: PASSWORD }));
 
   await h.service.installPackage('paperless-ngx', { config: { adminUsername: 'owner' } });
@@ -135,7 +136,7 @@ test('the password reaches only the claim: no config row, no projection, no secr
   assert.equal(h.calls.filter(([kind]) => kind === 'apply').at(-1)[1].awaitingAccount, undefined);
   for (const [kind, input] of h.calls) if (kind !== 'claim') assert.ok(!JSON.stringify(input).includes(PASSWORD), `${kind} must not carry the password`);
   assert.ok(!JSON.stringify(h.store.getAppConfig(instance.id)).includes(PASSWORD));
-  assert.ok(!JSON.stringify(h.store.getAppProjections(instance.id)).includes(PASSWORD));
+  assert.ok(!JSON.stringify(h.service.renderedProjections(instance)).includes(PASSWORD));
   for (const file of [...await filesUnder(h.secretDir), ...await filesUnder(path.join(h.root, 'state'))]) {
     assert.ok(!(await fsp.readFile(file)).includes(PASSWORD), `${file} must not hold the password`);
   }
@@ -187,6 +188,16 @@ test('an env var that reads a secret MOS does not hold is left out of the projec
   const compose = { services: [{ environment: { ADMIN_PASSWORD: '${secret.adminPassword}', SECRET_KEY: '${secret.secretKey}' }, id: 'app' }] };
   const held = [{ key: 'secretKey', rawValue: 'held-value', secret: true, secretRef: 'secretKey' }];
   assert.deepEqual(materializeRuntimeCompose(compose, held).services[0].environment, { SECRET_KEY: 'held-value' });
+});
+
+test('an env var that reads an optional setup field the owner left empty is left out, never shipped as literal text', () => {
+  const { materializeRuntimeCompose, renderDryRunProjections } = require('../src/apps/app-package-internals.cjs');
+  const compose = { services: [{ environment: { EXTRA_URL: '${config.extraUrl}', NAME: '${config.name}' }, id: 'app' }] };
+  const held = [{ key: 'name', secret: false, value: 'Owner' }];
+  assert.deepEqual(materializeRuntimeCompose(compose, held).services[0].environment, { NAME: 'Owner' });
+  // The stored render keeps the reference, as it does for integration env resolved later.
+  const manifest = { health: { type: 'http', url: 'http://app:80/' }, id: 'app', resources: { services: { app: { dockerfile: 'Dockerfile', env: compose.services[0].environment, internalPort: 80 } } }, routes: [] };
+  assert.equal(renderDryRunProjections(manifest, held).find((projection) => projection.kind === 'compose').content.services[0].environment.EXTRA_URL, '${config.extraUrl}');
 });
 
 test('Stirling PDF asks an existing install for nothing, and a new install still needs a sign-in name', () => {

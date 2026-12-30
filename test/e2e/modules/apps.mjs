@@ -5,6 +5,7 @@ import path from 'node:path';
 import { expect, request, test } from '@playwright/test';
 
 import { apiJson } from '../support/api.mjs';
+import { signInForApp } from '../support/auth.mjs';
 import { catalogApps, loadAppModule, requireAppModule } from '../support/catalog.mjs';
 import { appDrive } from '../support/drive.mjs';
 import { fixtureMaker } from '../support/fixtures.mjs';
@@ -86,8 +87,8 @@ async function fillAccountPassword(ctx, app, dialog) {
 }
 
 // An app that can keep files on a drive gets the lab's, so its folders are
-// exercised whether the package requires them or only offers them. A `drive:<fs>`
-// step earlier in the run names the one to take.
+// exercised whether the package requires them or only offers them. The `drive` step earlier
+// in the run makes the one to take; no other drive is ever picked.
 async function pickDrive(ctx, dialog, storage) {
   const choice = dialog.getByRole('radiogroup', { name: storage?.label || 'Drive for its files' });
   // The picker appears once the storage list has loaded; one that is required always does.
@@ -95,9 +96,10 @@ async function pickDrive(ctx, dialog, storage) {
   if (!await choice.isVisible().catch(() => false)) return null;
   await expect(choice.getByRole('radio').first()).toBeVisible({ timeout: 30000 });
   const offered = await choice.locator('input[type=radio]:not([disabled])').evaluateAll((options) => options.map((option) => option.value).filter(Boolean));
-  const drive = offered.includes(ctx.labDrive) ? ctx.labDrive : offered[0];
+  const drive = offered.includes(ctx.labDrive) ? ctx.labDrive : null;
+  if (!drive && storage?.required) throw new Error('This app needs a drive and the lab has not made one for the run. Add the `drive` step before installing it; a drive the run did not make is never used.');
   if (drive) await choice.locator(`input[type=radio][value="${drive}"]`).check();
-  return drive || null;
+  return drive;
 }
 
 // A drive an app can do without is never asked for at install; it is added the
@@ -125,22 +127,8 @@ async function installViaUi(ctx, app) {
   if (app.id === await showcaseApp('app-detail-install')) await capturePageShot(page, 'app-detail-install');
 
   const install = details.getByRole('button', { name: /^Install$/iu });
-  // The server runs the install as one job, so a failed job ends the step with
-  // the job's own answer instead of a twelve-minute wait for Running.
-  let settled = false;
-  let refused = new Promise(() => {});
-  if (await install.isVisible().catch(() => false)) {
-    refused = (async () => {
-      while (!settled) {
-        await page.waitForTimeout(3000);
-        const job = (await packageById(page, app.id)).installJob;
-        if (job?.status === 'failed') {
-          throw new Error(`${app.id} install failed at ${job.steps.find((step) => step.status === 'failed')?.id}: ${job.error?.message}`);
-        }
-      }
-      return new Promise(() => {});
-    })();
-    refused.catch(() => undefined);
+  const installing = await install.isVisible().catch(() => false);
+  if (installing) {
     await install.click();
 
     const dialog = page.getByRole('dialog', { name: `Install ${app.name}` });
@@ -157,17 +145,33 @@ async function installViaUi(ctx, app) {
     await dialog.getByRole('button', { name: /^Install$/iu }).click();
     await expect(dialog).toBeHidden({ timeout: 30000 });
 
-    await expect(details.getByText(/Preparing app|Starting app|Homepage shortcut|Ready to open|Install complete/iu).first()).toBeVisible({ timeout: 30000 });
+    await expect(details.getByText(/Preparing app|Starting app|Creating your user|Checking .+ is ready|Adding Homepage shortcut|Finished/iu).first()).toBeVisible({ timeout: 30000 });
     if (!capturedOnce.has('app-install-progress')) {
       capturedOnce.add('app-install-progress');
       await capturePageShot(page, 'app-install-progress');
     }
   }
 
-  const running = await Promise.race([waitForRunning(page, app.id, { minutes: 20 }), refused]);
-  settled = true;
+  if (installing) await waitForInstallJob(page, app.id, { minutes: 20 });
+  const running = await waitForRunning(page, app.id, { minutes: 20 });
   await closeAppDetails(details);
   return running;
+}
+
+// The server runs the install as one job: a failed job ends the step with its own answer,
+// and the app is running before the job's last steps (address, Homepage) are done.
+async function waitForInstallJob(page, id, { minutes }) {
+  const deadline = Date.now() + minutes * 60 * 1000;
+  while (Date.now() < deadline) {
+    const app = await packageById(page, id);
+    const job = app.installJob;
+    if (job?.status === 'failed') {
+      throw new Error(`${id} install failed at ${job.steps.find((step) => step.status === 'failed')?.id}: ${job.error?.message}`);
+    }
+    if (job ? job.status === 'succeeded' : appRunning(app)) return;
+    await page.waitForTimeout(3000);
+  }
+  throw new Error(`${id} install did not finish in ${minutes} minutes.`);
 }
 
 export async function install(ctx, id) {
@@ -308,8 +312,15 @@ export async function app(ctx, id) {
   await runAppHook(ctx, id, 'journey');
 }
 
+// After a reboot or a restore an app is checked once MOS says it runs, as an owner would open it.
 export async function verify(ctx, id) {
+  await waitForRunning(ctx.page, id);
   await runAppHook(ctx, id, 'verify');
+}
+
+// The hook opens the app in its own fresh page, so neither the app's password session nor the suite's is there to help.
+export async function suiteSignIn(ctx, id) {
+  await runAppHook(ctx, id, 'suiteSignIn', { signInToSuite: (page) => signInForApp(page, ctx.env) });
 }
 
 export async function update(ctx, id) {

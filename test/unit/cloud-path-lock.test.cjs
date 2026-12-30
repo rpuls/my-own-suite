@@ -151,6 +151,17 @@ const { renderBootstrapPlan } = require('../../scripts/installers/bootstrap-cont
 //
 // Moved 2026-11-30, all four: the apt line gained cifs-utils and exfatprogs, which the
 // reconciler already installed, and two units LimitCORE=0. No `echo` line changed.
+//
+// Moved again the same day, all four: Dependabot repinned the caddy:2.11.9-builder image
+// digest, which the installer's `docker image rm` line names. That one line; no
+// `echo` line changed.
+//
+// Moved 2026-12-21, all four: Dependabot repinned the caddy:2.11.9-builder image
+// digest again (cda07fe to 409a9e5). Only the `docker image rm` line differs; no
+// `echo` line changed.
+//
+// Moved 2026-12-23, all four: the installer writes the terminal access agent's unit,
+// never enabled. No `echo` line changed.
 
 function digest(value) {
   return crypto.createHash('sha256').update(value, 'utf8').digest('hex');
@@ -158,19 +169,19 @@ function digest(value) {
 
 const lockedRenderings = [
   {
-    digest: '7ae1b86c31cf2b7c0cfef96ba06dc69addf1835e81b947558ef7bb1188630e95',
+    digest: '3a8f95f453f2aeac588b11bc9da5c86daa763039c0c6bbb8513925809339c96e',
     input: { frontDoor: 'public-vps', publicIpv4: '203.0.113.10' },
     name: 'the public VPS one-line installer',
     output: 'sshBootstrap',
   },
   {
-    digest: 'f103052c74836cc37dda4011879a0145b03229fd8c2e5534a9ade3feb3f8afc5',
+    digest: '3c07a8d296554c6f0104183c5f4347480c461970144162bc22c8180881ab81c6',
     input: { frontDoor: 'public-vps', publicIpv4: '203.0.113.10' },
     name: 'the public VPS cloud-init payload',
     output: 'cloudInit',
   },
   {
-    digest: '0ceb1aff704d48fa853e4111f21ea65aea394350cef64bc583fea9297c9c11f4',
+    digest: '8929f06060f2f02b028d20456ffb5c9fa70c55d3a678f3699d4f2f8ed89f9d0b',
     input: { frontDoor: 'cloud-init', publicIpv4: '203.0.113.10' },
     name: 'the cloud-init front door',
     output: 'cloudInit',
@@ -182,7 +193,7 @@ const lockedRenderings = [
     // and for its install id; nothing the installer prints changed either time.
     // All four moved for the drive coldplug at the end of the bootstrap, and for the
     // unavailable page's light theme; neither prints anything.
-    digest: '853bbc33189213ebca2384c3a0a7254d722c8cdb4b59a5aa7fef21e57d7db1fb',
+    digest: 'aedf7583e4cfb62aea0d00c21c830965714cbba9365a9310a1c380c5daaf1b9f',
     input: {},
     name: 'the default SSH bootstrap',
     output: 'sshBootstrap',

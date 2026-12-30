@@ -49,14 +49,20 @@ Run again with a new password, the same steps are how MOS resets it: an API key 
 
 Immich then starts on the network, and a background job uses the key: if `/media/photos` is mounted, it creates an external library named Photos over it unless one exists, and starts a scan of it. That runs on every start, and MOS restarts the container when the drive is plugged back in, so photos copied onto the drive elsewhere are found then. A failed library step is logged with a `MOS:` prefix and retried at the next start; it never holds the server back.
 
+## Sign In With My Own Suite
+
+The manifest declares `oidc` (redirect paths `/auth/login` and `/user-settings`, `client_secret_post`). `immich-server` gets `MOS_OIDC_ISSUER`, `MOS_OIDC_CLIENT_ID`, `MOS_OIDC_CLIENT_SECRET` and `MOS_OIDC_SUBJECT`, and [entrypoint.sh](./entrypoint.sh) writes an `oauth` block into the config file: button "Sign in with My Own Suite", `autoRegister` and `autoLaunch` off, scope `openid profile`. Password login stays on.
+
+Immich matches a sign-in by `oauthId`, and by email when the token carries one, so the scope leaves `email` out: otherwise, once the owner unlinked, an Immich account with the owner's email would receive the owner's sign-in. At start `link_owner` sets the oldest administrator's `oauthId` to the subject once Immich answers, then records it in `/usr/src/app/upload/.mos-oidc-linked` so an unlink inside Immich is respected; the owner links again from Immich's account settings. `mobileOverrideEnabled` stays off: the provider approves the owner without a question, and Immich's `/api/oauth/mobile-redirect` relay would forward the code to any phone app that claims `app.immich://`. The phone app keeps the password.
+
 ## Health Check
 
 Endpoint: `GET /api/server/ping` (returns `{"res":"pong"}`; the same path the upstream image's own `immich-healthcheck` uses)
 
 ## Notes
 
-- The server and machine-learning images are pinned to the amd64 manifests for Immich v3.4.1. The database and Valkey images follow the amd64 manifests of the digests pinned by the official Immich v3.4.1 Docker Compose file (Valkey 9.1.2) rather than their moving tags, so the package runs the combination upstream tests.
-- Immich database migrations are forward-only. Once a v3.4.1 instance has started and migrated, repinning the images to an earlier Immich version is not supported by upstream.
+- The server and machine-learning images are pinned to the amd64 manifests for Immich v3.4.3. The database and Valkey images follow the amd64 manifests of the digests pinned by the official Immich v3.4.3 Docker Compose file (Valkey 9.1.2) rather than their moving tags, so the package runs the combination upstream tests.
+- Immich database migrations are forward-only. Once a v3.4.3 instance has started and migrated, repinning the images to an earlier Immich version is not supported by upstream.
 - `immich-config.json` sets `backup.beta` to `false`, so the FUTO Backups screens stay hidden. The server still loads the FUTO Backups module, adds its empty `futo_backups_*` tables to the database and logs a harmless warning that both `/data` and `/usr/src/app/upload` exist. Media stays in `/usr/src/app/upload`.
 - Machine learning requires CPU with AVX2 support for optimal performance
 - All services are internal except the main Immich server port

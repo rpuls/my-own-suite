@@ -25,6 +25,13 @@ user.is_active = user.is_staff = user.is_superuser = True
 if created or not user.check_password(password):
     user.set_password(password)
 user.save()
+# Paperless links a sign-in to an account only by its subject, so the owner is linked
+# here, while MOS may sign them in; otherwise their first sign-in would find no account.
+import os
+subject = os.environ.get("MOS_OIDC_SUBJECT", "").strip()
+if subject:
+    from allauth.socialaccount.models import SocialAccount
+    SocialAccount.objects.update_or_create(provider="mos", uid=subject, defaults={"user": user})
 answer(result="created" if created else "updated")
 '
 cd /usr/src/paperless/src || exit 1

@@ -1,6 +1,6 @@
 const { unavailableHandler } = require('../../infrastructure/control-plane-runtime.cjs');
 const { ACCOUNT_VALUE_MAX_LENGTH } = require('../../shared/app-account-contract.cjs');
-const { APP_AGENT_CONTRACT_VERSION } = require('../../shared/app-agent-contract.cjs');
+const { APP_AGENT_CONTRACT_VERSION, HOST_ALIAS_PATTERN, MAX_APP_ROUTES, MAX_APP_SERVICES } = require('../../shared/app-agent-contract.cjs');
 const { detectServerAddress, easyDoorBaseDomain, easyDoorId } = require('../../shared/easy-door.cjs');
 const { SuiteAddressFile } = require('../../shared/suite-address.cjs');
 
@@ -57,7 +57,8 @@ const SAFE_INTERNAL_PATH_PATTERN = /^\/__[A-Za-z0-9/_-]{8,220}$/u;
 const SAFE_TARGET_PATH_PATTERN = /^\/[A-Za-z0-9._~!$&'()*+,;=:@%/?-]{1,220}$/u;
 const PACKAGE_DIGEST_PATTERN = /^sha256:[a-f0-9]{64}$/u;
 const SOURCE_REVISION_PATTERN = /^(?:sha256:[a-f0-9]{64}|[a-f0-9]{40,64})$/u;
-const HEALTH_HOST_PATTERN = /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?::\d{1,5})?$/u;
+const MAX_HOST_ALIASES = 32;
+const HEALTH_HOST_PATTERN =/^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?::\d{1,5})?$/u;
 
 function dockerIdentityFragment(value) {
   return String(value).replace(/^sha256:/u, '').slice(0, 12);
@@ -109,12 +110,21 @@ function assertServiceFolders(folders) {
     throw new AppRuntimeError('INVALID_APP_RUNTIME_REQUEST', 'Service folders must be a list of one to sixteen folders.');
   }
   for (const folder of folders) {
-    if (!exactKeys(folder, ['drive', 'name', 'path'])
+    if (!exactKeys(folder, ['access', 'drive', 'name', 'path'])
+        || !['read', 'write'].includes(folder.access)
         || !FOLDER_DRIVE_PATTERN.test(String(folder.drive))
         || !FOLDER_NAME_PATTERN.test(String(folder.name))
         || !CONTAINER_PATH_PATTERN.test(String(folder.path))) {
       throw new AppRuntimeError('INVALID_APP_RUNTIME_REQUEST', 'A service folder is invalid.');
     }
+  }
+}
+
+// Names the agent points at the host itself; the address is never the request's to choose.
+function assertHostAliases(aliases) {
+  if (aliases === undefined) return;
+  if (!Array.isArray(aliases) || aliases.length > MAX_HOST_ALIASES || !aliases.every((alias) => typeof alias === 'string' && HOST_ALIAS_PATTERN.test(alias))) {
+    throw new AppRuntimeError('INVALID_APP_RUNTIME_REQUEST', 'Service host aliases must be a list of host names.');
   }
 }
 
@@ -136,8 +146,8 @@ function assertRuntimeRequest(input, { allowExpectedInstalledDigest = false } = 
 
   const services = input.compose?.services;
   const routes = input.caddy?.routes;
-  if (!Array.isArray(services) || services.length < 1 || services.length > 8 || !Array.isArray(routes) || routes.length < 1 || routes.length > 8) {
-    throw new AppRuntimeError('INVALID_APP_RUNTIME_REQUEST', 'The app runtime request must declare one to eight services and routes.');
+  if (!Array.isArray(services) || services.length < 1 || services.length > MAX_APP_SERVICES || !Array.isArray(routes) || routes.length < 1 || routes.length > MAX_APP_ROUTES) {
+    throw new AppRuntimeError('INVALID_APP_RUNTIME_REQUEST', `The app runtime request must declare one to ${MAX_APP_SERVICES} services and one to ${MAX_APP_ROUTES} routes.`);
   }
 
   const servicesById = new Map();
@@ -155,11 +165,14 @@ function assertRuntimeRequest(input, { allowExpectedInstalledDigest = false } = 
     if (!Number.isInteger(service?.internalPort) || service.internalPort < 1 || service.internalPort > 65535) {
       throw new AppRuntimeError('INVALID_APP_RUNTIME_REQUEST', 'A service internal port is invalid.');
     }
-    if (!Number.isInteger(service?.loopbackPort) || service.loopbackPort < 1024 || service.loopbackPort > 65535 || loopbackPorts.has(service.loopbackPort)) {
-      throw new AppRuntimeError('INVALID_APP_RUNTIME_REQUEST', 'A service loopback port is invalid.');
+    if (service.loopbackPort !== undefined) {
+      if (!Number.isInteger(service.loopbackPort) || service.loopbackPort < 1024 || service.loopbackPort > 65535 || loopbackPorts.has(service.loopbackPort)) {
+        throw new AppRuntimeError('INVALID_APP_RUNTIME_REQUEST', 'A service loopback port is invalid.');
+      }
+      loopbackPorts.add(service.loopbackPort);
     }
-    loopbackPorts.add(service.loopbackPort);
     assertServiceFolders(service.folders);
+    assertHostAliases(service.hostAliases);
     servicesById.set(service.id, service);
   }
 
@@ -172,7 +185,7 @@ function assertRuntimeRequest(input, { allowExpectedInstalledDigest = false } = 
       throw new AppRuntimeError('INVALID_APP_RUNTIME_REQUEST', 'Each route must reference a declared service.');
     }
     const service = servicesById.get(route.service);
-    if (route?.reverseProxy !== `127.0.0.1:${service.loopbackPort}`) {
+    if (service.loopbackPort === undefined || route?.reverseProxy !== `127.0.0.1:${service.loopbackPort}`) {
       throw new AppRuntimeError('INVALID_APP_RUNTIME_REQUEST', 'Each route must target its assigned loopback port.');
     }
     if (route.internalIcalBridge !== undefined) {
@@ -198,7 +211,7 @@ function assertRuntimeRequest(input, { allowExpectedInstalledDigest = false } = 
   } catch {
     throw new AppRuntimeError('INVALID_APP_RUNTIME_REQUEST', 'The app health URL is invalid.');
   }
-  const healthService = services.find((candidate) => String(candidate.loopbackPort) === healthUrl.port);
+  const healthService = services.find((candidate) => candidate.loopbackPort !== undefined && String(candidate.loopbackPort) === healthUrl.port);
   if (healthUrl.protocol !== 'http:' || healthUrl.hostname !== '127.0.0.1' || !healthService) {
     throw new AppRuntimeError('INVALID_APP_RUNTIME_REQUEST', 'The health check must target the assigned loopback port.');
   }
@@ -207,8 +220,11 @@ function assertRuntimeRequest(input, { allowExpectedInstalledDigest = false } = 
   return { routes: normalizedRoutes, services };
 }
 
+const PUBLIC_URL_PATTERN = /^https?:\/\/[a-z0-9](?:[a-z0-9.-]{0,251}[a-z0-9])?\/$/u;
+const PAGE_URL_PATTERN = /^https?:\/\/[a-z0-9](?:[a-z0-9.-]{0,251}[a-z0-9])?\/[A-Za-z0-9._~!$&'()*+,;=:@%/?-]{0,220}$/u;
+
 function assertHealthCheckRequest(input) {
-  if (!exactKeys(input, ['health', 'packageId'])) {
+  if (!allowedKeys(input, { optional: ['page'], required: ['health', 'packageId'] })) {
     throw new AppRuntimeError('INVALID_APP_RUNTIME_REQUEST', 'Only the documented app health fields are accepted.');
   }
   assertString(input.packageId, 'packageId', PACKAGE_ID_PATTERN);
@@ -225,25 +241,31 @@ function assertHealthCheckRequest(input) {
     throw new AppRuntimeError('INVALID_APP_RUNTIME_REQUEST', 'The health check must target a loopback app port.');
   }
   assertString(input.health.host, 'health.host', HEALTH_HOST_PATTERN);
-  return input.health;
+  if (input.page !== undefined) assertString(input.page, 'page', PAGE_URL_PATTERN);
+  return { ...input.health, page: input.page ?? null };
 }
 
-// Only ever probed through Caddy on this machine, so the URL picks a site, not a destination.
+// Only ever probed through Caddy on this machine, so a URL picks a site, not a destination.
 function assertAddressRequest(input) {
-  if (!exactKeys(input, ['publicUrl'])) {
+  if (!allowedKeys(input, { optional: ['page'], required: ['publicUrl'] })) {
     throw new AppRuntimeError('INVALID_APP_RUNTIME_REQUEST', 'Only the documented app address fields are accepted.');
   }
-  assertString(input.publicUrl, 'publicUrl', /^https?:\/\/[a-z0-9](?:[a-z0-9.-]{0,251}[a-z0-9])?\/$/u);
-  return input;
+  assertString(input.publicUrl, 'publicUrl', PUBLIC_URL_PATTERN);
+  if (input.page !== undefined) {
+    assertString(input.page, 'page', PAGE_URL_PATTERN);
+    if (new URL(input.page).origin !== new URL(input.publicUrl).origin) {
+      throw new AppRuntimeError('INVALID_APP_RUNTIME_REQUEST', 'The page must be on the app\'s own address.');
+    }
+  }
+  return { page: input.page ?? null, publicUrl: input.publicUrl };
 }
 
 // `allowInstance` is what separates an uninstall from a stop: only an uninstall
 // may name the instance whose snapshot and images are to be discarded, so a stop
 // cannot reach either.
-function assertRuntimeRemoveRequest(input, { allowInstance = false, allowVolumes = false } = {}) {
-  const optional = ['services', ...(allowVolumes ? ['volumes'] : [])];
+function assertRuntimeRemoveRequest(input, { allowInstance = false } = {}) {
   const required = ['packageId', ...(allowInstance ? ['installedSourceRevision', 'instanceId'] : [])];
-  if (!allowedKeys(input, { optional, required })) {
+  if (!exactKeys(input, required)) {
     throw new AppRuntimeError('INVALID_APP_RUNTIME_REQUEST', 'Only the documented app runtime removal fields are accepted.');
   }
   assertString(input.packageId, 'packageId', PACKAGE_ID_PATTERN);
@@ -251,15 +273,17 @@ function assertRuntimeRemoveRequest(input, { allowInstance = false, allowVolumes
     assertString(input.instanceId, 'instanceId', /^[0-9a-f-]{36}$/u);
     assertString(input.installedSourceRevision, 'installedSourceRevision', SOURCE_REVISION_PATTERN);
   }
-  const services = input.services === undefined ? [] : input.services;
-  if (!Array.isArray(services) || services.length > 8 || services.some((service) => !DNS_LABEL_PATTERN.test(String(service)))) {
-    throw new AppRuntimeError('INVALID_APP_RUNTIME_REQUEST', 'The app runtime removal service list is invalid.');
+  return { installedSourceRevision: input.installedSourceRevision, instanceId: input.instanceId, packageId: input.packageId };
+}
+
+const MAX_INSTALLED_INSTANCES = 1000;
+
+// Every installed instance, so whatever is not named here counts as left behind.
+function assertOrphanReclaimRequest(input) {
+  if (!exactKeys(input, ['installed']) || !Array.isArray(input.installed) || input.installed.length > MAX_INSTALLED_INSTANCES) {
+    throw new AppRuntimeError('INVALID_APP_RUNTIME_REQUEST', 'Only the documented runtime reclaim fields are accepted.');
   }
-  const volumes = input.volumes === undefined ? [] : input.volumes;
-  if (!Array.isArray(volumes) || volumes.length > 16 || volumes.some((volume) => !DNS_LABEL_PATTERN.test(String(volume)))) {
-    throw new AppRuntimeError('INVALID_APP_RUNTIME_REQUEST', 'The app runtime removal volume list is invalid.');
-  }
-  return { installedSourceRevision: input.installedSourceRevision, instanceId: input.instanceId, packageId: input.packageId, services, volumes };
+  return input.installed.map((instance) => assertRuntimeRemoveRequest(instance, { allowInstance: true }));
 }
 
 // The holder owns the network the two packages meet on and the joiner is attached
@@ -275,10 +299,10 @@ function assertNetworkConnectRequest(input) {
     const label = side === 'holder' ? 'Holder' : 'Joiner';
     const count = input[`${side}ServiceCount`];
     const services = input[`${side}Services`];
-    if (!Number.isInteger(count) || count < 1 || count > 8) {
+    if (!Number.isInteger(count) || count < 1 || count > MAX_APP_SERVICES) {
       throw new AppRuntimeError('INVALID_APP_RUNTIME_REQUEST', `The ${side} service count is invalid.`);
     }
-    if (!Array.isArray(services) || services.length < 1 || services.length > 8) {
+    if (!Array.isArray(services) || services.length < 1 || services.length > MAX_APP_SERVICES) {
       throw new AppRuntimeError('INVALID_APP_RUNTIME_REQUEST', `The ${side} service list is invalid.`);
     }
     for (const serviceId of services) {
@@ -373,10 +397,11 @@ function assertPackageUpdateStageRequest(input) {
   return input;
 }
 
-function runtimeServices(input, routes) {
+function runtimeServices(input) {
   return input.compose.services.map((service) => ({
     dockerfile: service.build.dockerfile,
     environment: resolveEnvironment(service.environment, { publicUrl: input.publicUrl }),
+    hostAliases: [...new Set(service.hostAliases || [])].sort(),
     id: service.id,
     imageTag: packageImageTag({
       packageDigest: input.packageDigest,
@@ -386,9 +411,8 @@ function runtimeServices(input, routes) {
       sourceRevision: input.sourceRevision,
     }),
     internalPort: service.internalPort,
-    loopbackPort: service.loopbackPort,
-    // Published on loopback for Caddy, or for Suite Manager itself when it calls the service.
-    public: routes.some((route) => route.service === service.id) || service.loopback === true,
+    // Suite Manager gives a port only to a service the host reaches: Caddy, the health probe, or itself.
+    ...(service.loopbackPort === undefined ? { public: false } : { loopbackPort: service.loopbackPort, public: true }),
     volumes: service.volumes,
     ...(service.folders ? { folders: service.folders } : {}),
   }));
@@ -412,7 +436,7 @@ function runtimeAdapterInput(input, routes, easyDoorBase = null, appName = null)
     packageDigest: input.packageDigest,
     packageId: input.packageId,
     packageVersion: input.packageVersion,
-    services: runtimeServices(input, routes),
+    services: runtimeServices(input),
     sourceRevision: input.sourceRevision,
   };
 }
@@ -542,24 +566,28 @@ class AppAgentCore {
     return {
       contractVersion: APP_AGENT_CONTRACT_VERSION,
       hostArchitecture: HOST_ARCHITECTURES[process.arch] || null,
+      platformRevision: this.adapter.platformRevision ?? null,
       service: 'mos-app-agent',
     };
   }
 
   // A drive pulled while nobody acted is told on its apps' addresses as soon as
-  // anything looks; reads that find the same drive states write nothing.
+  // anything looks; reads that find the same drive states write nothing. Writers held
+  // off a read-only drive start first, so their address never lands between the two.
   async storageInventory() {
     const inventory = await this.adapter.storage.inventory();
     const driveStates = JSON.stringify((inventory.drives || []).map((drive) => [drive.id, drive.state]).sort());
     if (driveStates !== this.syncedDriveStates) {
       this.syncedDriveStates = driveStates;
+      await this.adapter.holdReadOnlyWriters?.().catch(() => {});
       await this.adapter.syncPausedPages?.(inventory.drives);
     }
     return inventory;
   }
 
   async containerStates() {
-    return { packages: await this.adapter.containerStates() };
+    const { startedAt, states } = await this.adapter.containerStates();
+    return { packages: states, startedAt };
   }
 
   async storageUsage() {
@@ -606,10 +634,6 @@ class AppAgentCore {
     return { ...await this.adapter.ejectDrive(driveOf(input)), status: 'ejected' };
   }
 
-  async checkDrive(input) {
-    return { ...await this.adapter.checkDrive(driveOf(input)), status: 'checked' };
-  }
-
   async snapshotPackage(input) {
     const request = assertPackageSnapshotRequest(input);
     const result = await this.adapter.snapshotAppPackage(request);
@@ -636,7 +660,7 @@ class AppAgentCore {
       instanceId: input.instanceId,
       packageId: input.packageId,
       packageVersion: input.packageVersion,
-      services: runtimeServices(input, routes),
+      services: runtimeServices(input),
       sourceRevision: input.sourceRevision,
     });
     return { ...result, candidateDigest: input.packageDigest, instanceId: input.instanceId, packageId: input.packageId, status: 'built' };
@@ -680,7 +704,7 @@ class AppAgentCore {
       packageVersion: input.packageVersion,
       publicUrl: input.publicUrl,
       sourceRevision: input.sourceRevision,
-      services: runtimeServices(input, routes),
+      services: runtimeServices(input),
     });
     return {
       ...result,
@@ -688,6 +712,17 @@ class AppAgentCore {
       publicUrl: input.publicUrl,
       status: 'applied',
     };
+  }
+
+  startsInProgress() {
+    return { starting: this.adapter.startsInProgress() };
+  }
+
+  async cancelStart(input) {
+    if (!exactKeys(input, ['packageId']) || !PACKAGE_ID_PATTERN.test(String(input.packageId))) {
+      throw new AppRuntimeError('INVALID_APP_RUNTIME_REQUEST', 'A cancel names one app.');
+    }
+    return this.adapter.cancelStart(input.packageId);
   }
 
   appNameOf(packageId) {
@@ -716,6 +751,7 @@ class AppAgentCore {
       healthHost: health.host,
       healthTarget: health.target,
       packageId: input.packageId,
+      ...(health.page ? { page: health.page } : {}),
     });
     return {
       ...result,
@@ -725,18 +761,16 @@ class AppAgentCore {
   }
 
   async waitForAddress(input) {
-    const { publicUrl } = assertAddressRequest(input);
-    return { ...await this.adapter.waitForAppAddress({ publicUrl }), publicUrl };
+    const { page, publicUrl } = assertAddressRequest(input);
+    return { ...await this.adapter.waitForAppAddress({ ...(page ? { page } : {}), publicUrl }), publicUrl };
   }
 
   async remove(input) {
-    const { installedSourceRevision, instanceId, packageId, services, volumes } = assertRuntimeRemoveRequest(input, { allowInstance: true, allowVolumes: true });
+    const { installedSourceRevision, instanceId, packageId } = assertRuntimeRemoveRequest(input, { allowInstance: true });
     const result = await this.adapter.removeAppService({
       ...(instanceId ? { instanceId } : {}),
       ...(installedSourceRevision ? { installedSourceRevision } : {}),
       packageId,
-      serviceIds: services,
-      volumes,
     });
     return {
       ...result,
@@ -745,9 +779,14 @@ class AppAgentCore {
     };
   }
 
+  async reclaimOrphanedRuntime(input) {
+    const installed = assertOrphanReclaimRequest(input);
+    return { ...await this.adapter.reclaimOrphanedRuntime(installed), status: 'reclaimed' };
+  }
+
   async stop(input) {
-    const { packageId, services } = assertRuntimeRemoveRequest(input);
-    const result = await this.adapter.stopAppService({ packageId, serviceIds: services });
+    const { packageId } = assertRuntimeRemoveRequest(input);
+    const result = await this.adapter.stopAppService({ packageId });
     return {
       ...result,
       packageId,
@@ -765,4 +804,4 @@ class AppAgentCore {
   }
 }
 
-module.exports = { AppAgentCore, AppRuntimeError, aliasedEasyDoorBase, assertAiTokenRequest, assertClaimRequest, assertHealthCheckRequest, assertNetworkConnectRequest, assertPackageSnapshotExternalRequest, assertPackageSnapshotRequest, assertRuntimeRemoveRequest, assertRuntimeRequest, exactKeys, packageImageTag, renderAppRoutes, resolveEnvironment };
+module.exports = { AppAgentCore, AppRuntimeError, aliasedEasyDoorBase, assertAiTokenRequest, assertOrphanReclaimRequest, assertClaimRequest, assertHealthCheckRequest, assertNetworkConnectRequest, assertPackageSnapshotExternalRequest, assertPackageSnapshotRequest, assertPackageUpdateActivateRequest, assertRuntimeRemoveRequest, assertRuntimeRequest, exactKeys, packageImageTag, renderAppRoutes, resolveEnvironment };

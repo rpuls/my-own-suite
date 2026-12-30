@@ -33,6 +33,14 @@ The **baseline** is generation 1 as locked in MOS 0.17.0: every package must set
 | [`catalog.aiFeatures`](#the-ai-service-namespace) | 0.24.0 | One sentence on what the app does with that AI service, shown beside its switch and on the site. |
 | [`account`](#the-first-administrator-account) | 0.24.0 | A command the package ships that makes the owner the app's administrator, with the address held until it has run. |
 | [`update.retired`](#what-a-version-stops-holding-updateretired) | 0.24.0 | The setup fields and volumes a version stops declaring, each with a sentence for the owner. Replaces `update.breakingChanges`, which is ignored. |
+| [`storage.folders[].access`](#folders-on-the-owners-drive-storage) | 0.25.0 | `write` lets the app create, change and delete files in its folder on the drive. |
+| [`storage.folders[].additionalMounts`](#folders-on-the-owners-drive-storage) | 0.25.0 | The same folder mounted into more services of the package, each at its own path and access. |
+| [`oidc`](#sign-in-with-my-own-suite-oidc) | 0.25.0 | The app can sign the owner in with their My Own Suite account over OpenID Connect. |
+| [`${oidc.*}`](#the-sign-in-namespace) | 0.25.0 | The app's sign-in client, projected into it while the app is installed and running. |
+| [`assistant`](#acts-as-an-ai-assistant-assistant) | 0.25.0 | The app is one of the owner's AI assistants and may use the suite's tools. |
+| [`${mcp.*}`](#the-tool-server-namespace) | 0.25.0 | The suite's MCP address and the app's own token for it. |
+| [`setup.fields[].ownerKey`](#setup-fields-setupfields) | 0.25.0 | A generated secret the owner makes when they need it, copies once, and can replace or remove in the app's settings. |
+| [`health.page`](#health) | 0.25.0 | The page an owner lands on; the app shows Running, and opens, only once it loads. |
 
 ## A complete minimal manifest
 
@@ -80,7 +88,7 @@ That is a working package once the folder also contains the pinned `Dockerfile`,
 
 ## Services (`resources.services`)
 
-Each key is a DNS-safe service id, which is also the container's hostname on the package-private network.
+Each key is a DNS-safe service id, which is also the container's hostname on the package-private network. A package declares at most 32 services; one with more than 8 sets `minimumMosVersion` 0.25.0 or later, since earlier MOS ran at most 8. A service no route, health check or tool server reaches is internal, such as a database or a background worker, and is never published on the host.
 
 | Field | Required | Meaning |
 | --- | --- | --- |
@@ -120,7 +128,7 @@ Declare `requires` on every service of a package or none: a package with figures
 "routes": [{ "host": "example-app", "service": "example-app" }]
 ```
 
-Each route publishes one HTTPS hostname (`<host>.<suite-domain>`), terminated by MOS and reverse-proxied to the service's `internalPort`. Routes are structured data — raw proxy configuration is refused. Generation 1 routes are HTTP(S) only; a future contract for other protocols would arrive as a separate optional field, not a reinterpretation of `routes`.
+Each route publishes one HTTPS hostname (`<host>.<suite-domain>`), terminated by MOS and reverse-proxied to the service's `internalPort`. Routes are structured data — raw proxy configuration is refused. A package declares at most 32 routes; more than 8 needs `minimumMosVersion` 0.25.0 or later. Generation 1 routes are HTTP(S) only; a future contract for other protocols would arrive as a separate optional field, not a reinterpretation of `routes`.
 
 `kind` says who the address is for: `web` (the default) is a page people open; `api` answers only programs — a webhook, a trigger, an endpoint another app calls. The **Open** button and the Homepage tile use the first route, so when it is `api` Suite Manager shows the address for copying but no **Open** button, and the package must omit `homepage`, since a tile would open nothing. `kind` was added in MOS 0.21.0; a package using it declares `minimumMosVersion` 0.21.0 or later.
 
@@ -136,6 +144,14 @@ Each route publishes one HTTPS hostname (`<host>.<suite-domain>`), terminated by
 
 `type` is `http` in generation 1. The URL's hostname **must be a declared service id** — the probe runs on the package network. Future probe types (`tcp`, …) arrive as new `type` values gated by `minimumMosVersion`.
 
+Many apps answer their health URL before the page an owner uses can load. `page` closes that gap: the path, on the app's first web route, of the page the owner lands on, at most 221 characters.
+
+```json
+"health": { "type": "http", "url": "http://seafile:80/api2/ping/", "page": "/accounts/login/" }
+```
+
+With `page`, the app is ready only when the health URL answers **and** the page loads at the app's own address with a 2xx status. Redirects are followed while they stay on the app's host; a 4xx, a 5xx or a redirect elsewhere is not ready. Until then the app shows **Starting** and its **Open** button waits, after an install, a restart or a reboot, and an update does not finish. Without `page`, any answer below 500 at the address counts, as before. Pick a page that only answers 2xx once the app is really usable, and leave `page` out for an app whose first route is `api`. Added in MOS 0.25.0.
+
 ## Setup fields (`setup.fields`)
 
 The install form, as data. Each field:
@@ -150,6 +166,7 @@ The install form, as data. Each field:
 | `redactedLabel` | Label shown in place of a secret's value. |
 | `default` | Prefill for non-secret fields. The **only** place `${owner.name}` / `${owner.email}` may appear. |
 | `generated` | `{ "kind": "random", "bytes": 16–128, "encoding": "base64url" \| "hex" }` — MOS generates the value at install; the owner is never prompted. |
+| `ownerKey` | Optional boolean, on a `secret` and `generated` field. The value is the owner's to hold, such as an API key. MOS makes it only when the owner asks, in the install form or later in the app's settings, and shows it once to copy; the app's settings also replace or remove it, which restarts the app. MOS never shows a stored key again. Until a key exists the app starts without it: a variable that reads it is left unset, and `required` does not apply, so the app must run without the key. Use it only for a value the app reads on every start: a value the app stores on its first start, such as a database password, would stop matching. |
 
 ## The first administrator (`account`)
 
@@ -175,6 +192,39 @@ Present when MOS creates the app's first administrator. The installer then asks 
 | `reset` | Optional, default `true`. `false` when running the command again cannot change a password, so MOS offers no "Set a new password" for the app. |
 
 The command reads one JSON line, `{"username": "...", "email": "...", "password": "..."}`, then end of input. On success it exits 0 with a last line of `{"result": "created"}` or `{"result": "updated"}`; on failure it exits non-zero with `{"error": "password-rejected" | "username-rejected" | "not-ready" | "failed", "detail": "..."}`, and the detail never contains the password. Afterwards an administrator with that sign-in name exists and has that password, and running it again with the same input changes nothing else. The password must never reach a command line, a child's environment or a file. It runs for at most two minutes, and may also do whatever needs that first administrator session, such as minting the package's own key into its volume.
+
+## Sign in with My Own Suite (`oidc`)
+
+Present when the app can sign the owner in with their My Own Suite account over OpenID Connect. MOS is the identity provider: it registers the app as a client, and while the app is installed and running, fills `${oidc.*}` in the app's environment so the app offers "Sign in with My Own Suite" beside its own sign-in. The app keeps its own accounts, sessions and passwords: phone and TV apps that need a password keep working, and household members keep the accounts the app gave them.
+
+```json
+"oidc": {
+  "redirectPaths": ["/auth/login", "/user-settings"],
+  "tokenEndpointAuthMethod": "client_secret_post"
+}
+```
+
+| Field | Meaning |
+| --- | --- |
+| `redirectPaths` | Required. Paths on the app's own address that the sign-in may return to. MOS registers each under every name the app answers on. A custom scheme such as `app.example://` is not accepted, and no path may be a relay that forwards the code to a phone app: the owner's sign-in passes without a question, and any app on the phone can claim that scheme. Phone apps keep the password. |
+| `tokenEndpointAuthMethod` | Optional. `client_secret_basic` (the default) or `client_secret_post`: how the app sends its client secret. |
+| `pkce` | Optional. MOS requires PKCE (`S256`) unless this is `false`, for an app that cannot send it. |
+
+The owner is the only person MOS signs in. The ID token and userinfo carry `sub` (a stable identifier for the owner on this suite, never their email), `email` with `email_verified: false` (MOS never confirmed the address), `name`, `preferred_username` and `groups` (`["mos-owner"]`). Configure the app so that the owner's sign-in lands on the administrator account the [`account`](#the-first-administrator-account) command made, by linking `${oidc.subject}` to that account: in that command, and once at start for an install made before the app declared `oidc`. Do not rely on matching by email, which another account in the app may claim. Never let the app create a new account from a sign-in it does not recognise.
+
+Every package that declares `oidc` signs the owner in as soon as it is installed, whatever its source, and there is no switch. MOS offers it only while the suite's address uses HTTPS: on plain HTTP the app gets none of the `${oidc.*}` values and must start without them, showing only its own sign-in. It gets them when the suite moves to HTTPS, which re-applies every app. The app learns only that the owner is its owner, and the client MOS registers for it gives it no other power in the suite.
+
+Sign-in with My Own Suite comes in addition to the app's own password, never instead of it. A package that declares `oidc` must keep the app's password sign-in working as a first-class way in: never redirect the app's sign-in page to MOS by itself, and never turn password sign-in off when `${oidc.*}` is present. The package still implements the [`account`](#the-first-administrator-account) command, because phone and TV apps, watches and scripts sign in with that password.
+
+## Acts as an AI assistant (`assistant`)
+
+Present when the app is an AI assistant that works with the owner's other apps through MOS, the way an AI chat on the owner's computer does. While the app is installed, MOS lists it under **Settings → AI assistants** as one more assistant, mints it a token, and fills `${mcp.*}` in its environment. The block is an object; `{}` is all it needs today.
+
+```json
+"assistant": {}
+```
+
+The app starts at Off for every app, MOS's own tools included, so it can reach nothing until the owner raises a level, exactly as for an assistant they added themselves. The owner can turn it off or make it a new token, which restarts the app; it cannot be removed by hand, because uninstalling the app is what removes it, with its token and its levels. A package that declares `assistant` must read `${mcp.*}` in a service's environment, since an assistant that cannot reach the tools means nothing, and must set `minimumMosVersion` to `0.25.0`.
 
 ## Catalog metadata (`catalog`)
 
@@ -233,13 +283,15 @@ What the app needs from the server it is installed on. Suite Manager checks each
 
 ## Folders on the owner's drive (`storage`)
 
-Folders an app reads from a drive the owner picks, such as a media server's films. A `required` drive is picked in the install dialog; an optional one stays out of install and is added later in the app's settings. MOS creates each one as `MOS-files/apps/<id>/<name>` on that drive and mounts it **read-only** at `path` in the named service. The owner fills the folders from any computer: the drive is the way in. The app never learns where a folder lives, only its own path.
+Folders an app reads from, or saves to, on a drive or shared folder the owner picks, such as a media server's films or a recorder's takes. A `required` drive is picked in the install dialog; an optional one stays out of install and is added later in the app's settings. MOS creates each one as `MOS-files/apps/<id>/<name>` on that drive and mounts it at `path` in the named service, **read-only** unless the folder's `access` is `write`. The owner reaches the folders from any computer: the drive is the way in. The app never learns where a folder lives, only its own path.
 
 | Field | Required | Meaning |
 | --- | --- | --- |
 | `folders[].name` | yes | The folder's name as the owner sees it on the drive, such as `Movies`: letters, digits, spaces, `_` and `-`. Unique within the package, ignoring case, because most drives ignore it. |
 | `folders[].service` | yes | The service the folder is mounted into. |
 | `folders[].path` | yes | Absolute path inside that service's container, without `:` or `,`. Must not be one of its volume paths. |
+| `folders[].access` | no | `read` (the default) mounts the folder read-only, for files the owner puts there. `write` mounts it read-write, for files the app makes: recordings, exports, downloads. The service may then create, rename, move and delete files in that folder. |
+| `folders[].additionalMounts` | no | The same folder in more services of this package: a list of `{ "service", "path", "access" }`, each meaning what the folder's own fields mean, for that service alone. A service gets each folder once. Use it when services hand files to each other, such as a downloader and a library manager: with one folder at the same path in both, a file is moved or hard-linked rather than copied. |
 | `required` | no | `true` when the app is no use without the folders. Suite Manager then disables **Install** with "Requires an extra storage device" until a drive formatted as exFAT, NTFS or FAT32 is plugged in. Omitted or `false` lets the owner install without a drive, and the folders are simply not mounted. |
 | `label` | no | What the drive choice is called where the owner picks it, such as `External photo library`. Defaults to "Drive for its files". |
 | `description` | no | One or two sentences under that choice while no drive is picked, saying what a drive adds in the owner's terms. Worth writing for an optional drive: the owner meets it in the app's settings with nothing else to explain it. |
@@ -254,11 +306,38 @@ Folders an app reads from a drive the owner picks, such as a media server's film
 }
 ```
 
-These folders are not app volumes: the suite backup does not include them, and uninstalling the app leaves them on the drive. A drive that is not plugged in keeps the app from starting rather than letting it start against an empty folder. The manifest only says where the folders appear; making the app *use* them, for example by creating a library through its own API at first start, is the package's job, typically in `entrypoint.sh`. Packages from added sources may not declare `storage`.
+These folders are not app volumes: the suite backup does not include them, and uninstalling the app leaves them on the drive, written files included. A drive that is not plugged in keeps the app from starting rather than letting it start against an empty folder. The manifest only says where the folders appear; making the app *use* them, for example by creating a library through its own API at first start, is the package's job, typically in `entrypoint.sh`. Packages from added sources may declare `storage` too: the folders are the only host paths they get, and MOS places them.
 
 Folders only grow across package versions. A version may add folders, but never drop or rename one a published version declared: the owner's files stay in the old folder, and a version that stops declaring it stops mounting it, so the library looks empty after the update. To rename a folder, add the new one, keep the old one, and tell owners in the release note that they can move their files across. The official catalog refuses a version that drops a folder.
 
-`storage` was added in MOS 0.23.0, and unlike other additions the minimum is enforced: a package using it must declare `minimumMosVersion` 0.23.0 or later, because an older MOS would run the app without its folders.
+A written folder works on every drive and shared folder an app can be given. Drives keep no Linux owners: MOS opens every one owned by user and group 61000, folders `0775` and files `0664`, whoever made a file, the owner's own files from another computer included. A service with a `write` folder, its own or an additional mount, runs as `61000:61000` whatever user its image names, and MOS hands that service's volumes to the same user before it first starts. So the image must run as a user it does not choose, as most do; drop `PUID`, `PGID` and similar settings. A file the Dockerfile `COPY`s in keeps the snapshot's root-only mode, so give a script that service runs `RUN chmod 0755` or it cannot start. `chmod` succeeds and changes nothing, and `chown` to any owner but 61000 may fail, so an app should not rely on either. Hard links work on NTFS and on most shared folders, and only within one mount; exFAT and FAT32 have none, so apps fall back to copying, and FAT32 holds no file of 4 GB or more. A service with only `read` folders keeps its image's user and its read-only mounts. While the drive can only be read, because it needs a check or the NAS gives MOS read-only access, an app with a `write` folder stays stopped, or is stopped about a minute after the drive turns read-only while it runs, and says why at its address, and starts again by itself once the drive can be written to. Its readers keep running.
+
+```json
+"storage": {
+  "required": true,
+  "label": "Where takes are saved",
+  "folders": [
+    { "name": "Footage", "service": "studio", "path": "/footage", "access": "write" }
+  ]
+}
+```
+
+```json
+"storage": {
+  "required": true,
+  "folders": [
+    {
+      "name": "Media", "service": "library", "path": "/data", "access": "write",
+      "additionalMounts": [
+        { "service": "downloader", "path": "/data", "access": "write" },
+        { "service": "player", "path": "/data", "access": "read" }
+      ]
+    }
+  ]
+}
+```
+
+`storage` was added in MOS 0.23.0, and unlike other additions the minimum is enforced: a package using it must declare `minimumMosVersion` 0.23.0 or later, because an older MOS would run the app without its folders. `access` and `additionalMounts` follow the same rule from 0.25.0: a package with a `write` folder or an additional mount must declare `minimumMosVersion` 0.25.0 or later, because an older MOS would mount the folder read-only or leave the other services without it.
 
 ## Other top-level fields
 
@@ -284,6 +363,8 @@ A reference is recognized only when the namespace is a lowercase word followed b
 | `${owner.name}` / `${owner.email}` | The suite owner's profile | `setup.fields[].default` only |
 | `${smtp.*}` | The owner's shared outbound email relay | Service env and provisional areas |
 | `${ai.*}` | The AI service the owner chose for this app | Service env only |
+| `${oidc.*}` | The app's client of MOS's sign-in | Service env only |
+| `${mcp.*}` | The suite's tools, for an app that is an assistant | Service env only |
 | `${import.*}` / `${export.*}` | Capability wiring | The provisional capability system only |
 
 Because `${app.publicUrl}` ends in `/`, it concatenates cleanly with a path (`${app.publicUrl}welcome/`) but is the wrong value for a variable that wants a bare origin — some servers reject an origin carrying a path and refuse to start. Compose those as `${app.scheme}://${app.host}`.
@@ -327,6 +408,33 @@ A variable that reads a value MOS does not have is left out of the container, ne
 Say what the app does with the service in `catalog.aiFeatures`: one plain sentence, such as "Suggests a title, tags and who sent it for each document, from what the document says." Settings shows it beside the app's switch, and the public site lists it among the apps with AI features, so neither carries app-specific copy of its own. An app without it is still listed, with its name alone. The field was added in MOS 0.24.0, the same release as the namespace.
 
 **Every reference is validated.** A typo like `${config.adminUserName}` fails validation instead of shipping verbatim into a container env var and failing silently on someone else's machine. An unknown namespace is an error too — a still-future namespace is reserved and arrives gated by `minimumMosVersion`.
+
+### The sign-in namespace
+
+`${oidc.*}` is the app's client of MOS's sign-in, in a package that declares [`oidc`](#sign-in-with-my-own-suite-oidc). The keys are `issuer` (such as `https://home.example.org/oidc`), `discoveryUrl` (the issuer's `/.well-known/openid-configuration`), `clientId`, `clientSecret`, `subject` (the owner's `sub`), and for apps that speak plain OAuth 2 and cannot read discovery, `authorizationEndpoint`, `tokenEndpoint` and `userinfoEndpoint`.
+
+```json
+"env": {
+  "APP_OIDC_ISSUER": "${oidc.issuer}",
+  "APP_OIDC_CLIENT_ID": "${oidc.clientId}",
+  "APP_OIDC_CLIENT_SECRET": "${oidc.clientSecret}"
+}
+```
+
+While the app is stopped, MOS does not sign it in, and a stopped or uninstalled app's client is revoked, so it gets a new secret when it starts again. The issuer follows the suite's address: moving to a domain re-applies the app with the new one. `${oidc.clientSecret}` is secret-grade, like `${smtp.password}`. The namespace was added in MOS 0.25.0; a package that references it must set `minimumMosVersion` to `0.25.0`.
+
+### The tool server namespace
+
+`${mcp.*}` is the suite's tool server, for a package that declares [`assistant`](#acts-as-an-ai-assistant-assistant). There are three keys: `url` is the suite's MCP address over HTTPS (such as `https://home.example.org/ai/mcp`), `token` is the app's own bearer token for it, and `enabled` is `true`.
+
+```json
+"env": {
+  "APP_MCP_URL": "${mcp.url}",
+  "APP_MCP_TOKEN": "${mcp.token}"
+}
+```
+
+The values come all together or not at all. While the suite has no HTTPS address, or the owner has turned the assistant off, every variable that reads the namespace is left out of the container, so the app runs without the suite's tools. What the token may do is decided per app under **Settings → AI assistants**, starting at Off. `${mcp.token}` is secret-grade, like `${oidc.clientSecret}`: MOS mints it at install and keeps it in Suite Manager's state. The namespace was added in MOS 0.25.0; a package that references it must set `minimumMosVersion` to `0.25.0`.
 
 ## Provisional areas — outside the lock
 
@@ -410,7 +518,7 @@ How Suite Manager offers, limits and records these tools: [How MOS works with AI
 
 ## What stays out — permanently
 
-These are refused by design, not omissions to work around: host paths and bind mounts a package chooses itself (the only host folders an app gets are its own `storage` folders, which MOS places), cross-package shared volumes and folders, host networking, device passthrough, privileged containers, the Docker socket, raw Caddy/proxy directives, arbitrary scripts in guides, and OIDC/LDAP/SSO wiring (MOS is deliberately single-owner). If your app cannot be expressed without one of these, that is a platform conversation — open an issue rather than bending the package.
+These are refused by design, not omissions to work around: host paths and bind mounts a package chooses itself (the only host folders an app gets are its own `storage` folders, which MOS places), cross-package shared volumes and folders, host networking, device passthrough, privileged containers, the Docker socket, raw Caddy/proxy directives, arbitrary scripts in guides, and LDAP or any user directory (MOS signs in one owner; everyone else keeps the account an app gave them). If your app cannot be expressed without one of these, that is a platform conversation — open an issue rather than bending the package.
 
 ## Validating a package
 
@@ -420,7 +528,7 @@ npm run apps:manifest:check                # every apps/<app>/
 npm run apps:manifest:check -- path/to/pkg # specific folder(s)
 ```
 
-Or validate structure alone against `apps/manifest.schema.json` with any JSON Schema validator. Semantic rules the schema cannot express (and the checker enforces): template references resolve against declared fields and namespaces; `routes[].service` and the `health` hostname name declared services; declared package files exist and none is inside `e2e/`; screenshots are declared in `packageFiles`; secret fields carry no defaults; volume names are unique per package; `storage` folders name a declared service, are unique ignoring case, and never take a volume's path.
+Or validate structure alone against `apps/manifest.schema.json` with any JSON Schema validator. Semantic rules the schema cannot express (and the checker enforces): template references resolve against declared fields and namespaces; `routes[].service` and the `health` hostname name declared services; declared package files exist and none is inside `e2e/`; screenshots are declared in `packageFiles`; secret fields carry no defaults; volume names are unique per package; `storage` folders name a declared service, are unique ignoring case, never take a volume's path, a `write` folder needs `minimumMosVersion` 0.25.0; and so does a package with more than 8 services or routes.
 
 ## Amendment policy
 

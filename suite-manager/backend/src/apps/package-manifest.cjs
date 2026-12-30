@@ -16,6 +16,7 @@ const { readAiToolsFile } = require('./ai-tools-file.cjs');
 const { validateManifestStructure } = require('./manifest-schema.cjs');
 const { declaredHostRequirements } = require('./host-requirements.cjs');
 const { APP_ID_PATTERN, validateManifestSemantics } = require('./manifest-semantics.cjs');
+const { folderAccessAnywhere, packageIconUrl } = require('./package-contracts.cjs');
 
 const MANIFEST_FILENAME = 'manifest.json';
 const SUPPORTED_RESOURCE_LEVELS = new Set(['low', 'medium', 'high']);
@@ -197,7 +198,7 @@ function publicPackageSummary(manifest, validationErrors = []) {
       usefulness: publicUsefulness(manifest.usefulness),
     },
     icon: manifest.icon || manifest.homepage?.icon || '',
-    iconUrl: hasText(manifest.icon) ? `/suite-manager/api/apps/packages/${encodeURIComponent(manifest.id || '')}/icon` : '',
+    iconUrl: hasText(manifest.icon) ? packageIconUrl(manifest.id || '') : '',
     id: manifest.id || '',
     installStatus: 'not-installed',
     name: manifest.name || manifest.id || 'Unknown package',
@@ -210,6 +211,7 @@ function publicPackageSummary(manifest, validationErrors = []) {
     services,
     storage: publicStorage(manifest.storage),
     account: publicAccount(manifest),
+    signsInWithSuite: isRecord(manifest.oidc),
     setup: {
       fieldCount: Array.isArray(manifest.setup?.fields) ? manifest.setup.fields.length : 0,
       fields: Array.isArray(manifest.setup?.fields)
@@ -221,6 +223,9 @@ function publicPackageSummary(manifest, validationErrors = []) {
           secret: field?.secret === true,
           type: field?.type || '',
           ...(field?.secret === true || field?.default === undefined ? {} : { default: field.default }),
+          ...(field?.ownerKey === true && field?.secret === true && isRecord(field?.generated)
+            ? { ownerKey: { bytes: field.generated.bytes, encoding: field.generated.encoding } }
+            : {}),
         }))
         : [],
     },
@@ -252,7 +257,7 @@ function publicStorage(storage) {
   if (!isRecord(storage) || !Array.isArray(storage.folders)) return null;
   return {
     description: hasText(storage.description) ? storage.description : null,
-    folders: storage.folders.filter((folder) => hasText(folder?.name)).map((folder) => ({ name: folder.name, service: folder.service || '' })),
+    folders: storage.folders.filter((folder) => hasText(folder?.name)).map((folder) => ({ access: folderAccessAnywhere(folder), name: folder.name, service: folder.service || '' })),
     label: hasText(storage.label) ? storage.label : null,
     required: storage.required === true,
   };

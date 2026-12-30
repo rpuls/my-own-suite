@@ -1,6 +1,6 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 
-import { ActionMenu, AdvancedPanel, AppConnect, Dialog, Icon, Notice, Rows, TextInput, Tooltip } from '../../components/ui';
+import { ActionMenu, AdvancedPanel, AppConnect, Dialog, Icon, Notice, Rows, Spinner, TextInput, Tooltip, useSlideOverFocus } from '../../components/ui';
 import { AiAppAccess } from '../settings/ai/AiAppAccess';
 import { AppConfigDialog, ownerDefault } from './AppConfigDialog';
 import { DriveChoice, driveFoldersLine, folderList, useDriveChoice } from './DriveChoice';
@@ -13,7 +13,7 @@ import type { Owner } from '../setup/types';
 import { jsonResponse, postJson } from '../../lib/api';
 import { appSourceLabel, sourceCheckedLabel } from '../../lib/app-sources';
 import { AppHealthIndicator, AppIcon } from './AppCard';
-import { appAddress, appAdvancedFacts, appIconSrc, capabilityLabel, categoryLabel, descriptionFor, failureCopy, formatCores, formatMemory, guideStatusLabel, hasGuide, hasHomepageContribution, hasPrimaryAppDestination, installIncomplete, isCompanionApp, permissionLabel, primaryCategory, requirementsFor, resolveGuideValue, resourceLabel, runtimeApplied, runtimeRouteApplied, serviceExposed, serviceRoleLabel, shortReplaces, summaryFor, updateHeadline, updateJobSteps, updateNoticeTitle } from './model';
+import { appAddress, appAdvancedFacts, appIconSrc, awaitsCertificate, cancellableStart, capabilityLabel, categoryLabel, certificateWaitMessage, descriptionFor, failureCopy, formatCores, formatMemory, guideStatusLabel, hasGuide, hasHomepageContribution, hasPrimaryAppDestination, installIncomplete, isCompanionApp, permissionLabel, primaryCategory, requirementsFor, resolveGuideValue, resourceLabel, runtimeApplied, runtimeRouteApplied, serviceExposed, serviceRoleLabel, shortReplaces, summaryFor, updateHeadline, updateJobSteps, updateNoticeTitle } from './model';
 import type { AppJob, AppPackageSummary, InstallStep, UnmetRequirement, UpdateComparison, UpdateStep } from './types';
 
 // The pasted-external install keeps its own boxed setup form: that flow is
@@ -134,7 +134,7 @@ function AppGuidePanel({
 }
 
 export function InstallButton({ disabled, installing, label = 'Install', onClick, unmet = [] }: { disabled: boolean; installing: boolean; label?: string; onClick: () => void; unmet?: UnmetRequirement[] }) {
-  const button = <button className="mos-btn mos-btn-primary" disabled={disabled || unmet.length > 0} onClick={onClick} type="button">{installing ? 'Installing...' : label}</button>;
+  const button = <button className="mos-btn mos-btn-primary" disabled={disabled || unmet.length > 0} onClick={onClick} type="button">{installing ? <><Spinner reason="apps" />Installing</> : label}</button>;
   return unmet.length ? <Tooltip label={unmet.map((item) => item.reason).join(' ')}>{button}</Tooltip> : button;
 }
 
@@ -173,6 +173,8 @@ export function AppDetail({
 }) {
   const [guideOpen, setGuideOpen] = useState(false);
   const [confirmUninstall, setConfirmUninstall] = useState(false);
+  const layerRef = useRef<HTMLDivElement>(null);
+  useSlideOverFocus(layerRef, onClose);
   // One dialog for install and for settings afterwards, so an app is configured
   // in a single place rather than in a "Prepare" panel before and a separate
   // technical dialog after.
@@ -184,18 +186,25 @@ export function AppDetail({
   const [comparison, setComparison] = useState<UpdateComparison | null>(null);
   const [comparisonError, setComparisonError] = useState('');
   const [comparisonLoading, setComparisonLoading] = useState(false);
+  // A job's step list stays until it has shown every step, after the job itself has ended.
+  const [installStepsActive, setInstallStepsActive] = useState(false);
+  const [updateStepsActive, setUpdateStepsActive] = useState(false);
   const [updateInput, setUpdateInput] = useState<Record<string, string>>({});
   const [startingUpdate, setStartingUpdate] = useState(false);
   const [updateStartedAt, setUpdateStartedAt] = useState('');
   const [applyError, setApplyError] = useState('');
   const [recovering, setRecovering] = useState(false);
   const [recoverError, setRecoverError] = useState('');
+  const [cancelling, setCancelling] = useState(false);
+  const [cancelError, setCancelError] = useState('');
   const updateStorage = comparison?.storage ?? null;
   const updateDrive = useDriveChoice(updateStorage, Boolean(updateStorage));
   // An app reading a drive that did not open looks healthy everywhere else.
   const placedFolders = app.instance?.folders || [];
+  // The drive picker lives in the settings dialog, so a Finish install still missing its drive opens there.
+  const drivePending = app.storage?.required === true && Boolean(app.storage.folders.length) && !placedFolders.length;
   const { storage: serverStorage } = useStorage(placedFolders.length > 0);
-  const driveNotice = placedFolders.length ? appDriveNotice(app.name, serverStorage?.find((item) => item.id === placedFolders[0]!.driveId), folderList(placedFolders)) : null;
+  const driveNotice = placedFolders.length ? appDriveNotice(app, serverStorage?.find((item) => item.id === placedFolders[0]!.driveId), folderList(placedFolders)) : null;
   const ready = runtimeApplied(app);
   const incomplete = installIncomplete(app);
   // A resume keeps the Homepage choice the interrupted install was made with.
@@ -250,11 +259,11 @@ export function AppDetail({
   }, [app.id, owner]);
 
   useEffect(() => {
-    if (dialogJob?.status !== 'succeeded') return;
+    if (dialogJob?.status !== 'succeeded' || updateStepsActive) return;
     setComparison(null);
     setUpdateInput({});
     setUpdateStartedAt('');
-  }, [dialogJob?.status]);
+  }, [dialogJob?.status, updateStepsActive]);
 
   async function prepareUpdate() {
     setComparisonLoading(true);
@@ -292,6 +301,17 @@ export function AppDetail({
   // One action for both recovery states: the backend inspects what the failed
   // update actually left behind and either finishes the pending commit or
   // restores the previous runtime.
+  async function cancelInstall() {
+    setCancelling(true);
+    setCancelError('');
+    try {
+      await postJson(`/suite-manager/api/apps/packages/${encodeURIComponent(app.id)}/install-job/cancel`, {}, `Unable to stop installing ${app.name}.`);
+      await onUpdated();
+    } catch (caught) {
+      setCancelError(caught instanceof Error ? caught.message : `Unable to stop installing ${app.name}.`);
+    } finally { setCancelling(false); }
+  }
+
   async function recoverUpdate() {
     setRecovering(true);
     setRecoverError('');
@@ -342,10 +362,10 @@ export function AppDetail({
     ...(app.instance ? [{ label: 'Uninstall', onSelect: () => setConfirmUninstall(true) }] : []),
   ];
 
-  return <div className={`suite-app-detail-layer${guideOpen ? ' has-guide' : ''}`}>
+  return <div className={`suite-app-detail-layer${guideOpen ? ' has-guide' : ''}`} ref={layerRef}>
     <button aria-label="Close app details" className="suite-app-detail-backdrop" onClick={onClose} tabIndex={-1} type="button" />
     {guideOpen && hasGuide(app) ? <AppGuidePanel app={app} onClose={() => setGuideOpen(false)} onStatus={(status) => onGuideStatus(app, status)} updating={guideUpdating} /> : null}
-    <aside aria-label={`${app.name} details`} aria-modal="true" className="suite-app-detail" role="dialog">
+    <aside aria-label={`${app.name} details`} aria-modal="true" className="suite-app-detail" role="dialog" tabIndex={-1}>
       {/* The first package screenshot is the hero backdrop, fading into the
           drawer surface behind the name. A package without screenshots keeps
           the same arrangement on the plain drawer surface. */}
@@ -359,7 +379,7 @@ export function AppDetail({
           <button aria-label="Close app details" className="suite-app-hero-pill is-round" onClick={onClose} type="button"><Icon name="x" /></button>
         </div>
         <div className="suite-app-detail-hero-bottom">
-          <AppIcon app={app} large solid={Boolean(cover)} />
+          <AppIcon app={app} size="large" solid={Boolean(cover)} />
           <div className="suite-app-detail-heading">
             <div className="suite-app-detail-title-row">
               <h2>{app.name}</h2>
@@ -377,10 +397,10 @@ export function AppDetail({
             hero never scrolls, so these stay reachable however far down the
             owner has read. */}
         <div className="suite-app-action-bar">
-          {waitingForSignIn ? <button className="mos-btn mos-btn-primary" disabled={installing} onClick={() => setConfigOpen(true)} type="button">{installing ? "Setting up..." : "Choose your sign-in"}</button> : updateWaiting ? <>
-            <button className="mos-btn mos-btn-primary" disabled={comparisonLoading || updateRunning} onClick={() => void prepareUpdate()} type="button">{updateRunning ? 'Updating...' : comparisonLoading ? 'Checking update...' : 'Review update'}</button>
+          {waitingForSignIn ? <button className="mos-btn mos-btn-primary" disabled={installing} onClick={() => setConfigOpen(true)} type="button">{installing ? <><Spinner reason="apps" />Setting up</> : 'Choose your sign-in'}</button> : updateWaiting ? <>
+            <button className="mos-btn mos-btn-primary" disabled={comparisonLoading || updateRunning} onClick={() => void prepareUpdate()} type="button">{updateRunning ? <><Spinner reason="apps" />Updating</> : comparisonLoading ? <><Spinner />Checking update</> : 'Review update'}</button>
             {primaryDestination ? <a className="mos-btn mos-btn-secondary" href={url}>Open {app.name}</a> : null}
-          </> : ready && primaryDestination ? <a className="mos-btn mos-btn-primary" href={url}>Open {app.name}</a> : ready && isCompanionApp(app) && installedCompatiblePeers.length ? <button className="mos-btn mos-btn-primary" onClick={() => onSelect(installedCompatiblePeers[0]!)} type="button">View compatible app</button> : ready && isCompanionApp(app) ? <button className="mos-btn mos-btn-primary" disabled type="button">Install compatible app</button> : disabled ? <button className="mos-btn mos-btn-primary" disabled={installing} onClick={() => onLifecycle(app, 'enable')} type="button">{installing ? 'Starting...' : 'Start'}</button> : incomplete ? <InstallButton disabled={installing} installing={installing} label="Finish install" onClick={() => onInstall(app, { showOnHomepage: resumeHomepage })} unmet={app.unmetRequirements} /> : <InstallButton disabled={!app.validation.valid || installing} installing={installing} onClick={() => setConfigOpen(true)} unmet={app.unmetRequirements} />}
+          </> : ready && primaryDestination ? (app.starting ? <button className="mos-btn mos-btn-primary" disabled type="button">Open {app.name}</button> : <a className="mos-btn mos-btn-primary" href={url}>Open {app.name}</a>) : ready && isCompanionApp(app) && installedCompatiblePeers.length ? <button className="mos-btn mos-btn-primary" onClick={() => onSelect(installedCompatiblePeers[0]!)} type="button">View compatible app</button> : ready && isCompanionApp(app) ? <button className="mos-btn mos-btn-primary" disabled type="button">Install compatible app</button> : disabled ? <button className="mos-btn mos-btn-primary" disabled={installing} onClick={() => onLifecycle(app, 'enable')} type="button">{installing ? <><Spinner reason="apps" />Starting</> : 'Start'}</button> : incomplete ? <InstallButton disabled={installing} installing={installing} label="Finish install" onClick={() => (drivePending ? setConfigOpen(true) : onInstall(app, { showOnHomepage: resumeHomepage }))} unmet={app.unmetRequirements} /> : <InstallButton disabled={!app.validation.valid || installing} installing={installing} onClick={() => setConfigOpen(true)} unmet={app.unmetRequirements} />}
           {ready && !waitingForSignIn && hasGuide(app) && !guideCompleted ? <button className="mos-btn mos-btn-secondary" disabled={guideUpdating} onClick={openGuide} type="button">{guideStatusLabel(app)}</button> : null}
           <span className="suite-app-action-spacer" />
           {maintenanceActions.length ? <ActionMenu ariaLabel="More app actions" disabled={installing || guideUpdating || updateRunning} items={maintenanceActions} /> : null}
@@ -400,6 +420,9 @@ export function AppDetail({
       </header>
 
       <div className="suite-app-detail-scroll">
+        {!ready && app.unmetRequirements.length ? <Notice title={`${app.name} cannot be installed yet`} variant="info">
+          <p>{app.unmetRequirements.map((item) => item.reason).join(' ')}</p>
+        </Notice> : null}
         {app.instance?.updateRecovery ? <Notice title="App update needs attention" variant="warning">
           <p>{app.instance.updateRecovery.state === 'retry-safe'
             ? 'The update stopped before changing the running app. Review the latest update and try again.'
@@ -408,7 +431,7 @@ export function AppDetail({
               : 'The update installed its new version but stopped before recording it. Finish the update to bring this record in line with what is running.'}</p>
           {app.instance.updateRecovery.state !== 'retry-safe' ? <p>
             <button className="mos-btn mos-btn-secondary" disabled={recovering} onClick={() => void recoverUpdate()} type="button">
-              {recovering ? 'Recovering...' : app.instance.updateRecovery.state === 'rollback-required' ? 'Restore previous version' : 'Finish update'}
+              {recovering ? <><Spinner reason="apps" />Recovering</> : app.instance.updateRecovery.state === 'rollback-required' ? 'Restore previous version' : 'Finish update'}
             </button>
           </p> : null}
           {recoverError ? <p role="alert">{recoverError}</p> : null}
@@ -445,13 +468,19 @@ export function AppDetail({
 
         {driveNotice ? <Notice title={driveNotice.title} variant={driveNotice.variant}><p>{driveNotice.body} <a className="mos-link" href={STORAGE_SETTINGS_PATH} onClick={openStorageSettings}>{driveNotice.linkLabel}</a>.</p></Notice> : null}
 
-        <ProgressSteps error={failureOnRecord ? '' : installError} errorTitle="Install needs attention" steps={installSteps} />
+        <ProgressSteps error={failureOnRecord ? '' : installError} errorTitle="Install needs attention" onActive={setInstallStepsActive} steps={installing || installStepsActive || installError ? installSteps : []} />
+        {cancellableStart(app) || cancelling ? <div className="suite-app-install-cancel">
+          <button className="mos-btn mos-btn-secondary" disabled={cancelling} onClick={() => void cancelInstall()} type="button">{cancelling ? <><Spinner reason="apps" />Stopping</> : 'Stop installing'}</button>
+        </div> : null}
+        {cancelError ? <Notice title="The install did not stop" variant="error"><p>{cancelError}</p></Notice> : null}
         {app.installJob?.status === 'succeeded' && app.installJob.notice ? <Notice title="Its web address is not open yet" variant="warning">
           <p>{app.installJob.notice.message}</p>
           <AdvancedPanel facts={[{ label: 'Address check', value: app.installJob.notice.detail }]} reveal="technical-mode" />
+        </Notice> : ready && awaitsCertificate(app) ? <Notice title="Its web address is not open yet" variant="warning">
+          <p>{certificateWaitMessage(app)}</p>
         </Notice> : null}
         {/* An update left running when its dialog closed, or begun before a reload. */}
-        {!comparison && updateRunning ? <ProgressSteps error="" errorTitle="" steps={updateJobSteps(app.updateJob)} /> : null}
+        {!comparison && (updateRunning || updateStepsActive) ? <ProgressSteps error="" errorTitle="" onActive={setUpdateStepsActive} steps={updateJobSteps(app.updateJob)} /> : null}
 
         {!app.validation.valid ? <Notice title="This package cannot be installed yet" variant="warning"><ul>{app.validation.errors.map((item) => <li key={item}>{item}</li>)}</ul></Notice> : null}
         {app.packageErrors?.length ? <Notice title="This package cannot be installed" variant="warning">
@@ -464,8 +493,8 @@ export function AppDetail({
             same one: an added source's app is not reviewed either way. */}
         {app.external ? <Notice title="Unverified external package" variant="warning">
           <p>{app.instance
-            ? 'You installed this app from a source you added, not the verified MOS catalog. MOS has not reviewed its code and cannot vouch for any privacy claims it makes. It runs with a restricted profile: only its own named storage and its own web addresses.'
-            : 'This app comes from a source you added, not the verified MOS catalog. MOS has not reviewed its code or checked any privacy claims. Installing it builds its Dockerfiles on your server, which runs commands the publisher wrote — with network access — before any of MOS’s runtime restrictions apply. Once running, it is restricted to its own named storage and its own web addresses.'}</p>
+            ? 'You installed this app from a source you added, not the verified MOS catalog. MOS has not reviewed its code and cannot vouch for any privacy claims it makes. It runs with a restricted profile: only its own named storage, the folders it asks for on a drive you pick, and its own web addresses.'
+            : 'This app comes from a source you added, not the verified MOS catalog. MOS has not reviewed its code or checked any privacy claims. Installing it builds its Dockerfiles on your server, which runs commands the publisher wrote — with network access — before any of MOS’s runtime restrictions apply. Once running, it is restricted to its own named storage, the folders it asks for on a drive you pick, and its own web addresses.'}</p>
         </Notice> : null}
 
         {app.catalogUpdate?.status === 'update-available' && app.catalogUpdate.available ? <section className="suite-app-update-summary">
@@ -487,7 +516,7 @@ export function AppDetail({
           {app.catalogUpdate.available.sourceChannel === 'added-source' ? <p>
             {`A source you added publishes this${sourceReadAt ? `, as MOS read its list ${sourceCheckedLabel(sourceReadAt)}` : ''}. MOS re-reads each source every few hours, and reviewing the update asks the repository directly. Nothing here has been reviewed by MOS.`}
           </p> : null}
-          {updateWaiting ? null : <button className="mos-btn mos-btn-secondary" disabled={comparisonLoading} onClick={() => void prepareUpdate()} type="button">{comparisonLoading ? 'Checking update...' : 'Review update'}</button>}
+          {updateWaiting ? null : <button className="mos-btn mos-btn-secondary" disabled={comparisonLoading} onClick={() => void prepareUpdate()} type="button">{comparisonLoading ? <><Spinner />Checking update</> : 'Review update'}</button>}
           {comparisonError ? <p role="alert">{comparisonError}</p> : null}
         </section> : null}
 
@@ -499,7 +528,7 @@ export function AppDetail({
           <p>{sourceReadAt
             ? `MOS read what this source publishes ${sourceCheckedLabel(sourceReadAt)}, and it offers nothing newer than what you have. Checking asks its repository directly, right now.`
             : 'MOS has no current list of what this source publishes, so it cannot say whether a newer version exists — the source may have been removed or paused, or it may no longer publish this app. Checking asks its repository directly, right now.'}</p>
-          <button className="mos-btn mos-btn-secondary" disabled={comparisonLoading} onClick={() => void prepareUpdate()} type="button">{comparisonLoading ? 'Checking...' : 'Check for updates'}</button>
+          <button className="mos-btn mos-btn-secondary" disabled={comparisonLoading} onClick={() => void prepareUpdate()} type="button">{comparisonLoading ? <><Spinner />Checking</> : 'Check for updates'}</button>
           {comparisonError ? <p role="alert">{comparisonError}</p> : null}
         </section> : null}
 
@@ -584,7 +613,7 @@ export function AppDetail({
                   <small>{connection.provider.name} - {status}</small>
                 </div>
                 <button className="mos-btn mos-btn-primary" disabled={!connection.ready || busy || installing} onClick={() => onConnect(connection)} type="button">
-                  {busy ? 'Connecting...' : connection.ready ? connection.actionLabel : 'Unavailable'}
+                  {busy ? <><Spinner reason="apps" />Connecting</> : connection.ready ? connection.actionLabel : 'Unavailable'}
                 </button>
               </article>;
             })}
@@ -636,7 +665,9 @@ export function AppDetail({
       packageId={app.id}
       running={ready && !app.instance?.awaitingAccount}
       service={app.routes[0]?.service || app.services[0]?.id || app.id}
+      stopped={app.instance?.enabled === false}
       storage={app.storage}
+      suiteSignIn={app.suiteSignIn || null}
       webAddress={appAddress(app)}
       webAddressKind={app.routes[0]?.kind || 'web'}
     /> : null}
@@ -713,7 +744,7 @@ export function AppDetail({
     {comparison ? <Dialog
       footer={<>
         <button className="mos-btn mos-btn-secondary" disabled={startingUpdate} onClick={() => setComparison(null)} type="button">{comparison.updateStatus === 'update-available' && !updating ? 'Cancel' : 'Close'}</button>
-        {comparison.updateStatus === 'update-available' ? <button className="mos-btn mos-btn-primary" disabled={!canApplyUpdate} onClick={() => void applyUpdate()} type="button">{updating ? 'Updating...' : 'Update'}</button> : null}
+        {comparison.updateStatus === 'update-available' ? <button className="mos-btn mos-btn-primary" disabled={!canApplyUpdate} onClick={() => void applyUpdate()} type="button">{updating ? <><Spinner reason="apps" />Updating</> : 'Update'}</button> : null}
       </>}
       onClose={() => { if (!startingUpdate) setComparison(null); }}
       title={`Review ${app.name} update`}
@@ -772,7 +803,7 @@ export function AppDetail({
         {updateStorage ? <DriveChoice appName={app.name} backupsKnown={updateDrive.backupsKnown} busy={updating} drive={updateDrive.drive} entries={updateDrive.entries} names={updateDrive.names} onChange={updateDrive.setDrive} onReload={updateDrive.reload} storage={updateStorage} /> : null}
         {applyError ? <Notice title="The update did not finish" variant="warning"><p>{applyError}</p></Notice> : null}
         {dialogJob ? <>
-          <ProgressSteps error={dialogJob.error?.message || (dialogJob.status === 'failed' ? `Unable to update ${app.name}.` : '')} errorTitle="The update did not finish" steps={updateJobSteps(dialogJob)} />
+          <ProgressSteps error={dialogJob.error?.message || (dialogJob.status === 'failed' ? `Unable to update ${app.name}.` : '')} errorTitle="The update did not finish" onActive={setUpdateStepsActive} steps={updateJobSteps(dialogJob)} />
           {dialogJob.status === 'running' ? <p className="suite-meta">You can close this window. The update carries on, and its progress stays on this page.</p> : null}
         </> : null}
         <AdvancedPanel output={JSON.stringify(comparison, null, 2)} reveal="technical-mode" />

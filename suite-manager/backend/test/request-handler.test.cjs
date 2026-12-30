@@ -189,3 +189,20 @@ test('the MCP address goes to the AI gateway, signed in or not, and through the 
   });
   assert.deepEqual(handled, ['/ai/mcp', '/ai/mcp']);
 });
+
+test('Suite Manager pages refuse to be framed by a sibling app, and Homepage is left alone', async () => {
+  await withHandler({ frontendDistDir: frontendDistDir(), ...countingHomepage() }, async (request) => {
+    const page = await request('GET', '/suite-manager/', { signedIn: false });
+    assert.equal(page.headers['content-security-policy'], "frame-ancestors 'none'");
+    assert.equal(page.headers['x-frame-options'], 'DENY');
+    assert.equal((await request('GET', '/suite-manager/api/build', { signedIn: false })).headers['x-frame-options'], 'DENY');
+    assert.equal((await request('GET', '/')).headers['x-frame-options'], undefined);
+  });
+});
+
+test('a cookie that is not valid percent-encoding is read as it is, not fatal', async () => {
+  await withHandler({ frontendDistDir: frontendDistDir() }, async (request) => {
+    const page = await request('GET', '/suite-manager/', { headers: { cookie: 'a=%; other=%E0%A4%A' }, signedIn: false });
+    assert.equal(page.status, 200);
+  });
+});

@@ -6,6 +6,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const { execFileSync, spawnSync } = require('node:child_process');
 const { DatabaseSync } = require('node:sqlite');
+const { TERMINAL_AGENT_UNIT, TERMINAL_GRANT_DROPIN } = require('../../shared/terminal-access.cjs');
 
 function ensureDir(dir) { fs.mkdirSync(dir, { recursive: true }); }
 
@@ -63,6 +64,10 @@ class BackupSystemAdapter {
 
   async stopService(name) { this.optionalCommand('systemctl', ['stop', name], { timeout: 120_000 }); }
   async startService(name) { this.optionalCommand('systemctl', ['start', name], { timeout: 120_000 }); }
+  async endTerminalAccess() {
+    this.optionalCommand('systemctl', ['stop', TERMINAL_AGENT_UNIT], { timeout: 30_000 });
+    fs.rmSync(TERMINAL_GRANT_DROPIN, { force: true });
+  }
   // The answer is returned rather than discarded. Caddy refuses a whole config
   // it cannot provision, keeps serving the one it already had, and exits
   // non-zero — so a reload that is thrown away is exactly how a machine ends up

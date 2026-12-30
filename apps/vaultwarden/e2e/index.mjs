@@ -22,12 +22,19 @@ async function visible(locator) {
   return locator.isVisible().catch(() => false);
 }
 
-// The web vault suggests its browser extension after the first sign-in.
+// The web vault suggests its browser extension after the first sign-in, at times only once it
+// has shown the vault, and sends a direct visit back to the prompt: skipped until the vault stays.
 async function skipExtensionPrompt(page) {
-  if (!/#\/setup-extension/iu.test(page.url())) return;
-  await page.getByRole('button', { name: /add it later/iu }).click({ timeout: 10000 }).catch(() => undefined);
-  await page.getByText(/skip to web app/iu).click({ force: true, timeout: 10000 }).catch(() => undefined);
-  if (/#\/setup-extension/iu.test(page.url())) await page.goto(`${new URL(page.url()).origin}/#/vault`);
+  await expect(async () => {
+    if (/#\/setup-extension/iu.test(page.url())) {
+      const skip = page.getByRole('link', { name: /skip to web app/iu });
+      if (!(await visible(skip))) await page.getByRole('button', { name: /add it later/iu }).click({ timeout: 5000 });
+      await skip.click({ timeout: 5000 });
+    }
+    await expect(page).toHaveURL(/#\/vault/iu, { timeout: 3000 });
+    await page.waitForTimeout(2000);
+    expect(page.url()).toMatch(/#\/vault/iu);
+  }).toPass({ intervals: [1000], timeout: 90000 });
 }
 
 async function signIn(page, env, email) {

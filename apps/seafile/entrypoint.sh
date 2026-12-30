@@ -218,10 +218,56 @@ with open(path, "w", encoding="utf-8") as f:
 PY
 }
 
+# "Sign in with My Own Suite" (${oidc.*}, as MOS_OIDC_*), while the owner allows it:
+# a MOS-owned block like the email one, removed again when MOS may not sign them in.
+# Seafile links the sign-in to the account whose login is that email, which is the
+# owner's; unknown users are never created, so nobody else gets in this way.
+patch_seahub_oauth_settings() {
+  [ -f "$SEAHUB_SETTINGS_FILE" ] || return 0
+  command -v python3 >/dev/null 2>&1 || return 0
+  SEAHUB_SETTINGS_FILE="$SEAHUB_SETTINGS_FILE" python3 - <<'PY' || echo "MOS: sign-in settings patch failed; Seafile keeps its own sign-in only"
+import os, re
+path = os.environ["SEAHUB_SETTINGS_FILE"]
+begin, end = "# >>> MOS OAUTH (managed) >>>", "# <<< MOS OAUTH (managed) <<<"
+try:
+    with open(path, encoding="utf-8") as f:
+        text = f.read()
+except OSError:
+    raise SystemExit(0)
+text = re.sub(re.escape(begin) + r".*?" + re.escape(end) + r"\n?", "", text, flags=re.S)
+env = os.environ
+if env.get("MOS_OIDC_CLIENT_ID", "").strip():
+    scheme = env.get("SEAFILE_SERVER_PROTOCOL", "https")
+    block = "\n".join([
+        begin,
+        "ENABLE_OAUTH = True",
+        "OAUTH_CREATE_UNKNOWN_USER = False",
+        "OAUTH_ACTIVATE_USER_AFTER_CREATION = False",
+        "OAUTH_ENABLE_INSECURE_TRANSPORT = %s" % ("True" if scheme == "http" else "False"),
+        "OAUTH_CLIENT_ID = %r" % env["MOS_OIDC_CLIENT_ID"],
+        "OAUTH_CLIENT_SECRET = %r" % env.get("MOS_OIDC_CLIENT_SECRET", ""),
+        "OAUTH_REDIRECT_URL = %r" % ("%s://%s/oauth/callback/" % (scheme, env.get("SEAFILE_SERVER_HOSTNAME", ""))),
+        "OAUTH_PROVIDER = 'mos'",
+        "OAUTH_PROVIDER_DOMAIN = 'mos'",
+        "OAUTH_AUTHORIZATION_URL = %r" % env.get("MOS_OIDC_AUTHORIZATION_ENDPOINT", ""),
+        "OAUTH_TOKEN_URL = %r" % env.get("MOS_OIDC_TOKEN_ENDPOINT", ""),
+        "OAUTH_USER_INFO_URL = %r" % env.get("MOS_OIDC_USERINFO_ENDPOINT", ""),
+        "OAUTH_SCOPE = ['openid', 'profile', 'email']",
+        "OAUTH_ATTRIBUTE_MAP = {'sub': (True, 'uid'), 'name': (False, 'name')}",
+        end,
+        "",
+    ])
+    text = text.rstrip("\n") + "\n" + block
+with open(path, "w", encoding="utf-8") as f:
+    f.write(text)
+PY
+}
+
 patch_seahub_proxy_settings
 patch_seafdav_settings
 patch_seahub_onlyoffice_settings
 patch_seahub_email_settings
+patch_seahub_oauth_settings
 patch_seahub_onlyoffice_runtime
 
 (
@@ -233,6 +279,7 @@ patch_seahub_onlyoffice_runtime
       patch_seahub_proxy_settings
       patch_seahub_onlyoffice_settings
       patch_seahub_email_settings
+      patch_seahub_oauth_settings
     fi
     patch_seafdav_settings
     if [ -f "$SEAHUB_SETTINGS_FILE" ] && [ -f "$onlyoffice_utils_file" ] && grep -q "_get_onlyoffice_internal_seafile_url" "$onlyoffice_utils_file" && [ -f "$SEAFDAV_SETTINGS_FILE" ] && grep -q "^enabled = true" "$SEAFDAV_SETTINGS_FILE"; then
@@ -242,5 +289,36 @@ patch_seahub_onlyoffice_runtime
     sleep 1
   done
 ) &
+
+# Ties the owner's MOS identity to the administrator once Seahub answers, so Seafile never
+# matches the sign-in by email. A later unlink inside Seafile is respected.
+link_owner() {
+  marker=/shared/seafile/.mos-oidc-linked
+  [ "$(cat "$marker" 2>/dev/null)" = "$MOS_OIDC_SUBJECT" ] && return 0
+  i=0
+  while [ $i -lt 120 ]; do
+    if /usr/local/lib/mos/mos-seahub '
+import os
+from seaserv import ccnet_api
+from seahub.auth.models import SocialAuthUser
+from seahub.profile.models import Profile
+subject = os.environ["MOS_OIDC_SUBJECT"].strip()
+email = os.environ.get("INIT_SEAFILE_ADMIN_EMAIL", "").strip().lower()
+if not SocialAuthUser.objects.filter(provider="mos", uid=subject).exists():
+    user = ccnet_api.get_emailuser(Profile.objects.get_username_by_contact_email(email) or email)
+    if user is None or not user.is_staff:
+        raise SystemExit(1)
+    SocialAuthUser.objects.add(user.email, "mos", subject)
+    print("MOS: linked My Own Suite sign-in to the administrator")
+' </dev/null; then
+      echo "$MOS_OIDC_SUBJECT" > "$marker"
+      return 0
+    fi
+    i=$((i + 1))
+    sleep 5
+  done
+}
+
+[ -n "${MOS_OIDC_SUBJECT:-}" ] && link_owner &
 
 exec /sbin/my_init -- /scripts/enterpoint.sh

@@ -4,6 +4,173 @@ This file records architectural decisions that should survive beyond a single is
 
 For documentation ownership rules, see [docs/README.md](./README.md).
 
+## 2026-12-19: A Home Server On An Owned Domain Holds One Wildcard Certificate
+
+Decision: a home server on an owned domain orders one certificate, `*.<domain>`, through Cloudflare DNS-01, and every host MOS serves under the domain uses it: `home.`, every app and every Homepage route. `renderCaddyfile` names it in the global `tls_automate_names` option (Caddy 2.11.6 or later), which manages the certificate without adding a site, and Caddy skips any name a managed wildcard covers. App and Homepage route blocks stay in their own files, rendered by their agents, with no `tls` of their own. The apex is not a host MOS serves. The Easy Door keeps its own wildcard, and a public server keeps one certificate per host over HTTP-01, because the authority cannot check a wildcard there without a DNS credential.
+
+Reason: one certificate per host meant a move between domains ordered about twelve certificates, and the lab's address moves hit Let's Encrypt's fifty certificates per registered domain per week on 2026-12-18. Each certificate also wrote an app name into the public Certificate Transparency logs, so anyone could read which apps an owner runs.
+
+Consequences:
+
+- **A move orders one certificate.** A domain-to-domain move renders only the new domain's wildcard; the old name closes at the move, as decided on 2026-12-15. Every check that waits for a certificate is a verified handshake for a name, which a covering wildcard answers, so the apply's wait for `home.<domain>`, the address probe and the app readiness probe are unchanged.
+- **Certificates per host already in Caddy's store are left unused** and expire. On the first render after the update, the hosts wait for the wildcard, which normally comes within a minute.
+- **The logs show only `*.<domain>`**, so they still show that the domain has a server, but not what it runs.
+
+## 2026-12-18: Sign-In With My Own Suite Follows The Package's Declaration, With No Owner Switch
+
+Decision: every installed app whose package declares `oidc` is a client of MOS's sign-in and receives `${oidc.*}`, whatever its source. There is no owner switch and no per-source default; the `app_sign_in` table is dropped by migration 33. Every app still gets an owner username and password at install through the `account` verb, and sign-in with MOS comes in addition to that password, never instead of it. MOS signs in only the owner.
+
+Reason: the switch protected against nothing. The app learns only that the owner is its owner, inside that app; its token is bound to its client id and carries no MOS power, and it already receives the owner's email through `${owner.email}`. Lockout cannot happen because the password stays. An app whose sign-in proves unsafe is fixed by a package update, which an owner does not have to know to look for, while the switch cost every owner a setting the install form never offered.
+
+Consequences:
+
+- **An app whose sign-in the owner had turned off is signed in again** at its next apply, which the re-apply after the platform update performs.
+- **A package with `oidc` keeps password sign-in first-class**: it never redirects to MOS by itself and never turns password login off, so phone and TV apps, watches and scripts keep working.
+- **Household members use the app's own accounts.** Signing anyone but the owner in through MOS is a separate change of position.
+- **Sign in with My Own Suite works on the suite's HTTPS address; on any other door the app's own password is the way in** (decided 2026-12-22). While the recorded address is plain HTTP, MOS registers no client and projects no `${oidc.*}`, because the apps refuse an HTTP issuer or the flow and a button that cannot work only traps the owner. The recorded address is the one input: a move to HTTPS, including the Easy Door watch switching once its certificate is held, re-applies every app, and nothing else flips it. MOS never rebuilds apps around the door in use or around a live check of HTTPS: a suite set up for HTTPS keeps the button when HTTPS fails from some client, and the HTTP recovery door stays open, with the password as the rescue. A sign-in MOS refuses ends on a page that says where sign-in works and to use the app's password here.
+- **An app's own session may outlive a MOS sign-out** (decided 2026-12-22). Each app keeps the session it made until that session ends by the app's own rules; there is no back-channel logout. With one owner and the app's password always kept, this is accepted, not a gap to close before release.
+- **Containment is a package update plus revocation**: a stopped or uninstalled app's client is revoked, and a stopped app is refused until it starts again.
+- **An http suite address is not handled by this decision**; an app that refuses an http issuer is a state MOS should detect and explain, decided separately.
+
+## 2026-12-16: MOS Tells An Assistant When Its Tools Change, Through MCP's Own Notification
+
+Decision: the AI gateway declares `tools.listChanged` and accepts Streamable HTTP's GET, an event stream each assistant may hold open. When the owner changes what an assistant may use (a level, its default, its switch, an exception, an accepted tool, an app's token), MOS sends `notifications/tools/list_changed` on that assistant's streams, or on every stream when an app's own tools change. The streams live in memory only.
+
+Reason: lowering a level already took effect at once, because every call is decided again, but an assistant lists its tools once and so never saw a raised level until it restarted. Restarting an app assistant on every level change would interrupt its conversations and would not help an assistant outside MOS; the protocol already has the message for this, and Hermes acts on it.
+
+Consequences:
+
+- **An assistant that does not hold the stream still sees new tools only when it lists again**, as before.
+- **Installing or removing an app does not announce yet**; its tools reach assistants at their next listing.
+
+## 2026-12-16: Every App Container Is Stopped With A 30-Second Grace, Never Killed
+
+Decision: the app agent creates every container with `--stop-timeout 30` and removes a container only after `docker stop`, so each service gets SIGTERM (or its image's own stop signal) and 30 seconds to close its files on every apply, update, uninstall, drive eject and server shutdown. The grace is one platform value, not a manifest field.
+
+Reason: removal used `docker rm -f`, which kills at once, so every re-apply after a platform update cut off each app's database mid-write and left it to crash recovery. A per-package grace would be a manifest contract amendment for a need no package has shown; one generous value serves every app, and an app that ignores the signal costs only those seconds.
+
+Consequences:
+
+- **Stopping or re-applying an app that ignores its stop signal takes up to 30 seconds longer.** It is still killed then.
+- **Containers created by an earlier release keep Docker's 10 seconds** until their app is next applied, which the re-apply after this update does.
+
+## 2026-12-16: A Drive Is One Filesystem ID, And Two Devices Sharing One Open Neither
+
+Decision: MOS keeps a drive by its filesystem ID, so Storage and every picker list one entry per ID. When two plugged-in devices share an ID, as a drive and a copy of it do, the device MOS already has open stays the drive; with neither open, MOS opens neither and the entry says to unplug the one it should not use. A loop device whose image file was replaced counts as pulled: its medium is gone, as a pulled USB disk's is when the kernel deletes the device.
+
+Reason: choosing by a rule (larger, newer, first listed) would sometimes open the copy and hand apps the wrong files without a word, while refusing a drive already in use would take files away from running apps for a copy the owner may only be reading.
+
+Consequences:
+
+- **A copy made with a cloning tool is not a second drive.** The owner unplugs one, or gives the copy a new filesystem ID on another computer.
+- **The drive drills' replug is honest again:** the stale loop device a pull leaves behind is no longer offered, as a real pull leaves none.
+
+## 2026-12-16: The App Agent Owns The Deadline Of Every Change It Makes
+
+Decision: Suite Manager sets no time limit on an app agent call that changes something (apply, update build, activate and rollback, drive and file operations, snapshots, stop, remove). It waits until the agent answers, or until the agent's socket closes because the agent stopped. Every step the agent takes is bounded on its own side (a build 15 minutes, a base image download 40 minutes, a health wait 15 minutes, any other command 2 minutes unless set), so the agent always answers. Reads the screens wait on (status, storage inventory, container states, a health probe, a share test) keep a 3-minute limit, because there a stuck agent must not freeze a page.
+
+Reason: Suite Manager's limits were guessed sums of the agent's (45 minutes was three 15-minute builds), and no sum holds once the number of services and downloads varies. When Suite Manager hung up first the agent carried on, and the app was left with containers running and its record unapplied. Raising the numbers only moved the edge.
+
+Consequences:
+
+- **A bug that made the agent never answer would leave the operation waiting** instead of failing; the install and update jobs keep showing their step, and restarting the agent fails the call.
+- **`APP_AGENT_TIMEOUT` now means a read the agent did not answer**, and the Apps screen says MOS lost touch with its own app service.
+
+## 2026-12-16: Running Means The App Answered Its Health Check Since Its Containers Last Started
+
+Decision: An installed app is Running only when its containers are up and it has answered its package's health check since they last started. Between the two it is Starting. Suite Manager asks the agent for each app's container start time, checks an app once per start in the background, and holds the answers in memory keyed by that start time, so nothing is stored and a restart makes the app prove itself again. A check that answers within a second is waited for, so a healthy app never flickers to Starting.
+
+Reason: The torture test of 2026-12-15 found Actual Budget, Seafile and Navidrome called Running while they could not yet be used. After a reboot Docker starts the containers by itself and MOS never looked further than their state.
+
+Consequences:
+
+- **Running is only as deep as the package's health check.** A package whose health URL answers before the app is usable (seen on 2026-12-15 for Actual Budget, Seafile and Navidrome) is still called Running early; the cure is a deeper health URL in that package, which is a package release.
+- **The E2E harness reads the same state**: `appRunning` requires it, and `verify` waits for it before opening an app.
+
+## 2026-12-16: A Connection's Values Are Read From Its Provider On Every Apply, And Removing A Provider Re-Applies Its Consumers
+
+Decision: A connection between two apps is one record: the relationship row (provider, consumer, slot). What the consumer receives through it, the provider's address and the secrets its export names, is never stored with the consumer. The rendered compose carries `${integration.<slot><Variable>}` references, a projection-only namespace like `${ownerEnv.*}`, and every apply resolves them from the provider as it is then. A connection whose provider is gone contributes nothing, so its variables are left out. Uninstalling a provider re-applies each app it fed straight away, and that never fails the uninstall.
+
+Reason: On 2026-12-15 uninstalling ONLYOFFICE left Seafile running against an editor that was gone, and the next start of Seafile failed for good: connecting had copied ONLYOFFICE's address and a path to its JWT file into Seafile's own config rows, and uninstall deleted the file. Those rows were derived state stored as input (rule 10), so every way a provider can disappear (uninstall, a restore without it, a failed install) had to know to clean them up, and none did.
+
+Consequences:
+
+- **A move or a rotated provider secret needs no re-resolve step**: the next apply of the consumer reads the new values.
+- **Migration 32 drops the copies** (`source = 'system'`, keys starting `integration`) from every consumer, including those restored from an older backup.
+- **The E2E `@full` path uninstalls each provider among its apps**, stops and starts every app it fed, then installs and connects it again.
+
+## 2026-12-15: A Move Closes The Name It Leaves, And A Page On That Name Is Told Before It Goes
+
+Decision: The web server serves the recorded address and the two doors, and nothing else. Moving the suite closes the name it leaves: the host gate refuses it once the new address is recorded, and the web server stops serving it at its next render, which for a domain is the move itself. There is no grace period and no redirect. This holds the same way for every kind of move (domain to domain, domain to Easy Door, an old Easy Door name to the live one); only the doors never close. Because a page on the closing name loses its server partway through the move by design, the server says so up front: the answer to the change, and the status while it runs, carry `closesThisAddress` for the name the request came in on. A page told that hands the owner over to Settings at the new name, and names the door in case the device cannot resolve the new name yet. It never polls the new name across origins and never waits on a timer.
+
+Reason: On 2026-12-15 a move from one domain to another finished, but the page that started it stayed on "Configuring the web server" forever: the old domain stopped answering at TLS, and the page offered the new address only on a 421 it never got. Keeping the old name open would settle the question the wrong way. MOS may no longer hold the old name's DNS, its certificate renewal or its token (a home server's Cloudflare token is replaced by the new zone's), and a kept name with an expiry would be a stored record of something derived, which rule 10 rejects. The doors already are the way back in, so the old name has no work to do.
+
+Consequences:
+
+- **Which names close is decided once, on the server** (`SuiteAddressService.servedHosts`), and the host gate is built from the same set. The page never works it out from URLs.
+- **A move that fails puts the old name back.** The agent's rollback restores the old web server, and a page still polling the old name reads the failure there.
+- **Sign-in follows the name.** A session belongs to the name it was made on, so the owner signs in once at the new name. The E2E `dns01` step follows the same handover link.
+
+## 2026-12-14: AI Is Capabilities MOS Hands Over, An App Declares Each Side It Takes, And MOS Never Infers Its Kind
+
+Decision: MOS holds generic capabilities an app may take part in: a **model service** (an OpenAI-compatible endpoint with a key and a model), the **tool server** (the gateway at `/ai/mcp`), **sign-in** (OpenID Connect) and an **inbound address** (a route of kind `api`). Each is handed to an app the way the email relay is: a record MOS holds, a binding the owner makes in Settings, and values projected into the app's environment when it starts. MOS is never on the wire, except at the gateway, where it decides each tool call. An app takes a side of a capability by declaring it in its manifest: it reads `${ai.*}` to consume a model, declares `assistant` and reads `${mcp.*}` to consume the suite's tools, declares `exports` of type `mcp-server` to offer tools, declares `oidc` to be signed in, and gives a route `kind: api` to be called. Declarations are independent and additive; MOS never derives what kind of app something is, and one capability's binding never implies another's.
+
+An app that declares `assistant` is an AI assistant in Settings → AI assistants, with a client token MOS mints at install as a machine secret and projects as `${mcp.token}`, and with the default level Off for every source. Its row lives and dies with the app instance.
+
+Reason: the three capabilities MOS already hands over (`${smtp.*}`, `${ai.*}`, `${oidc.*}`) share one pattern, and the gateway was that pattern without its consumer half, so an agent app had to carry the suite's address and a hand-made token as setup fields fixed at install. An attempt to fill the gap by creating an assistant for any app that read a `${ai.toolsToken}` key, when its AI service was switched on, was reverted: it inferred a role from usage, widened two accesses on one switch, bound the assistant's life to an unrelated choice and gave one secret kind a second home. Finishing the pattern needs none of that.
+
+Consequences:
+
+- **`${mcp.*}` is env-only, gated by `minimumMosVersion` 0.25.0, and requires the `assistant` block.** The validator refuses the namespace in a package without the block, and refuses the block in a package without a service reading the namespace. `${mcp.token}` is secret-grade, like `${ai.apiKey}`.
+- **An app client is a client.** Kinds, levels, exceptions, pins, the 30 changes an hour, untrusted-data wrapping and the activity log apply to it unchanged. `ai_clients.route` gains `app`; `ai_clients.instance_id` ties the row to the instance; the token hash is derived from the secret in the secret store, which is the token's one home.
+- **At Off the app sees nothing.** It authenticates and lists zero tools until the owner raises a level, which asks for the Suite Manager password as for any assistant. A package that adds `assistant` in an update asks consent through a permission, as `exports.mcp` asks through `ai-tools`.
+- **Uninstall deletes the row and the secret; stop and disable change nothing.** An update that drops `assistant` removes them too. Rotate token restarts the app. Activity entries outlive the app, as they outlive a removed assistant.
+- **Every app container resolves the suite's own names to its host.** Suite Manager derives `hostAliases` on each apply (the suite address, its Easy Door name, and the addresses of the apps this one is connected to) and the app agent, from contract 18, runs each container with `--add-host <name>:host-gateway`, choosing the address itself. Sign-in's back channel, an app calling a connected app's public address, and `${mcp.url}` then work on routers that do not send a request back inside. The aliases are derived, never stored; `extraHosts` stays forbidden in a manifest.
+- **Outside tool servers, prompt traffic, inbound keys and vendor-native APIs stay outside MOS.** An agent app reaches a third-party MCP server through its own settings, never through values MOS hands it.
+- **Setup fields never hold a binding.** A value the owner may want to change later belongs in Settings and is projected; `${mcp.*}` removes the last reason an agent package had to ask for one at install.
+
+## 2026-12-10: MOS Never Repairs An NTFS Drive Itself; Windows Checks It
+
+Decision: An NTFS drive that needs a check stays open read-only and is never repaired by MOS. **Check drive** and its `ntfsfix --clear-dirty` are gone; the drive's row says, in plain words, to check it on a Windows computer (Properties, Tools, Check) and offers those steps behind **How to fix**. Reading apps keep running and writing apps stay held, as before. This replaces the Check half of 2026-10-18.
+
+Reason: No Linux tool repairs NTFS as `chkdsk` does. In the lab (kernel 6.8, ntfs-3g 2022.10.3), a drive pulled mid-write and then cleared by `ntfsfix` lost files that had already been flushed in 3 of 4 runs, and the kernel driver and ntfs-3g disagreed on what the volume held. Clearing the flag made a damaged volume look healthy and then let apps write to it. A drive that needs a check is rare, and a read-only drive loses nothing.
+
+Consequences:
+
+- **The same message covers Windows fast startup**, which leaves a volume in the same state.
+- **The lab E2E `drive-check` step stands in for the Windows trip**: it pulls the image, clears the flag on it outside MOS, and plugs it back in.
+- **Check may return** only with a tool proven in the lab to keep saved files after a cut.
+
+## 2026-12-10: NTFS Drives Open Through ntfs-3g, Which Keeps No Linux Owners On The Drive
+
+Decision: NTFS drives are mounted with `ntfs-3g` (`big_writes,windows_names,usermapping=/dev/null/none,norecover` plus the ownerless options), not the kernel's `ntfs3`. ntfs-3g is a process, so the app agent starts it as a transient systemd mount unit (`systemd-mount`) that outlives the agent and the attach unit. Only when ntfs-3g refuses a drive is it shown through `ntfs3`, read-only, as a drive that needs a check on Windows. This reverses the driver choice of 2026-10-18; its read-only state and Eject rules stay.
+
+Reason: ntfs3 stores Linux owners and modes on the drive (`$LXUID`, `$LXGID`, `$LXMOD`) for anything it creates or changes, and reads them back in place of the mount options, so a folder MOS made stayed `root:mos-agent 0770` and no writer could write (issue #378, kernel 6.8). ntfs-3g stores nothing and shows every file with the mount options. In the lab (kernel 6.8.0-151, ntfs-3g 2022.10.3) it also kept every saved file across four cuts mid-write, where ntfs3-written drives lost files. It is slower on fast media (143 against 336 MB/s for a large write, about 1 ms against 0.2 ms per small file on a loop image); on a real USB hard disk the disk itself was slower than either (34 MB/s and 1.95 ms per file natively).
+
+Consequences:
+
+- **ntfs-3g never marks a drive dirty**, so Windows does not ask for a check after a pull. A drive Windows left hibernated, or with fast startup on, ntfs-3g opens read-only by itself, and MOS shows it as needing a check.
+- **MOS keeps its own "opened" note instead**: the boot id in the drive's `storage.json` record, set when it opens a drive read-write and cleared by Eject. A drive that comes back with this boot's note opens as normal and its row says it was removed while in use, until it is ejected; a server restart unmounts cleanly, so an older boot's note says nothing.
+- **`norecover` keeps a drive Windows did not close properly read-only.** ntfs-3g's default resets such a drive's journal and opens it read-write, throwing away what the journal still had to apply; with `norecover` it refuses, and the drive opens through `ntfs3` read-only as needing a check.
+- **`windows_names` refuses names Windows cannot open** (`:`, `?`, a trailing dot), so an app gets an error instead of a file Windows cannot read. `usermapping` stops a planted `.NTFS-3G/UserMapping` file switching the drive to per-file owners.
+- **Folders made under 0.23 to 0.24 need no migration**: ntfs-3g ignores what ntfs3 stored, and a rollback to ntfs3 reads ntfs-3g's files with the mount options.
+- **The files screen accepts `fuseblk`** as a writable drive.
+
+## 2026-12-01: An App May Write To Its Own Folder, And Every Drive Shows One Owner
+
+Decision: A `storage` folder carries an `access` of `read` (the default) or `write`, and may carry `additionalMounts`, the same folder in more services of the package, each with its own path and access (manifest additions, MOS 0.25.0, enforced as the minimum). A `write` mount is bound read-write; every other mount stays a read-only bind. App-folder storage is ownerless: exFAT, NTFS, FAT32 and SMB are mounted as user and group 61000, the files identity (`FILES_ID`), folders `0775` and files `0664` (`uid=61000,gid=61000,fmask=0113,dmask=0002`, FAT32 adding `quiet`; SMB `forceuid,forcegid,file_mode=0664,dir_mode=0775,nounix`). Every service with a `write` mount runs as `--user 61000:61000`, whatever its image names, and the app agent creates it with `docker create`, gives its named volumes to 61000 when their top is not already, and only then starts it. An app with a `write` folder is held while its drive can only be read: the attach stops it instead of restarting it, an apply refuses to start it, its address shows the paused page, and the next attach that opens the drive read-write starts it. Packages from added sources may declare `storage`, written folders included.
+
+Reason: These filesystems keep no Linux owner per file, so "this app may write here" can only be said at mount time. An earlier draft gave writers a group (`--group-add`) on a root-owned mount; it failed in #378, because a writer that is not the owner cannot `chmod`, set times or copy with metadata, which ordinary tools and apps do. One identity that owns every file, and that every writer runs as, makes all of that work without root, and owner files copied on from another computer look the same as app files. Each container still sees only its own bind-mounted folders, so a writer reaches no other app's folder, and the read-only bind keeps a reader read-only whatever the mode bits say.
+
+Consequences:
+
+- **The managed update opens every drive and share again** when an older MOS opened it with other options or another driver, restarting the apps on it, so nothing waits for an eject or a restart.
+- **The held state is the one the 2026-10-18 entry promised.** Nothing is held for a full drive: stopping the app frees no space, and the app is told by the write that failed.
+- **Files an app writes are the owner's,** like everything under `MOS-files`: not backed up, left on the drive after uninstall, and browsed, moved and deleted in Files with the usual confirmation.
+- **A package that makes a folder written, for any of its services, asks for more access** (`folder-write:<name>`), so the update asks the owner first.
+- **`chmod` changes nothing and `chown` to another owner may fail** on these folders; a package must not need them, and drops `PUID`/`PGID`-style settings.
+- **An image that must start as root to work does not suit a written folder.** The s6-overlay images tried run as 61000 unchanged. Dropping capabilities and `no-new-privileges` for writers is later work.
+
 ## 2026-11-30: An App Reaches The Owner's AI Service Itself, Through Values MOS Hands It
 
 Decision: "AI in your apps" gives an app the address, key and model of an OpenAI-compatible service the owner added once in Settings. A package reads them through the `${ai.*}` manifest namespace, which resolves only in a service's environment and only for an app the owner switched on; for any other app, and for a value MOS does not have, the variable is left out. MOS hands the address to the app and never proxies its traffic. Turning an app on or off re-renders its environment and restarts it.
@@ -194,7 +361,7 @@ Consequences:
 
 ## 2026-10-18: A Drive That Was Not Ejected Opens Read-Only, And MOS Never Forces It
 
-Decision: When ntfs3 refuses to open an NTFS drive read-write because it was unplugged or lost power while mounted (a dirty volume, or a journal that needs replaying), the app agent mounts it read-only and restarts its apps on it, and the drive shows as needing a check. **Check drive** stops the apps reading it, closes every mount of it, runs `ntfsfix --clear-dirty`, opens it read-write again and starts the apps; when that does not clear it, the drive stays read-only and the owner is pointed at Windows' own check. ntfs3's `force` option is never used. **Eject** stops the drive's apps and unmounts every mount of it without `--lazy`, so the volume is closed clean before "safe to unplug" is said; replugging returns through the udev attach unit, which starts them again. An owner sees one of five states per drive: working, needs a check (read-only), could not be opened (with the reason), not connected, and ejected.
+Decision: When ntfs3 refuses to open an NTFS drive read-write because it was unplugged or lost power while mounted (a dirty volume, or a journal that needs replaying), the app agent mounts it read-only and restarts its apps on it, and the drive shows as needing a check, which only Windows does (2026-12-10 removed MOS's own **Check drive**). ntfs3's `force` option is never used. **Eject** stops the drive's apps and unmounts every mount of it without `--lazy`, so the volume is closed clean before "safe to unplug" is said; replugging returns through the udev attach unit, which starts them again. An owner sees one of five states per drive: working, needs a check (read-only), could not be opened (with the reason), not connected, and ejected.
 
 Reason: A pulled cable and a power cut are the ordinary ways a home server's drive goes away, and both leave NTFS dirty, after which ntfs3 opens it only read-only. Refusing it outright stranded every file until the owner carried the drive to a Windows machine; read-only keeps every reader app whole, while writing to a dirty volume without a check is exactly how it gets corrupted.
 
@@ -204,7 +371,7 @@ Consequences:
 - **exFAT and FAT32 have no check state.** Linux and Windows both open them after an unclean unplug, so they stay read-write, and MOS runs no automatic repair on a filesystem without a journal, where a wrong guess loses files.
 - **Writer apps will be held, not started, on a read-only drive.** Every folder is mounted read-only into its app today, so nothing is held yet. The first package that writes to its folders adds the manifest notion of a written folder, and an app with one stays stopped with the reason while its drive needs a check; readers keep running.
 - **A drive is remembered after its last app is uninstalled**, so it is mounted again after a restart and the folders left on it stay listed. The storage record (`storage.json`, see 2026-10-19) has several writers, the agents and the attach unit, and every write takes a lock file beside it.
-- **`ntfs-3g` is a host package** on both install paths, for `ntfsfix` only; mounting stays on the kernel driver.
+- **`ntfs-3g` is a host package** on both install paths; mounting stays on the kernel driver.
 
 ## 2026-10-17: An App's Own Folders Live On A Drive The Owner Picks, And MOS Is The Only One Who Places Them
 
@@ -218,7 +385,7 @@ Consequences:
 - **A missing drive stops the app instead of emptying it.** Binds use `--mount`, which refuses a missing source, and folders are created only after `findmnt` proves the drive is the mount, so nothing is ever written onto the system disk in a drive's place. An apply prepares folders before stopping the running app, so a drive that is away fails the apply and leaves the app as it was.
 - **Location is a per-folder fact**, so a folder can later move to the MOS disk, to another drive, or onto an encrypted filesystem of its own without reshaping the data model; nothing assumes the drive is exFAT except the slice-1 rule of which drives may be picked.
 - **The backup agent recognises the claim.** A drive that holds both backups and app folders is one destination, marked as also holding app files; the storage picker says when a drive also holds backups, and warns when a library would be backed up onto its own drive.
-- **Packages from added sources may not declare `storage`** in this slice; the constrained-capability list refuses it.
+- **Packages from added sources may not declare `storage`** in this slice; the constrained-capability list refuses it. Superseded 2026-12-01: they may (*An App May Write To Its Own Folder*).
 - **Storage folders are additive across package versions** (decided 2026-10-18). A version may add folders but never drop or rename one its published predecessor declared, because a folder no longer declared is no longer mounted and the owner's library looks lost. A rename adds the new folder, keeps the old one, and tells owners in the release note to move their files. `apps:version:check` enforces it against the published catalog. Mounting a dropped folder until the owner releases it was rejected: more machinery, for a path the app no longer configures.
 
 ## 2026-10-08: Two Hosting Tracks, Told Apart In One Place
@@ -598,7 +765,7 @@ Consequences:
 
 ## 2026-09-01: MOS Writes Down Why Something Broke, In One Bounded Machine-Readable Format
 
-Decision: Suite Manager logs one JSON object per line to stdout and nothing else. journald captures it, so MOS owns no log files and no rotation. Every record carries `ts`, `level` and `event`, and a caller cannot overwrite those three. Fields are bounded — 2 000 characters each, 12 stack frames, 16 000 characters per record — and truncation states how much it removed rather than cutting silently. The catch-all request handler, which previously classified an internal error, returned `Internal server error.` and wrote it nowhere, now logs it with the method and the path and mints an eight-character `reference` that goes out in the response body, so a screenshot and a journal line can be matched without guessing at timestamps. The query string is never logged, because it carries claim tokens.
+Decision: Suite Manager logs one JSON object per line to stdout and nothing else. journald captures it, so MOS owns no log files and no rotation. Every record carries `ts`, `level` and `event`, and a caller cannot overwrite those three. Fields are bounded — 2 000 characters each, 12 stack frames, 16 000 characters per record — and truncation states how much it removed rather than cutting silently. The catch-all request handler, which previously classified an internal error, returned `Internal server error.` and wrote it nowhere, now logs it with the method and the path and mints an eight-character `reference` that goes out in the response body, so a screenshot and a journal line can be matched without guessing at timestamps. A handled 5xx, such as an agent that did not answer, keeps its own message for the owner and gets no reference, but still leaves a `warn` line: the server failed either way. An error that wraps another, as every agent client wraps the socket's own error, logs that `cause` with it. The query string is never logged, because it carries claim tokens.
 
 A failed app operation is written to `app_operations` with its stage-specific error code and bounded free-text diagnostics, redacted **on the way in**. Suite Manager holds the plaintext of every app secret, so redaction is by exact value rather than by guessing at token shapes; values under six characters are skipped, because masking them would shred the surrounding text and prove nothing. An owner is shown one plain sentence about what happened and what to do; the code, the operation and the agent's own output sit under `AdvancedPanel reveal="on-failure"`. A failure stops being reported the moment any later operation on that app succeeds.
 
@@ -1511,3 +1678,58 @@ Consequences:
 - A restore is itself a checkpoint, so it can be undone. The checkpoint that is the current dashboard cannot be deleted.
 - The first recorded change keeps a checkpoint of the dashboard as it was before, so it can be undone too.
 - The privacy page lists AI assistants among the destinations that exist only if the owner connects one.
+
+## 2026-12-13: Derived State Is Never An Input, And A Platform Update Ends By Re-Applying Every App
+
+Decision: MOS keeps three kinds of state and treats each one way. Authoritative records (owner config, placed folders, relationships, owner env, the drive registry, the OIDC subject, installed package snapshots) are facts; their shape moves only by a migration shipped in the release that changes the reader, and a versioned file is migrated in place or refused by name, never read as empty. Locked contracts (manifest generation 1, backup schema 4, the signed catalog) are read by a reader that may widen and never narrow, and `published-packages` proves before push that every package MOS ever published still reads and digests under the current code. Derived state (compose, Caddy, health and Homepage projections, containers, Caddy blocks, recovery runtimes) is rendered by the running code from authoritative state on every use and is never stored as content; `app_applied_runtime` records only the digest and the platform revision the app agent last accepted, so drift is visible. The app agent reports the platform revision it runs from and labels containers with it; at start, Suite Manager re-applies every installed app whose applied revision differs, then reconciles Homepage, reporting each app on the Updates screen and recording a failure as that app's last failure and an attention item. A platform update is finished only when this has run. An app's image is built from its package snapshot and reused by tag; re-applying recreates the container around it and never rebuilds or changes the snapshot.
+
+Reason: Four updates failed on an owner's server in a way no test caught, each because a shape MOS itself wrote under one release was judged by the next: a release label standing in for capability, a snapshot re-read by a narrowed validator, a manifest diff standing in for breakage, and a stored compose projection replayed into an agent that no longer accepts its folder shape. The same lab showed containers created by the previous agent still running with the previous mount wiring after the update, which no digest or contract number could see. The no-compat rule and the system were in tension only because derived state was kept; once it is never read, there is no old shape to accommodate.
+
+Consequences:
+
+- `app_instance_projections` is replaced by `app_applied_runtime` (migration 30); the stored content is dropped, not migrated. The frontend's `projections` field is filled by the render.
+- Update recovery stores identities and re-renders the candidate runtime from the agent's staged snapshot; rollback requests are always built by the running code.
+- Every platform update restarts every installed app once, after Suite Manager comes back. An app paused on an absent drive is skipped with that reason.
+- `release-state` in `scripts/checks.cjs` builds the previous release's state with that release's own code into the git-ignored `.cache/release-state/<tag>/` and opens it with the current code on every push; nothing is committed. `release:prepare` and `release:check --release` refuse a release without a passed `@upgrade` run from the previous release, unless `--without-upgrade-proof "<reason>"` was given, in which case the reason is written into the release notes. That flag is the hotfix path and the only bypass.
+- A change to the cross-version surface (AGENTS.md rule 10) prints a notice at push naming the `@upgrade` command; the proof itself is required only at release.
+- `storage.json` follows the file rule: a bumped `RECORD_VERSION` ships its migration; an unknown version refuses by name.
+- The update agent's job record is written by the outgoing agent and read by the incoming Suite Manager; its shape is stated and the incoming agent rewrites it at start.
+
+## 2026-12-19: A Dashboard Tile's Icon Is Served By The Suite, Never Looked Up By The Owner's Browser
+
+Decision: every icon Homepage draws for a tile MOS writes is a path on the suite's own address. An app tile shows its package's own icon from the installed snapshot (`/suite-manager/api/apps/packages/<id>/icon`). Every write of Homepage's services or bookmarks goes through one translation in `HomepageService`, whoever made the change: an icon name the Dashboard Icons set knows, with or without `.png`/`.svg`/`.webp`, is stored as `/suite-manager/api/customize/icons/<id>` and served from the icon set installed on the server, and a name the set does not know is dropped, so the tile has no icon rather than one fetched from outside. Suite Manager runs that translation over both files once at every start, before it re-applies any app. `npm run build:client`, which install, every platform update and the image bake run, installs that set with `scripts/stage-dashboard-icons.mjs`: one sparse download of the files the index names, at the upstream commit pinned in `suite-manager/backend/src/homepage/dashboard-icons.json`, into the git-ignored `.cache/dashboard-icons/<commit>/`, skipped while the pin and file list are unchanged. Suite Manager never fetches an icon itself. The index holds names, aliases, categories and the file each icon is served as (raster icons as upstream's WebP), generated by `scripts/dashboard-icons-index.mjs`, and honours the planner's `icon-denylist.json`. An image path or address, and an `mdi-`, `si-` or `sh-` name, is still written as typed; the picker offers only the Dashboard Icons set, and the seeded dashboard uses no `mdi-` icon.
+
+Reason: Homepage resolves a bare icon name, and every `mdi-`/`si-` name, on jsDelivr in the visitor's browser, so every dashboard view told a third party which apps the owner runs. Homepage draws a path as an image as it is, and the home host is served through Suite Manager, so a path is first-party with no change to the stock image. Installing the set with the platform, from the same host updates already come from, keeps third-party artwork out of the repository and means browsing, picking and every dashboard view work with GitHub down or unreachable. Fetching each picture when first shown was rejected: browsing would have reached a third party at the owner's every search.
+
+Consequences:
+
+- A Homepage view with only catalog apps makes no request outside the suite. The E2E `network` step fails when a suite page makes the browser ask any outside host after the platform update; the platform's own server work is reported, not held.
+- A tile written before this is on the suite from the first start of the new release, in the same write and independent of the app re-apply: an app tile that still carries the bare name MOS gave it moves to its package's own icon, read from the installed snapshot, and every other icon goes through the translation, so one the owner changed keeps its set picture.
+- Removing a tile deletes no artwork: the set is installed whole, not per tile, and an earlier pin's set is removed once the new one is in place.
+- The set is about 70 MB on disk and is downloaded again only when the pin moves. A download that fails never fails an install or update: the picker shows names without pictures and says so, tiles still save, and the next update tries again.
+
+## 2026-12-23: One AI Assistant May Run Commands As Root Until A Set Time, And Only The Host Holds That Grant
+
+Decision: the owner can give one connected AI assistant terminal access for 1 hour, 24 hours or 7 days, under Settings → AI assistants with Developer mode on. Granting it needs the Suite Manager password and an acknowledgement. While it lasts, that assistant alone sees the Suite Manager tool `run_command`, which runs a bash command as root and returns its output and exit code. The tool's kind is `terminal`: no level or exception reaches it, the gateway decides it only by the grant, and it does not count towards the 30 changes an hour. An assistant that is an installed app never gets it. The grant exists only on the host: the app agent writes it as a systemd runtime drop-in under `/run` and starts `mos-terminal-agent.service`, a root agent on `/run/mos-terminal-agent/agent.sock`. The unit is never enabled, starts only while the drop-in exists, does not restart, and is stopped by `RuntimeMaxSec` at the end of the grant; the agent also refuses every command after that time on its own. Suite Manager only mirrors the grant in memory.
+
+Reason: the owner works with an AI assistant on the server itself, and SSH access meant keys, passwords and pasting into a terminal. The assistant is already connected through the gateway with its own token, so the gateway is the shortest safe path. A command runner is root whatever its filters, so the safety lies in who may use it and for how long, not in which commands it takes. Keeping the grant on the host means no backup, restore or second machine can bring root access back, and a restart always ends it. Putting the runner in the diagnostics agent was rejected: that agent's contract is that it reads no request body.
+
+Consequences:
+
+- Anything that steers the assistant while the grant lasts can run commands as root, including instructions hidden in content it reads. The grant dialog says so, the grant is limited to one assistant and ends by itself, and an open grant is shown on that assistant's row whatever Developer mode says, with a button to end it.
+- The activity log records each run like any tool call, never the command or its output. The terminal agent writes each command to its journal and never its output.
+- Removing the assistant ends its access. A platform update restarts a running terminal agent onto the new code, and the agent keeps the end time it was given.
+- There is no live session: stdin is closed, so interactive programs do not work. A command is stopped after 60 seconds unless the assistant asks for up to 300, and output keeps its last 64 KB.
+
+
+## 2026-12-28: Backups And App Work Share One Lock, Held By The Backup Agent
+
+Decision: a backup or restore and any app work that changes what a backup copies (an install, an app update or its recovery, a drive being used or ejected) never run at the same time, and one lock in the backup agent decides it (`system-agents/backup/app-work.cjs`). A backup or restore job holds it exclusively through the agent's one-at-a-time job pipeline. App work shares it: Suite Manager takes a claim (`POST /v1/app-work`) before the work starts, renews it every 15 seconds while it runs and releases it when it ends, failed or not. The agent refuses a claim while a backup or restore is queued or running, and refuses to queue a backup or restore while any claim is held, naming the work. Both answers are made synchronously inside the agent, so two starters cannot both pass. Stop, uninstall and every other containment action take no claim, and neither do checking or deleting a backup, which touch no app.
+
+Reason: the backup agent starts scheduled backups by itself, so a lock only Suite Manager knew about could not cover them, and the checks in front of each route that it replaced were check-then-act: a backup and an install started in the same instant both passed.
+
+Consequences:
+
+- Claims are written to the agent's state, so an agent restart keeps them; a claim that is not renewed expires after 60 seconds, so a Suite Manager that crashed or restarted blocks backups for at most a minute.
+- A scheduled backup that finds app work running waits and says so on the Backups screen, and starts on a later tick once the work has let go. The backup before a platform update waits the same way.
+- When the backup agent does not answer at all, app work goes ahead without a claim: nothing can start a backup then.

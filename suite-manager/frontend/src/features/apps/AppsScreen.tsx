@@ -1,21 +1,23 @@
 import { useEffect, useMemo, useState } from 'react';
 
-import { AdvancedPanel, Notice } from '../../components/ui';
+import { AdvancedPanel, Notice, Panel, PanelBand, PanelHead, PanelItem, PanelList, Spinner } from '../../components/ui';
 import { requiredSetupMissing } from './AppConfigDialog';
 import { setStep } from '../../components/ProgressSteps';
 import type { Owner } from '../setup/types';
 import { jsonResponse, postJson } from '../../lib/api';
 import { appSourceLabel } from '../../lib/app-sources';
 import type { AppSource } from '../../lib/app-sources';
-import { AppCard } from './AppCard';
+import { APP_SOURCES_SETTINGS_PATH, openAppSourcesSettings } from '../../lib/navigation';
+import { AppRow } from './AppCard';
 import { AppDetail } from './AppDetail';
-import { ExternalAppCard, ExternalAppDetail } from './ExternalApp';
+import { ExternalAppDetail, ExternalAppRow } from './ExternalApp';
 import { useStorage, useStorageChanges } from '../storage/model';
-import { catalogFacts, categoryLabel, hasHomepageContribution, installJobError, installJobSteps, isCompanionApp, primaryCategory, repoUrlFromQuery, withMinimumInstallStep } from './model';
+import { catalogFacts, categoryLabel, hasHomepageContribution, installJobError, installJobSteps, isCompanionApp, primaryCategory, repoUrlFromQuery } from './model';
 import type { AppPackageSummary, CatalogStatus, ExternalCard, ExternalResolveResponse, ExternalSourceCoordinates, InstallStep } from './types';
 
 export function AppsScreen({ owner }: { owner: Owner }) {
-  const [packages, setPackages] = useState<AppPackageSummary[]>([]);
+  const [loadedPackages, setPackages] = useState<AppPackageSummary[]>([]);
+  const [startingId, setStartingId] = useState('');
   const [catalogStatus, setCatalogStatus] = useState<CatalogStatus | null>(null);
   const [sources, setSources] = useState<AppSource[]>([]);
   const [connectingId, setConnectingId] = useState('');
@@ -92,6 +94,11 @@ export function AppsScreen({ owner }: { owner: Owner }) {
     return () => window.clearInterval(timer);
   }, []);
 
+  // An app the owner just restarted is Starting at once: the list learns it only when the call returns.
+  const packages = useMemo(() => (startingId
+    ? loadedPackages.map((app) => (app.id === startingId ? { ...app, awaiting: undefined, containersDown: false, starting: true } : app))
+    : loadedPackages), [loadedPackages, startingId]);
+
   const jobRunning = packages.some((app) => app.installJob?.status === 'running' || app.updateJob?.status === 'running');
   useEffect(() => {
     if (!jobRunning) return undefined;
@@ -158,11 +165,11 @@ export function AppsScreen({ owner }: { owner: Owner }) {
   // Register the pasted repository as an added source. Nothing is installed: the
   // source's apps join the catalog list, and the owner installs from there whenever
   // they like. Managing and removing added sources lives in Settings.
-  async function addExternalSource(repository: string) {
+  async function addExternalSource({ ref, repository }: ExternalSourceCoordinates) {
     setExternalAdding(true);
     setExternalAddError('');
     try {
-      await postJson<{ source: unknown }>('/suite-manager/api/apps/sources', { repository }, 'Unable to add that app source.');
+      await postJson<{ source: unknown }>('/suite-manager/api/apps/sources', { ref, repository }, 'Unable to add that app source.');
       // Clearing the query drops the preview and shows the ordinary catalog, which
       // now includes this source's apps.
       setQuery('');
@@ -202,7 +209,7 @@ export function AppsScreen({ owner }: { owner: Owner }) {
   // installed is whatever passes the gate right now rather than the previewed
   // card. Once it is installed it is an ordinary app instance under its
   // namespaced id, so the normal install flow finishes runtime and Homepage.
-  async function performExternalInstall(card: ExternalCard, source: ExternalSourceCoordinates, config: Record<string, string> = {}) {
+  async function performExternalInstall(card: ExternalCard, config: Record<string, string> = {}) {
     if (!card.validation.valid || card.packageErrors.length) return;
     setExternalInstalling(true);
     setExternalInstallError('');
@@ -211,7 +218,7 @@ export function AppsScreen({ owner }: { owner: Owner }) {
       // installable: the backend refuses to choose on the owner's behalf.
       const installed = await postJson<{ packageId: string }>(
         '/suite-manager/api/apps/sources/install',
-        { config, packageId: card.id, url: source.repository },
+        { config, packageId: card.id, url: externalUrl },
         `Unable to install ${card.name}.`,
       );
       const refreshed = await jsonResponse<{ catalog: CatalogStatus; packages: AppPackageSummary[] }>(
@@ -227,7 +234,9 @@ export function AppsScreen({ owner }: { owner: Owner }) {
       // performInstall still needs them to pass its required-field check before
       // it applies the runtime. Without them it returns silently and the app
       // never starts.
-      if (app) await performInstall(app, { config });
+      // The preview card has no drive picker, so an app that needs a drive opens on its page, where Finish install asks for one.
+      if (app?.storage?.required) setSelectedId(app.id);
+      else if (app) await performInstall(app, { config });
     } catch (caught) {
       setExternalInstallError(caught instanceof Error ? caught.message : `Unable to install ${card.name}.`);
     } finally {
@@ -267,16 +276,15 @@ export function AppsScreen({ owner }: { owner: Owner }) {
     const labels = { enable: 'Start', restart: 'Restart', stop: 'Stop', uninstall: 'Uninstall' };
     setSelectedId(app.id);
     setInstallingId(app.id);
+    if (action === 'restart') setStartingId(app.id);
     setInstallError('');
     setInstallSteps([
-      { detail: `${labels[action]} ${app.name}.`, id: 'runtime', label: labels[action], status: 'running' },
+      { detail: `${labels[action]} ${app.name}.`, id: 'runtime', label: labels[action], reason: 'apps', status: 'running' },
     ]);
     try {
-      await withMinimumInstallStep(async () =>
-        jsonResponse<{ instance: AppPackageSummary['instance'] }>(
-          await fetch(`/suite-manager/api/apps/packages/${encodeURIComponent(app.id)}/${action}`, { method: 'POST' }),
-          `Unable to ${labels[action].toLowerCase()} ${app.name}.`,
-        ),
+      await jsonResponse<{ instance: AppPackageSummary['instance'] }>(
+        await fetch(`/suite-manager/api/apps/packages/${encodeURIComponent(app.id)}/${action}`, { method: 'POST' }),
+        `Unable to ${labels[action].toLowerCase()} ${app.name}.`,
       );
       setInstallSteps((steps) => setStep(steps, 'runtime', 'complete'));
       await load();
@@ -286,6 +294,7 @@ export function AppsScreen({ owner }: { owner: Owner }) {
       await load();
     } finally {
       setInstallingId('');
+      setStartingId('');
     }
   }
 
@@ -296,17 +305,15 @@ export function AppsScreen({ owner }: { owner: Owner }) {
     setConnectingId(operationId);
     setInstallError('');
     setInstallSteps([
-      { detail: `Connecting ${connection.provider.name}.`, id: 'runtime', label: 'Connecting apps', status: 'running' },
+      { detail: `Connecting ${connection.provider.name}.`, id: 'runtime', label: 'Connecting apps', reason: 'apps', status: 'running' },
     ]);
     try {
-      await withMinimumInstallStep(async () =>
-        postJson<{ instance: AppPackageSummary['instance'] }>('/suite-manager/api/apps/integrations/connect', {
-          consumerPackageId: connection.consumerPackageId,
-          providerCapabilityId: connection.capabilityId,
-          providerPackageId: connection.provider.id,
-          slotId: connection.slotId,
-        }, 'Unable to connect these apps.'),
-      );
+      await postJson<{ instance: AppPackageSummary['instance'] }>('/suite-manager/api/apps/integrations/connect', {
+        consumerPackageId: connection.consumerPackageId,
+        providerCapabilityId: connection.capabilityId,
+        providerPackageId: connection.provider.id,
+        slotId: connection.slotId,
+      }, 'Unable to connect these apps.');
       setInstallSteps((steps) => setStep(steps, 'runtime', 'complete'));
       await load();
     } catch (caught) {
@@ -332,23 +339,14 @@ export function AppsScreen({ owner }: { owner: Owner }) {
     }
   }
 
-  // Apps an added source offers get their own section per source, so "these came
-  // from a repository you added" is told by where a card sits rather than by a badge
-  // on every one of them. An installed external app is one of the owner's apps and
-  // belongs in the sections above with the rest: the source section is about what a
-  // source is *offering*, which is also why removing a source empties it without
-  // touching anything installed.
-  const offered = filtered.filter((app) => app.source && !app.instance);
-  const own = filtered.filter((app) => !(app.source && !app.instance));
-  const standaloneApps = own.filter((app) => !isCompanionApp(app));
-  const companionApps = own.filter(isCompanionApp);
-  const sourceSections = offered.reduce<Array<{ apps: AppPackageSummary[]; repository: string; title: string }>>((sections, app) => {
-    const repository = app.source!.repository;
-    const existing = sections.find((section) => section.repository === repository);
-    if (existing) existing.apps.push(app);
-    else sections.push({ apps: [app], repository, title: app.source!.publisher || appSourceLabel(repository) });
-    return sections;
-  }, []);
+  // Where a card sits says where it came from, installed or not: the MOS catalog
+  // first, then one section per source in alphabetical order.
+  const catalogApps = filtered.filter((app) => !app.source);
+  const standaloneApps = catalogApps.filter((app) => !isCompanionApp(app));
+  const companionApps = catalogApps.filter(isCompanionApp);
+  const sourceSections = groupBySource(filtered.filter((app) => app.source), sources);
+  const openApp = (target: AppPackageSummary) => { setSelectedId(target.id); setInstallError(''); setInstallSteps([]); };
+  const appRow = (app: AppPackageSummary) => <PanelItem flush key={app.id}><AppRow app={app} onOpen={openApp} open={selectedId === app.id} storage={storage} /></PanelItem>;
 
   return <section className="mos-shell mos-page">
     <div className="suite-app-simple-header">
@@ -356,12 +354,14 @@ export function AppsScreen({ owner }: { owner: Owner }) {
     </div>
 
     <div className="suite-app-search">
-      <input aria-label="Search apps" onChange={(event) => setQuery(event.target.value)} placeholder="Search by name or what you want to do..." value={query} />
+      <input aria-label="Search apps" onChange={(event) => setQuery(event.target.value)} placeholder="Search by name or need, or paste a GitHub link to add a source" value={query} />
     </div>
 
     {error ? <Notice title="Apps unavailable" variant="error"><p>{error}</p></Notice> : null}
-    {loading && !externalUrl ? <p className="suite-meta">Loading app catalog...</p> : null}
+    {loading && !externalUrl ? <p className="suite-meta suite-storage-flow-working"><Spinner />Loading the app catalog…</p> : null}
 
+    {/* site/src/components/InstallOnMos.astro animates this paste → results → Add this source flow for
+        the public community apps page; change its labels and steps with this section so the two never drift. */}
     {externalUrl ? <div className="suite-app-catalog-sections">
       <section className="suite-app-catalog-section">
         <div className="suite-app-section-heading">
@@ -371,17 +371,19 @@ export function AppsScreen({ owner }: { owner: Owner }) {
           {/* Adding is what makes a catalog browsable later without pasting the URL
               again. It is offered only once the repository has actually resolved,
               and only while it is not already added. */}
-          {externalResolved && !externalResolved.added ? <button className="mos-btn mos-btn-secondary" disabled={externalAdding} onClick={() => void addExternalSource(externalResolved.source.repository)} type="button">
-            {externalAdding ? 'Adding...' : 'Add this source'}
+          {externalResolved && !externalResolved.added ? <button className="mos-btn mos-btn-secondary" disabled={externalAdding} onClick={() => void addExternalSource(externalResolved.source)} type="button">
+            {externalAdding ? <><Spinner />Adding</> : 'Add this source'}
           </button> : null}
         </div>
-        {externalLoading ? <p className="suite-meta">Checking that repository for MOS app packages...</p> : null}
+        {externalLoading ? <p className="suite-meta suite-storage-flow-working"><Spinner />Checking that repository for MOS app packages…</p> : null}
         {externalError && !externalLoading ? <Notice title="No app package found at that URL" variant="warning"><p>{externalError}</p></Notice> : null}
         {externalAddError ? <Notice title="This source could not be added" variant="warning"><p>{externalAddError}</p></Notice> : null}
-        {externalResolved?.added ? <p className="suite-meta">You have already added this source, so its apps are listed with your catalog below.</p> : null}
-        {externalResolved && !externalLoading ? <div className="suite-app-grid">
-          {externalResolved.packages.map((card) => <ExternalAppCard card={card} key={card.id} onOpen={() => setExternalOpenId(card.id)} />)}
-        </div> : null}
+        {externalResolved?.added ? <p className="suite-meta">{externalResolved.followsBranch
+          ? `You added this source on ${externalResolved.followsBranch}, so its apps install and update from there, not from the branch in this link.`
+          : 'You have already added this source, so its apps are listed under Sources you added.'}</p> : null}
+        {externalResolved && !externalLoading ? <Panel><PanelList>
+          {externalResolved.packages.map((card) => <PanelItem flush key={card.id}><ExternalAppRow card={card} onOpen={() => setExternalOpenId(card.id)} open={externalOpenId === card.id} /></PanelItem>)}
+        </PanelList></Panel> : null}
         {!externalLoading && !externalError && !externalResolved ? <p className="suite-meta">Paste a public GitHub repository that publishes MOS app packages in a <code>.mos</code> folder at its root &mdash; one app, or a catalog of them.</p> : null}
       </section>
     </div> : null}
@@ -392,27 +394,27 @@ export function AppsScreen({ owner }: { owner: Owner }) {
     </div> : null}
 
     {!externalUrl && !loading && !error && filtered.length ? <div className="suite-app-catalog-sections">
-      {standaloneApps.length ? <section className="suite-app-catalog-section">
-        <div className="suite-app-section-heading"><h2>Apps</h2></div>
-        <div className="suite-app-grid">
-          {standaloneApps.map((app) => <AppCard app={app} key={app.id} storage={storage} onOpen={(target) => { setSelectedId(target.id); setInstallError(''); setInstallSteps([]); }} />)}
-        </div>
+      {catalogApps.length ? <section className="suite-app-catalog-section">
+        <div className="suite-app-section-heading"><h2>MOS catalog</h2></div>
+        <p className="suite-meta">Reviewed by MOS. Every app here has a published privacy assessment.</p>
+        <Panel>
+          {standaloneApps.length ? <PanelList>{standaloneApps.map(appRow)}</PanelList> : null}
+          {companionApps.length ? <>
+            <PanelBand layout="row" note="Services your other apps use." title="Companion apps" />
+            <PanelList>{companionApps.map(appRow)}</PanelList>
+          </> : null}
+        </Panel>
       </section> : null}
-      {companionApps.length ? <section className="suite-app-catalog-section">
-        <div className="suite-app-section-heading"><h2>Companion apps</h2></div>
-        <div className="suite-app-grid">
-          {companionApps.map((app) => <AppCard app={app} key={app.id} storage={storage} onOpen={(target) => { setSelectedId(target.id); setInstallError(''); setInstallSteps([]); }} />)}
-        </div>
+      {sourceSections.length ? <section className="suite-app-catalog-section">
+        <div className="suite-app-section-heading"><h2>Sources you added</h2></div>
+        <p className="suite-meta">MOS has not reviewed the apps from these sources. <a className="mos-link" href={APP_SOURCES_SETTINGS_PATH} onClick={openAppSourcesSettings}>Manage sources</a></p>
+        {sourceSections.map((section) => <Panel key={section.key}>
+          <PanelHead heading="h3" title={section.title}>
+            {section.added ? null : <p className="suite-meta">You removed this source. The apps you installed from it stay.</p>}
+          </PanelHead>
+          <PanelList>{section.apps.map(appRow)}</PanelList>
+        </Panel>)}
       </section> : null}
-      {sourceSections.map((section) => <section className="suite-app-catalog-section" key={section.repository}>
-        <div className="suite-app-section-heading">
-          <h2>{section.title}</h2>
-          <p className="suite-meta">A source you added. MOS has not reviewed these apps. Manage it in Settings.</p>
-        </div>
-        <div className="suite-app-grid">
-          {section.apps.map((app) => <AppCard app={app} key={app.id} storage={storage} onOpen={(target) => { setSelectedId(target.id); setInstallError(''); setInstallSteps([]); }} />)}
-        </div>
-      </section>)}
     </div> : null}
 
     {catalogStatus && !externalUrl ? <AdvancedPanel facts={catalogFacts(catalogStatus, { packages, sources })} reveal="technical-mode" summary="App catalog">
@@ -426,11 +428,31 @@ export function AppsScreen({ owner }: { owner: Owner }) {
       installError={externalInstallError}
       installing={externalInstalling}
       onClose={() => setExternalOpenId('')}
-      onInstall={(card, config) => { void performExternalInstall(card, externalResolved.source, config); }}
+      onInstall={(card, config) => { void performExternalInstall(card, config); }}
       owner={owner}
       source={externalResolved.source}
     /> : null}
 
-    {selected ? <AppDetail app={selected} connectingId={connectingId} guideUpdating={guideUpdatingId === selected.id} installing={installingId === selected.id || connectingId.startsWith(`${selected.id}:`) || selected.installJob?.status === 'running'} installError={installError || installJobError(selected)} installSteps={installJobSteps(selected).length ? installJobSteps(selected) : installingId === selected.id || connectingId.startsWith(`${selected.id}:`) || installError ? installSteps : []} onClose={() => { setSelectedId(''); setInstallError(''); setInstallSteps([]); }} onConnect={(connection) => void connectPackages(connection)} onGuideStatus={(target, status) => void updateGuideStatus(target, status)} onInstall={(target, options) => void performInstall(target, options)} onLifecycle={(target, action) => void performLifecycle(target, action)} onSelect={(target) => { setSelectedId(target.id); setInstallError(''); setInstallSteps([]); }} onUpdated={() => load()} owner={owner} packages={packages} /> : null}
+    {selected ? <AppDetail app={selected} connectingId={connectingId} guideUpdating={guideUpdatingId === selected.id} installing={installingId === selected.id || connectingId.startsWith(`${selected.id}:`) || selected.installJob?.status === 'running'} installError={installError || installJobError(selected)} installSteps={installSteps.length ? installSteps : installJobSteps(selected)} onClose={() => { setSelectedId(''); setInstallError(''); setInstallSteps([]); }} onConnect={(connection) => void connectPackages(connection)} onGuideStatus={(target, status) => void updateGuideStatus(target, status)} onInstall={(target, options) => void performInstall(target, options)} onLifecycle={(target, action) => void performLifecycle(target, action)} onSelect={(target) => { setSelectedId(target.id); setInstallError(''); setInstallSteps([]); }} onUpdated={() => load()} owner={owner} packages={packages} /> : null}
   </section>;
+}
+
+type SourceSection = { added: boolean; apps: AppPackageSummary[]; key: string; title: string };
+
+// An installed app carries only the repository it came from, so sections are keyed
+// by the repository's owner/name, which matches however the URL was spelled.
+function groupBySource(apps: AppPackageSummary[], sources: AppSource[]): SourceSection[] {
+  const keyOf = (repository: string) => appSourceLabel(repository).toLowerCase();
+  const added = new Map(sources.filter((source) => source.status !== 'removed').map((source) => [keyOf(source.repository), source]));
+  const sections = new Map<string, SourceSection>();
+  for (const app of apps) {
+    const repository = app.source!.repository;
+    const key = keyOf(repository);
+    const source = added.get(key);
+    const section = sections.get(key)
+      ?? { added: Boolean(source), apps: [], key, title: source?.publisher || app.source!.publisher || appSourceLabel(repository) };
+    section.apps.push(app);
+    sections.set(key, section);
+  }
+  return [...sections.values()].sort((a, b) => a.title.localeCompare(b.title, undefined, { sensitivity: 'base' }));
 }

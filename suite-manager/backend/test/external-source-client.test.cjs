@@ -91,7 +91,7 @@ test('a candidate download is refused from a non-active source and before the re
   await assert.rejects(() => client.downloadCandidate({ ...activeSource(), status: 'removed' }), { code: 'SOURCE_NOT_INSTALLABLE' });
 });
 
-test('impersonation, host escalation, and platform incompatibility fail before build/apply', async () => {
+test('impersonation and host escalation fail before build/apply', async () => {
   const stateDir = tempDir();
   const impersonator = new ExternalSourceClient({ fetchImpl: serveRepo(baseManifest({ id: 'immich' })), officialPackageIds: ['immich'], platformVersion: '0.11.0', stateDir });
   await assert.rejects(() => impersonator.downloadCandidate(activeSource()), (error) => error.code === 'CANDIDATE_REJECTED' && /official package id/u.test(error.message));
@@ -99,9 +99,14 @@ test('impersonation, host escalation, and platform incompatibility fail before b
   const privileged = baseManifest({ privileged: true, resources: { services: { notes: { dockerfile: 'Dockerfile', internalPort: 8080, volumes: ['/etc:/host-etc'] } } } });
   const escalating = new ExternalSourceClient({ fetchImpl: serveRepo(privileged), platformVersion: '0.11.0', stateDir });
   await assert.rejects(() => escalating.downloadCandidate(activeSource()), (error) => error.code === 'CANDIDATE_REJECTED' && /manifest\.privileged/u.test(error.message) && /host path or bind mounts/u.test(error.message));
+});
 
-  const future = new ExternalSourceClient({ fetchImpl: serveRepo(baseManifest({ minimumMosVersion: '9.9.9' })), platformVersion: '0.11.0', stateDir });
-  await assert.rejects(() => future.downloadCandidate(activeSource()), (error) => error.code === 'CANDIDATE_REJECTED' && /requires MOS/u.test(error.message));
+// Whether this server meets it is a host requirement, judged where the track is known.
+test('a package that needs a newer MOS is not a broken package', async () => {
+  const client = new ExternalSourceClient({ fetchImpl: serveRepo(baseManifest({ minimumMosVersion: '9.9.9' })), stateDir: tempDir() });
+  const candidate = await client.downloadCandidate(activeSource());
+  assert.deepEqual(candidate.errors, []);
+  candidate.cleanup();
 });
 
 // One rejection is an owner pasting the wrong repository. The same source doing

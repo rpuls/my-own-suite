@@ -22,8 +22,14 @@ export function isRunning(job: UpdateJob | null) {
   return Boolean(job && (job.status === 'queued' || job.status === 'running'));
 }
 
-// The agent's stages, folded into the four an owner can follow.
-export const PROGRESS_STEPS = ['Backup', 'Download', 'Build', 'Restart'];
+// The apps Suite Manager brings onto the new platform once it is back, one at a time.
+export type UpdateApps = {
+  queue: Array<{ name: string; reason?: string; startedAt: string | null; state: 'done' | 'failed' | 'rebuilding' | 'skipped' | 'waiting' }>;
+  state: 'done' | 'partial' | 'running';
+};
+
+// The agent's stages, folded into the five an owner can follow.
+export const PROGRESS_STEPS = ['Backup', 'Download', 'Build', 'Restart', 'Apps'];
 const STAGE_STEP: Record<string, number> = {
   checking: 1,
   'ready-to-apply': 1,

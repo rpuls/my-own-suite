@@ -20,6 +20,7 @@ function adapter(failures = {}, { parkedToken = 'parked_token_value_0987654321' 
     awaitCertificate: make('awaitCertificate'),
     commitCheckpoint: make('commitCheckpoint'),
     createCheckpoint: make('createCheckpoint'),
+    currentCaddyfile: make('currentCaddyfile', '{\n  tls_automate_names *.mos.example.com home.mos.example.com\n}\n'),
     discardParkedCredential: make('discardParkedCredential'),
     caddyModules: make('caddyModules', ['dns.providers.acmedns', 'dns.providers.cloudflare', 'http.handlers.reverse_proxy']),
     certificateLog: make('certificateLog', ['{"msg":"will retry","identifier":"*.1-5-kqmzrt.local.myownsuite.org"}']),
@@ -71,6 +72,58 @@ test('agent applies only rendered configuration and returns an opaque rollback i
   // The domain joins the door: the Easy Door wildcard is still in the rendering.
   assert.match(candidate.caddyfile, /https:\/\/\*\.1-5-kqmzrt\.local\.myownsuite\.org/u);
   assert.match(candidate.caddyfile, /http:\/\/home\.mos\.home \{/u);
+  assert.match(candidate.caddyfile, /tls_automate_names \*\.mos\.example\.com\n/u, 'a suite coming from the Easy Door has no domain wildcard to hold');
+  assert.doesNotMatch(candidate.caddyfile, /redir https:\/\/\{labels/u);
+});
+
+// Between apply and commit Suite Manager re-bakes every app, whose routes still
+// name hosts under the old domain; without its wildcard Caddy ordered each one.
+test('a move between owned domains keeps the old wildcard until the commit, which lets it go with one reload', async () => {
+  const fake = adapter();
+  let recorded = { acmeEmail: 'owner@example.com', baseDomain: 'old.example.com', host: 'home.old.example.com', kind: 'domain', scheme: 'https' };
+  const core = new HttpsAgentCore(fake, { facts: () => lanFacts({ recorded })() });
+  const { rollbackId } = await core.apply(validInput);
+  const held = fake.calls.find(([name]) => name === 'installCandidate')[1].caddyfile;
+  assert.match(held, /tls_automate_names \*\.mos\.example\.com \*\.old\.example\.com\n/u);
+  assert.match(held, /\nhttps:\/\/\*\.old\.example\.com \{\n {2}redir https:\/\/\{labels\.3\}\.mos\.example\.com\{uri\} 307\n\}/u, 'an old name nothing serves any more goes on to the new domain');
+  assert.equal(fake.calls.some(([name]) => name === 'ensureCaddyfile'), false);
+
+  recorded = { ...recorded, baseDomain: 'mos.example.com', host: 'home.mos.example.com' };
+  await core.commit(rollbackId);
+  const names = fake.calls.map(([name]) => name);
+  assert.ok(names.indexOf('ensureCaddyfile') > names.indexOf('commitCheckpoint'));
+  const committed = fake.calls.find(([name]) => name === 'ensureCaddyfile')[1];
+  assert.match(committed, /tls_automate_names \*\.mos\.example\.com\n/u);
+  assert.doesNotMatch(committed, /old\.example\.com/u);
+});
+
+test('once the wildcard is stored the agent lets go of the hosts own certificates, but never between an apply and its commit', async () => {
+  const fake = adapter();
+  const recorded = { acmeEmail: 'owner@example.com', baseDomain: 'mos.example.com', host: 'home.mos.example.com', kind: 'domain', scheme: 'https' };
+  const core = new HttpsAgentCore(fake, { facts: lanFacts({ recorded, storedCertificates: ['*.mos.example.com', 'home.mos.example.com'] }) });
+
+  const { rollbackId } = await core.apply(validInput);
+  assert.deepEqual(await core.settleCertificates(), { changed: false });
+  assert.equal(fake.calls.some(([name]) => name === 'ensureCaddyfile'), false);
+
+  await core.commit(rollbackId);
+  fake.calls.length = 0;
+  assert.deepEqual(await core.settleCertificates(), { changed: true });
+  assert.match(fake.calls.find(([name]) => name === 'ensureCaddyfile')[1], /tls_automate_names \*\.mos\.example\.com\n/u);
+});
+
+test('a Caddyfile serving no host on its own certificate is left alone', async () => {
+  const fake = adapter();
+  fake.currentCaddyfile = async () => '{\n  tls_automate_names *.mos.example.com\n}\n';
+  assert.deepEqual(await new HttpsAgentCore(fake, { facts: lanFacts() }).settleCertificates(), { changed: false });
+  assert.equal(fake.calls.some(([name]) => name === 'ensureCaddyfile'), false);
+});
+
+test('a public server holds no wildcard while it moves', async () => {
+  const fake = adapter();
+  const recorded = { baseDomain: 'old.example.com', host: 'home.old.example.com', kind: 'domain', scheme: 'https' };
+  await new HttpsAgentCore(fake, { facts: lanFacts({ frontDoor: 'cloud-init', recorded }) }).apply({ baseDomain: 'example.com' });
+  assert.doesNotMatch(fake.calls.find(([name]) => name === 'installCandidate')[1].caddyfile, /tls_automate_names|old\.example\.com/u);
 });
 
 // "Restarted" used to be reported as "applied", and an owner read success while
@@ -107,7 +160,7 @@ test('an apply can use the parked credential, which a commit consumes and a roll
   assert.deepEqual(fake.calls.find(([name]) => name === 'verifyCloudflareAccess').slice(1), ['parked_token_value_0987654321', 'mos.example.com']);
 
   await core.commit(result.rollbackId);
-  assert.deepEqual(fake.calls.at(-1), ['commitCheckpoint', result.rollbackId]);
+  assert.ok(fake.calls.some((call) => call[0] === 'commitCheckpoint' && call[1] === result.rollbackId));
 
   // Both credentials at once is not a shape the agent accepts.
   await assert.rejects(() => core.apply({ ...validInput, useParkedCredential: true }), (error) => error.code === 'INVALID_REQUEST_SHAPE');

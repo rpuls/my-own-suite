@@ -5,7 +5,7 @@ const path = require('node:path');
 const test = require('node:test');
 const { execFileSync } = require('node:child_process');
 
-const { StepFailure, buildPaths, collectStatus, runApply, stageForLog, summarizeJob, writeUpdateTrack } = require('./lib.cjs');
+const { JOB_RECORD_VERSION, StepFailure, buildPaths, collectStatus, recordCarriedOverAppliedCommit, runApply, stageForLog, summarizeJob, upgradeJobRecord, writeUpdateTrack } = require('./lib.cjs');
 
 function run(cwd, args) {
   return execFileSync('git', args, { cwd, encoding: 'utf8' }).trim();
@@ -311,9 +311,116 @@ test('a job summary carries the failure output only when there is one', () => {
   assert.equal(summarizeJob({ id: 'a', output: 'npm ERR! 404', status: 'failed' }).output, 'npm ERR! 404');
 });
 
+test('a job summary states the record version it was written in', () => {
+  assert.equal(summarizeJob({ id: 'a', status: 'succeeded' }).recordVersion, JOB_RECORD_VERSION);
+});
+
+test('a finished job stored without a record version is rewritten, and a running one is left alone', () => {
+  const stateRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'mos-update-job-record-'));
+  const paths = buildPaths(stateRoot, stateRoot);
+  const storedBefore = { completedAt: 'then', id: 'job-1', status: 'succeeded', updatedAt: 'then' };
+  write(path.join(paths.jobsDir, 'job-1.json'), JSON.stringify(storedBefore));
+  write(paths.currentJobPath, JSON.stringify(storedBefore));
+
+  assert.equal(upgradeJobRecord(paths), true);
+  const current = JSON.parse(fs.readFileSync(paths.currentJobPath, 'utf8'));
+  assert.equal(current.recordVersion, JOB_RECORD_VERSION);
+  assert.deepEqual(current.logs, []);
+  assert.equal(JSON.parse(fs.readFileSync(path.join(paths.jobsDir, 'job-1.json'), 'utf8')).recordVersion, JOB_RECORD_VERSION);
+  assert.equal(upgradeJobRecord(paths), false);
+
+  const running = JSON.stringify({ id: 'job-2', status: 'running' });
+  write(paths.currentJobPath, running);
+  assert.equal(upgradeJobRecord(paths), false);
+  assert.equal(fs.readFileSync(paths.currentJobPath, 'utf8'), running);
+  const newer = JSON.stringify({ id: 'job-3', recordVersion: JOB_RECORD_VERSION + 1, status: 'succeeded' });
+  write(paths.currentJobPath, newer);
+  assert.equal(upgradeJobRecord(paths), false);
+  assert.equal(fs.readFileSync(paths.currentJobPath, 'utf8'), newer, 'a newer MOS\'s record is never rewritten as this one');
+  fs.rmSync(paths.currentJobPath);
+  assert.equal(upgradeJobRecord(paths), false);
+});
+
 test('a command line inside an apply step keeps the job on that step', () => {
   assert.equal(stageForLog('Building Suite Manager frontend'), 'building-frontend');
   assert.equal(stageForLog('npm run build:client'), null);
   assert.equal(stageForLog('node scripts/reconcile-system.cjs'), null);
   assert.equal(stageForLog('Reconciling MOS host services and agents'), 'reconciling-system');
+});
+
+test('a checkout an update moved without finishing its build and reconcile is an update still owed', async () => {
+  const repo = makeRepo();
+  const stateRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'mos-update-state-'));
+  const paths = buildPaths(repo, stateRoot);
+  const applied = run(repo, ['rev-parse', 'HEAD']);
+  write(paths.appliedCommitPath, `${applied}\n`);
+  process.env.MOS_UPDATE_SKIP_RELEASE_LOOKUP = '1';
+  try {
+    assert.equal((await collectStatus(paths)).updateAvailable, false);
+
+    write(path.join(repo, 'next.txt'), 'checked out, never built');
+    run(repo, ['add', '.']);
+    run(repo, ['commit', '-m', 'next']);
+    run(repo, ['update-ref', 'refs/remotes/origin/staging', 'HEAD']);
+    const owed = await collectStatus(paths);
+    assert.equal(owed.updateAvailable, true);
+    assert.equal(owed.unfinished, true);
+  } finally {
+    delete process.env.MOS_UPDATE_SKIP_RELEASE_LOOKUP;
+  }
+});
+
+test('an update still owed is finished from the checkout when the origin cannot be reached', async () => {
+  const repo = makeRepo();
+  const paths = buildPaths(repo, fs.mkdtempSync(path.join(os.tmpdir(), 'mos-update-state-')));
+  write(paths.appliedCommitPath, `${run(repo, ['rev-parse', 'HEAD'])}\n`);
+  write(path.join(repo, 'scripts', 'reconcile-system.cjs'), 'process.exit(0);\n');
+  run(repo, ['add', '.']);
+  run(repo, ['commit', '-m', 'checked out, never built']);
+  run(repo, ['remote', 'set-url', 'origin', path.join(os.tmpdir(), 'mos-update-missing-origin.git')]);
+  const logs = [];
+  process.env.MOS_UPDATE_SKIP_RELEASE_LOOKUP = '1';
+  try {
+    await runApply(paths, { log(message) { logs.push(message); } });
+  } finally {
+    delete process.env.MOS_UPDATE_SKIP_RELEASE_LOOKUP;
+  }
+  assert(logs.some((message) => /Finishing the update already on this machine/u.test(message)));
+  assert.equal(fs.readFileSync(paths.appliedCommitPath, 'utf8').trim(), run(repo, ['rev-parse', 'HEAD']));
+});
+
+test('the update from 0.24, which writes no record of its commit, is recorded once it has succeeded and nothing runs', () => {
+  const repo = makeRepo();
+  const paths = buildPaths(repo, fs.mkdtempSync(path.join(os.tmpdir(), 'mos-update-state-')));
+  const head = run(repo, ['rev-parse', 'HEAD']);
+  write(path.join(paths.jobsDir, 'a.json'), JSON.stringify({ id: 'a', status: 'running', updatedAt: '2026-12-29T10:00:00.000Z' }));
+  assert.equal(recordCarriedOverAppliedCommit(paths), false);
+  write(path.join(paths.jobsDir, 'a.json'), JSON.stringify({ id: 'a', status: 'failed', updatedAt: '2026-12-29T10:00:00.000Z' }));
+  assert.equal(recordCarriedOverAppliedCommit(paths), false);
+  write(path.join(paths.jobsDir, 'a.json'), JSON.stringify({ id: 'a', status: 'succeeded', updatedAt: '2026-12-29T10:00:00.000Z' }));
+  assert.equal(recordCarriedOverAppliedCommit(paths), true);
+  assert.equal(fs.readFileSync(paths.appliedCommitPath, 'utf8').trim(), head);
+  assert.equal(recordCarriedOverAppliedCommit(paths), false);
+});
+
+test('a server with no record of an applied commit owes an update only when its latest update job failed', async () => {
+  const repo = makeRepo();
+  const paths = buildPaths(repo, fs.mkdtempSync(path.join(os.tmpdir(), 'mos-update-state-')));
+  process.env.MOS_UPDATE_SKIP_RELEASE_LOOKUP = '1';
+  try {
+    assert.equal((await collectStatus(paths)).unfinished, false);
+
+    write(path.join(paths.jobsDir, 'a.json'), JSON.stringify({ id: 'a', status: 'succeeded', updatedAt: '2026-12-01T10:00:00.000Z' }));
+    assert.equal((await collectStatus(paths)).unfinished, false);
+
+    write(path.join(paths.jobsDir, 'b.json'), JSON.stringify({ id: 'b', status: 'failed', updatedAt: '2026-12-27T03:21:00.000Z' }));
+    const owed = await collectStatus(paths);
+    assert.equal(owed.unfinished, true);
+    assert.equal(owed.updateAvailable, true);
+
+    write(path.join(paths.jobsDir, 'c.json'), JSON.stringify({ id: 'c', status: 'running', updatedAt: '2026-12-27T05:40:00.000Z' }));
+    assert.equal((await collectStatus(paths)).unfinished, true, 'the job finishing it is not the latest finished job');
+  } finally {
+    delete process.env.MOS_UPDATE_SKIP_RELEASE_LOOKUP;
+  }
 });

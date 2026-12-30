@@ -9,8 +9,8 @@ class BackupAgentClient {
   }
 
   async request(method, requestPath, body) {
-    const answer = await requestAgent({ body, method, path: requestPath, socketPath: this.socketPath, timeoutMs: this.timeoutMs }).catch(() => {
-      throw Object.assign(new Error('Backup system agent is unavailable.'), {
+    const answer = await requestAgent({ body, method, path: requestPath, socketPath: this.socketPath, timeoutMs: this.timeoutMs }).catch((error) => {
+      throw Object.assign(new Error('Backup system agent is unavailable.', { cause: error }), {
         code: 'BACKUP_AGENT_UNAVAILABLE',
         statusCode: 503,
       });
@@ -38,6 +38,9 @@ class BackupAgentClient {
   setSchedule(input) { return this.request('POST', '/v1/schedule', input); }
   setPrimaryDestination(input) { return this.request('POST', '/v1/destinations/primary', input); }
   startRestore(input) { return this.request('POST', '/v1/restores', input); }
+  claimAppWork(input) { return this.request('POST', '/v1/app-work', input); }
+  renewAppWork(input) { return this.request('POST', '/v1/app-work/renew', input); }
+  releaseAppWork(input) { return this.request('POST', '/v1/app-work/release', input); }
   acknowledgeInterruptedRestore(input) { return this.request('POST', '/v1/restores/acknowledge-interruption', input); }
   recoveryKeyStatus() { return this.request('GET', '/v1/recovery-key'); }
   acknowledgeRecoveryKey() { return this.request('POST', '/v1/recovery-key/acknowledge', {}); }

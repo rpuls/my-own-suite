@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 
 import { Markdown } from '../../components/Markdown';
-import { AdvancedPanel, Icon, Notice, Panel, PanelBand, PanelBody, PanelHead, PanelItem, PanelList, Select } from '../../components/ui';
+import { AdvancedPanel, Icon, Notice, Panel, PanelBand, PanelBody, PanelHead, PanelItem, PanelList, Select, Spinner } from '../../components/ui';
 import type { IconName } from '../../components/ui';
 import { jsonResponse, postJson } from '../../lib/api';
 import { readVaultView, startupOf } from '../../lib/vault';
@@ -23,7 +23,11 @@ type UpdateStatus = {
   serviceAvailable: boolean;
   track: { currentBranch: string | null; currentCommit: string | null; label: string | null; ref: string | null; type: 'branch' | 'stable' | null };
   trackConfigurationAvailable: boolean;
+  // The checked-out code is newer than the last update that finished, after a restart or a failure part-way.
+  unfinished: boolean;
   updateAvailable: boolean | null;
+  // When the update agent next tries by itself to finish an update a restart cut off.
+  resumeAt: string | null;
 };
 
 function formatDate(value: string | null) {
@@ -96,6 +100,10 @@ function summarize(status: UpdateStatus, updating: boolean): Summary {
   const target = branch ? `the newest ${status.track.ref || 'branch'} commit` : `MOS ${version || 'the latest release'}`;
   if (updating) return { icon: 'refresh', meta: 'Keep this page open. Suite Manager reloads by itself when MOS is back.', title: `Updating to ${target}` };
   if (!status.serviceAvailable) return { icon: 'update', meta: 'The update agent is not reachable from Suite Manager.', title: 'Updates are unavailable' };
+  if (status.unfinished) {
+    const retry = status.resumeAt ? ` MOS tries again by itself at ${formatDate(status.resumeAt)}.` : '';
+    return { icon: 'update', meta: `Part of MOS still runs the version before it. Finish the update to bring every part onto the same version.${retry} · ${checked}`, title: 'The last update did not finish' };
+  }
   if (status.updateAvailable === null) return { icon: 'update', meta: checked, title: 'Could not check for updates' };
   if (status.updateAvailable) {
     return branch
@@ -176,7 +184,7 @@ function BackupBand({ job, status, updating }: { job: UpdateJob | null; status: 
     </PanelBand>;
   }
   if (updating && BACKUP_STAGES.has(job?.stage || '')) {
-    return <PanelBand busy note={`To ${destination}, before anything changes`} title="Backing up your suite" tone="accent" />;
+    return <PanelBand busy note={`To ${destination}, before anything changes`} reason="apps" title="Backing up your suite" tone="accent" />;
   }
   return <PanelBand icon="backup" note={`To ${destination} — MOS waits if it isn't connected`} title="Backed up first" tone="info" />;
 }
@@ -267,14 +275,25 @@ export function UpdatesScreen() {
     }
   }
 
-  async function switchTrack() {
-    await runAction('track', async () => {
-      await postJson('/suite-manager/api/updates/track', { track }, 'Unable to switch update track.');
-    });
+  // Picking a track is the switch; the answer already carries the check on the new track.
+  async function switchTrack(next: TrackChoice) {
+    const previous = track;
+    setTrack(next);
+    setBusy('track');
+    setError('');
+    try {
+      const switched = await postJson<UpdateStatus>('/suite-manager/api/updates/track', { track: next }, 'Unable to switch update track.');
+      setStatus(switched);
+      setTrack(selectedTrack(switched));
+    } catch (caught) {
+      setTrack(previous);
+      setError(caught instanceof Error ? caught.message : 'Unable to switch update track.');
+    } finally {
+      setBusy('');
+    }
   }
 
   const summary = status ? summarize(status, updating) : null;
-  const trackChanged = status ? track !== selectedTrack(status) && !updating : false;
   const pickedTrack = TRACKS.find((candidate) => candidate.id === track);
   const sourceMatch = /^(.*?)\s*(\[[^\]]+\])$/u.exec(status?.changeSummary.source || '');
   const finishedJob = job && !running ? job : null;
@@ -288,8 +307,8 @@ export function UpdatesScreen() {
     {waitingReason ? <Notice title="Waiting to back up before updating" variant="warning">
       <p>{waitingReason}</p>
       <div className="suite-notice-actions">
-        <button className="mos-btn mos-btn-secondary" disabled={Boolean(busy)} onClick={() => void answerWait('cancel')} type="button">{busy === 'cancel' ? 'Cancelling...' : 'Cancel update'}</button>
-        <button className="mos-btn mos-btn-secondary" disabled={Boolean(busy)} onClick={() => void answerWait('skip-backup')} type="button">{busy === 'skip-backup' ? 'Starting...' : 'Update without a backup'}</button>
+        <button className="mos-btn mos-btn-secondary" disabled={Boolean(busy)} onClick={() => void answerWait('cancel')} type="button">{busy === 'cancel' ? <><Spinner />Cancelling</> : 'Cancel update'}</button>
+        <button className="mos-btn mos-btn-secondary" disabled={Boolean(busy)} onClick={() => void answerWait('skip-backup')} type="button">{busy === 'skip-backup' ? <><Spinner />Starting</> : 'Update without a backup'}</button>
       </div>
     </Notice> : null}
 
@@ -320,22 +339,21 @@ export function UpdatesScreen() {
 
             <div className="suite-updates-actions">
               <div className="suite-updates-buttons">
-                {status.updateAvailable && !updating ? <button className="mos-btn mos-btn-primary" disabled={!status.managedApplyAvailable || Boolean(busy) || checking} onClick={() => void startUpdate()} type="button">
-                  {status.track.type === 'stable' && status.latestRelease.version ? `Update to ${status.latestRelease.version}` : 'Update now'}
+                {(status.updateAvailable || status.unfinished) && !updating ? <button className="mos-btn mos-btn-primary" disabled={!status.managedApplyAvailable || Boolean(busy) || checking} onClick={() => void startUpdate()} type="button">
+                  {status.unfinished ? 'Finish update' : status.track.type === 'stable' && status.latestRelease.version ? `Update to ${status.latestRelease.version}` : 'Update now'}
                 </button> : null}
                 <button className="mos-btn mos-btn-secondary" disabled={Boolean(busy) || running || checking} onClick={() => void checkAgain()} type="button">
-                  <Icon name="refresh" />{checking ? 'Checking...' : 'Check again'}
+                  {checking || busy === 'track' ? <><Spinner />Checking</> : <><Icon name="refresh" />Check again</>}
                 </button>
               </div>
               {status.trackConfigurationAvailable ? <div className="suite-updates-track">
                 <label className="suite-meta" htmlFor="suite-updates-track">Update track</label>
-                <Select disabled={Boolean(busy) || updating} id="suite-updates-track" onChange={(event) => setTrack(asTrackChoice(event.currentTarget.value))} value={track}>
+                <Select disabled={Boolean(busy) || updating || checking} id="suite-updates-track" onChange={(event) => void switchTrack(asTrackChoice(event.currentTarget.value))} value={track}>
                   {TRACKS.map((candidate) => <option key={candidate.id} value={candidate.id}>{candidate.name}</option>)}
                 </Select>
-                {trackChanged ? <button className="mos-btn mos-btn-secondary" disabled={busy === 'track'} onClick={() => void switchTrack()} type="button">{busy === 'track' ? 'Switching...' : 'Switch track'}</button> : null}
               </div> : null}
             </div>
-            {trackChanged && pickedTrack ? <p className="suite-meta suite-updates-track-help">{pickedTrack.name}: {pickedTrack.help} Switching checks again for updates on that track.</p> : null}
+            {status.trackConfigurationAvailable && pickedTrack ? <p className="suite-meta suite-updates-track-help">{pickedTrack.help}</p> : null}
           </div>
         </PanelBody>
 
@@ -367,7 +385,7 @@ export function UpdatesScreen() {
           ]}
           reveal={finishedJob?.status === 'failed' ? 'on-failure' : 'technical-mode'}
         >
-          <p className="suite-meta">A platform update refreshes MOS services and host agents. Installed apps keep running from their package snapshots; app updates are applied separately from the Apps screen and are not backed up first.</p>
+          <p className="suite-meta">A platform update refreshes MOS services and host agents, then restarts every installed app once so it runs with the new platform's wiring. App versions themselves change only through the Apps screen and are not backed up first.</p>
           {log ? <p className="suite-meta">
             What the last update did on this server, step by step, with the time each step started. Where a step ran a command, the command follows on its own line.
             {finishedJob?.status === 'failed' ? ' The error the update stopped on is at the bottom.' : ''}
@@ -377,6 +395,6 @@ export function UpdatesScreen() {
       </Panel>
 
       <HostPatchesPanel asksForPassword={asksForPassword} busy={busy} formatDate={formatDate} host={status.host} onRestart={() => void restartHost()} restarting={restarting} />
-    </div> : <p className="suite-meta">Loading update status...</p>}
+    </div> : <p className="suite-meta suite-storage-flow-working"><Spinner />Loading update status…</p>}
   </section>;
 }

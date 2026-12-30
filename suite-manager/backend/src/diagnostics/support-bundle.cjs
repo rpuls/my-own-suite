@@ -290,7 +290,7 @@ function storageLines(drives, storage) {
   return [
     ...(listed.length ? listed : ['No app keeps files on a drive.']),
     '',
-    'Drive events (plug-ins, Eject, Check drive):',
+    'Drive events (plug-ins, Eject, use again):',
     storage?.attach ? indent(storage.attach) : '  (not collected)',
     '',
     'Kernel lines about drives:',

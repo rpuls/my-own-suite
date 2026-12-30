@@ -10,6 +10,7 @@ const canonicalMarkSvgPath = path.join(canonicalDir, 'my-own-suite-mark.svg');
 const canonicalFaviconsDir = path.join(canonicalDir, 'favicons');
 const canonicalFontsDir = path.join(canonicalDir, 'fonts');
 const canonicalBadgesDir = path.join(canonicalDir, 'badges');
+const canonicalSpinnersDir = path.join(canonicalDir, 'spinners');
 const canonicalStylesPath = path.join(canonicalDir, 'styles', 'mos.css');
 const wallpaperTemplatePath = path.join(canonicalDir, 'mos-wallpaper.template.svg');
 const wallpaperPath = path.join(canonicalDir, 'mos-wallpaper.svg');
@@ -20,6 +21,7 @@ const destinations = {
   sitePublicBrand: path.join(repoRoot, 'site', 'public', 'brand'),
   suitePublicBrand: path.join(repoRoot, 'suite-manager', 'frontend', 'public', 'brand'),
   suiteStylesCss: path.join(repoRoot, 'suite-manager', 'frontend', 'src', 'styles', 'mos.css'),
+  suiteSpinners: path.join(repoRoot, 'suite-manager', 'frontend', 'src', 'branding', 'spinners'),
   homepageImages: path.join(repoRoot, 'infrastructure', 'homepage', 'images'),
 };
 
@@ -230,6 +232,7 @@ function syncBranding() {
   assertExists(canonicalMarkSvgPath);
   assertExists(canonicalFaviconsDir);
   assertExists(canonicalFontsDir);
+  assertExists(canonicalSpinnersDir);
   assertExists(canonicalStylesPath);
   assertExists(wallpaperTemplatePath);
   assertExists(homepageCustomCssPath);
@@ -246,6 +249,7 @@ function syncBranding() {
   syncDirectory(canonicalFontsDir, path.join(destinations.sitePublicBrand, 'fonts'));
   syncDirectory(canonicalBadgesDir, path.join(destinations.sitePublicBrand, 'badges'));
   syncDirectory(canonicalFontsDir, path.join(destinations.suitePublicBrand, 'fonts'));
+  syncDirectory(canonicalSpinnersDir, destinations.suiteSpinners);
 
   writeGeneratedCss(canonicalStylesPath, destinations.siteGeneratedCss);
   writeGeneratedCss(canonicalStylesPath, destinations.suiteStylesCss, {

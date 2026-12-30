@@ -1,5 +1,6 @@
 #!/usr/bin/env node
 
+const crypto = require('node:crypto');
 const fs = require('node:fs');
 const path = require('node:path');
 const { execFileSync } = require('node:child_process');
@@ -28,10 +29,12 @@ const {
   writeHomepagePlatformFiles,
 } = require('../infrastructure/control-plane-runtime.cjs');
 const { AI_TUNNEL_UNIT, renderAiTunnelUnit } = require('../shared/ai-tunnel.cjs');
+const { TERMINAL_AGENT_UNIT, renderTerminalAgentUnit } = require('../shared/terminal-access.cjs');
 const { STORAGE_REGISTRY_FILENAME } = require('../shared/storage-contract.cjs');
 const { StorageRegistry } = require('../system-agents/lib/storage-registry.cjs');
 const { detectServerAddress } = require('../shared/easy-door.cjs');
 const { SuiteAddressFile, suiteAddressDir } = require('../shared/suite-address.cjs');
+const { storedCertificateNames } = require('../shared/caddy-certificates.cjs');
 const { missingFromBuild, nextBuildDir } = require('../suite-manager/backend/src/server/frontend-release.cjs');
 
 function parseEnvFile(filePath) {
@@ -105,6 +108,7 @@ const {
 const dryRun = process.argv.includes('--dry-run');
 // The repo-built Caddy, which carries the Cloudflare DNS module the packaged one lacks.
 const CADDY_BINARY = '/usr/local/libexec/mos/caddy';
+const CADDY_RECIPE_PATH = `${CADDY_BINARY}.recipe`;
 
 function log(message) {
   process.stdout.write(`[mos:reconcile] ${message}\n`);
@@ -186,6 +190,7 @@ function renderInstalledCaddyfile() {
     frontDoor,
     liveAddress: detectServerAddress(),
     recorded: new SuiteAddressFile({ dir: suiteAddressDir(stateRoot) }).readOrNull(),
+    storedCertificates: storedCertificateNames(),
     suiteManagerPort,
   });
   if (dryRun) {
@@ -345,8 +350,13 @@ function homepageUnit(config = runtimeConfig) {
   });
 }
 
+// The build is pinned to the digest, so the same Dockerfile yields the same Caddy:
+// it is built, and Caddy restarted, only when that recipe changed. True when it was.
 function refreshCaddyBinary() {
-  run('docker', ['build', '--file', path.join(mosRoot, 'infrastructure/caddy/Dockerfile'), '--tag', 'mos-caddy-builder', mosRoot]);
+  const dockerfile = path.join(mosRoot, 'infrastructure/caddy/Dockerfile');
+  const recipe = crypto.createHash('sha256').update(fs.readFileSync(dockerfile)).digest('hex');
+  if (!dryRun && fs.existsSync(CADDY_BINARY) && readTextOrNull(CADDY_RECIPE_PATH) === recipe) return false;
+  run('docker', ['build', '--file', dockerfile, '--tag', 'mos-caddy-builder', mosRoot]);
   const container = dryRun ? 'dry-run-container' : run('docker', ['create', 'mos-caddy-builder'], { stdio: ['ignore', 'pipe', 'inherit'] }).trim();
   installDir('/usr/local/libexec/mos', 0o755);
   run('docker', ['cp', `${container}:/caddy`, `${CADDY_BINARY}.next`]);
@@ -358,11 +368,17 @@ function refreshCaddyBinary() {
     const missing = CADDY_REQUIRED_MODULES.filter((module) => !modules.includes(module));
     if (missing.length) throw new Error(`The rebuilt Caddy binary is missing ${missing.join(', ')}; the installed one was kept.`);
     fs.renameSync(`${CADDY_BINARY}.next`, CADDY_BINARY);
+    fs.writeFileSync(CADDY_RECIPE_PATH, recipe);
   }
+  return true;
+}
+
+function readTextOrNull(filePath) {
+  try { return fs.readFileSync(filePath, 'utf8'); } catch { return null; }
 }
 
 // Here as well as in the installer, which an updated machine never runs again:
-// bzip2 unpacks restic's only Linux build, ntfs-3g's ntfsfix is Check drive,
+// bzip2 unpacks restic's only Linux build, ntfs-3g opens NTFS drives from 0.25,
 // exfatprogs formats the install stick for storage, and cifs-utils opens shared folders.
 // Without a network, the feature that needs one reports the real failure.
 const HOST_TOOLS = [['bzip2', 'bzip2'], ['ntfsfix', 'ntfs-3g'], ['mkfs.exfat', 'exfatprogs'], ['mount.cifs', 'cifs-utils']];
@@ -426,6 +442,7 @@ function renderUnits() {
     }),
     'mos-homepage.service': homepageUnit(),
     [AI_TUNNEL_UNIT]: renderAiTunnelUnit({ root: `${stateRoot}/ai-tunnel` }),
+    [TERMINAL_AGENT_UNIT]: renderTerminalAgentUnit({ mosRoot }),
     'mos-suite-manager.service': suiteManagerUnit(),
     'mos-https-agent.service': agentUnit({
       after: 'network-online.target caddy.service',
@@ -546,7 +563,7 @@ function main() {
   writeFile(JOURNALD_CONFIG_PATH, renderJournaldConfig(), 0o644);
   if (!dryRun) run('systemctl', ['restart', 'systemd-journald'], { allowFailure: true });
 
-  refreshCaddyBinary();
+  const caddyRebuilt = refreshCaddyBinary();
   if (!dryRun) ensureHostTools();
   refreshNode();
   refreshBackupEngine();
@@ -556,6 +573,7 @@ function main() {
   // reflashed machines and no others. It records what it decided instead of
   // throwing — an update must not fail because apt could not reach an archive.
   applyHostPatching({ dryRun, log, repoRoot: mosRoot, stateRoot });
+  const caddyUnitChanged = readTextOrNull(CADDY_SERVICE_OVERRIDE_PATH) !== renderCaddyServiceOverride();
   writeFile(CADDY_SERVICE_OVERRIDE_PATH, renderCaddyServiceOverride(), 0o644);
   // The installer takes the caddy package from Ubuntu now. Caddy's own repository,
   // which it used to add, failed every apt update on the machine while it was down.
@@ -604,12 +622,16 @@ function main() {
   run('systemctl', ['daemon-reload']);
   run('systemctl', ['enable', 'mos-vault.service']);
   run('systemctl', ['start', 'mos-vault.service'], { allowFailure: true });
-  for (const service of ['mos-vault-agent.service', 'mos-homepage.service', 'mos-suite-manager.service', 'caddy.service', 'mos-https-agent.service', 'mos-homepage-agent.service', 'mos-app-agent.service', 'mos-backup-agent.service', 'mos-update-agent.service', 'mos-diagnostics-agent.service']) {
+  // Suite Manager last: it re-applies every app at start, through agents that should already run this code.
+  for (const service of ['mos-vault-agent.service', 'mos-homepage.service', 'caddy.service', 'mos-https-agent.service', 'mos-homepage-agent.service', 'mos-app-agent.service', 'mos-backup-agent.service', 'mos-update-agent.service', 'mos-diagnostics-agent.service', 'mos-suite-manager.service']) {
     run('systemctl', ['enable', service]);
-    run('systemctl', ['restart', service]);
+    // A restart refuses connections while Caddy waits out its open streams, so it is
+    // reloaded, which keeps serving, unless the binary or its unit changed.
+    const caddyReloads = service === 'caddy.service' && !caddyRebuilt && !caddyUnitChanged;
+    run('systemctl', [caddyReloads ? 'reload-or-restart' : 'restart', service]);
   }
-  // Running only while the owner has ChatGPT connected, so restarted only then, onto the new image.
-  run('systemctl', ['try-restart', AI_TUNNEL_UNIT], { allowFailure: true });
+  // Running only while the owner has ChatGPT connected or an assistant has terminal access, so restarted only then.
+  run('systemctl', ['try-restart', AI_TUNNEL_UNIT, TERMINAL_AGENT_UNIT], { allowFailure: true });
   if (disposableLab === '1') {
     run('systemctl', ['enable', 'mos-lab-reset-agent.service']);
     run('systemctl', ['restart', 'mos-lab-reset-agent.service']);

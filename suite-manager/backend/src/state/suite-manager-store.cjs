@@ -627,7 +627,133 @@ const MIGRATIONS = [
     `,
     version: 27,
   },
+  {
+    // The branch or tag an added source follows; null follows the repository's default branch.
+    name: 'app-source-ref',
+    sql: `
+      ALTER TABLE app_sources ADD COLUMN ref TEXT;
+    `,
+    version: 28,
+  },
+  {
+    // The owner's choice to let one app sign them in with MOS. No row means the
+    // default for the package's trust: official apps yes, external ones no.
+    name: 'app-sign-in',
+    sql: `
+      CREATE TABLE app_sign_in (
+        instance_id TEXT PRIMARY KEY,
+        enabled INTEGER NOT NULL CHECK (enabled IN (0, 1)),
+        updated_at TEXT NOT NULL,
+        FOREIGN KEY (instance_id) REFERENCES app_instances(id) ON DELETE CASCADE
+      ) STRICT;
+    `,
+    version: 29,
+  },
+  {
+    // Only what was last applied, by identity: the content is rendered by the
+    // running code, never read back. Applied rows keep no revision, so the next
+    // start applies each app once; rows never applied say nothing and are dropped.
+    name: 'app-applied-runtime',
+    sql: `
+      CREATE TABLE app_applied_runtime (
+        instance_id TEXT NOT NULL,
+        kind TEXT NOT NULL CHECK (kind IN ('compose', 'caddy', 'health', 'homepage')),
+        digest TEXT NOT NULL,
+        platform_revision TEXT,
+        status TEXT NOT NULL CHECK (status IN ('applied', 'failed')),
+        updated_at TEXT NOT NULL,
+        PRIMARY KEY (instance_id, kind),
+        FOREIGN KEY (instance_id) REFERENCES app_instances(id) ON DELETE CASCADE
+      ) STRICT;
+
+      INSERT INTO app_applied_runtime (instance_id, kind, digest, platform_revision, status, updated_at)
+        SELECT instance_id, kind, applied_digest, NULL, status, updated_at
+        FROM app_instance_projections
+        WHERE applied_digest IS NOT NULL AND status IN ('applied', 'failed') AND kind IN ('compose', 'caddy', 'health', 'homepage');
+
+      DROP TABLE app_instance_projections;
+    `,
+    version: 30,
+  },
+  {
+    // An installed app can be an assistant: its row goes with the instance. SQLite
+    // cannot widen a CHECK, and dropping a table its levels and exceptions point at
+    // would cascade through them, so this rebuild runs with foreign keys off.
+    name: 'ai-app-clients',
+    foreignKeysOff: true,
+    sql: `
+      CREATE TABLE ai_clients_rebuilt (
+        id TEXT PRIMARY KEY,
+        name TEXT NOT NULL,
+        preset TEXT NOT NULL,
+        route TEXT NOT NULL CHECK (route IN ('direct', 'tunnel', 'app')),
+        token_hash TEXT NOT NULL UNIQUE,
+        default_level TEXT NOT NULL DEFAULT 'off' CHECK (default_level IN ('off', 'see', 'act')),
+        enabled INTEGER NOT NULL DEFAULT 1 CHECK (enabled IN (0, 1)),
+        created_at TEXT NOT NULL,
+        last_used_at TEXT,
+        issued_url TEXT,
+        instance_id TEXT UNIQUE REFERENCES app_instances(id) ON DELETE CASCADE,
+        CHECK ((route = 'app') = (instance_id IS NOT NULL))
+      ) STRICT;
+
+      INSERT INTO ai_clients_rebuilt (id, name, preset, route, token_hash, default_level, enabled, created_at, last_used_at, issued_url)
+      SELECT id, name, preset, route, token_hash, default_level, enabled, created_at, last_used_at, issued_url FROM ai_clients;
+
+      DROP TABLE ai_clients;
+      ALTER TABLE ai_clients_rebuilt RENAME TO ai_clients;
+    `,
+    version: 31,
+  },
+  {
+    // A connection's values are read from the provider on every apply. The copies a
+    // connect used to write into the consumer's own config outlived the provider and
+    // failed every later apply of the consumer, so they go.
+    name: 'connection-values-derived',
+    sql: `DELETE FROM app_instance_config WHERE source = 'system' AND key LIKE 'integration%';`,
+    version: 32,
+  },
+  {
+    // Sign-in with MOS follows the package's oidc declaration; the owner's choice is gone.
+    name: 'app-sign-in-derived',
+    sql: 'DROP TABLE app_sign_in;',
+    version: 33,
+  },
+  {
+    // A service holds its loopback port from first use until uninstall, so two apps never share one.
+    name: 'app-service-ports',
+    sql: `
+      CREATE TABLE app_service_ports (
+        instance_id TEXT NOT NULL,
+        service_id TEXT NOT NULL,
+        port INTEGER NOT NULL UNIQUE,
+        PRIMARY KEY (instance_id, service_id),
+        FOREIGN KEY (instance_id) REFERENCES app_instances(id) ON DELETE CASCADE
+      ) STRICT;
+    `,
+    version: 34,
+  },
+  {
+    // An End of terminal access the host has not confirmed yet. MOS keeps asking
+    // the host until it does, and never shows that grant as open again meanwhile.
+    name: 'terminal-access-ends',
+    sql: `
+      CREATE TABLE terminal_access_ends (
+        client_id TEXT NOT NULL,
+        expires_at TEXT NOT NULL,
+        PRIMARY KEY (client_id, expires_at)
+      ) STRICT;
+    `,
+    version: 35,
+  },
 ];
+
+function assertNoForeignKeyViolations(database, migration) {
+  const violations = database.prepare('PRAGMA foreign_key_check').all();
+  if (violations.length > 0) {
+    throw new Error(`Migration ${migration.version} (${migration.name}) left ${violations.length} broken references, first in ${violations[0].table}.`);
+  }
+}
 
 class OwnerAlreadyExistsError extends CodedError {
   constructor(cause) {
@@ -679,19 +805,26 @@ class SuiteManagerStore {
     `);
 
     for (const migration of MIGRATIONS) {
-      this.transaction(() => {
-        const applied = this.database.prepare(
-          'SELECT 1 FROM schema_migrations WHERE version = ?',
-        ).get(migration.version);
-        if (applied) {
-          return;
-        }
-        this.database.exec(migration.sql);
-        this.database.prepare(`
-          INSERT INTO schema_migrations (version, name, applied_at)
-          VALUES (?, ?, ?)
-        `).run(migration.version, migration.name, new Date().toISOString());
-      });
+      // The pragma is a no-op inside a transaction, so it is switched around it.
+      if (migration.foreignKeysOff) this.database.exec('PRAGMA foreign_keys = OFF;');
+      try {
+        this.transaction(() => {
+          const applied = this.database.prepare(
+            'SELECT 1 FROM schema_migrations WHERE version = ?',
+          ).get(migration.version);
+          if (applied) {
+            return;
+          }
+          this.database.exec(migration.sql);
+          if (migration.foreignKeysOff) assertNoForeignKeyViolations(this.database, migration);
+          this.database.prepare(`
+            INSERT INTO schema_migrations (version, name, applied_at)
+            VALUES (?, ?, ?)
+          `).run(migration.version, migration.name, new Date().toISOString());
+        });
+      } finally {
+        if (migration.foreignKeysOff) this.database.exec('PRAGMA foreign_keys = ON;');
+      }
     }
   }
 
@@ -1221,23 +1354,18 @@ class SuiteManagerStore {
     this.database.prepare('UPDATE app_instances SET awaiting_account_since = NULL, updated_at = ? WHERE id = ?').run(at, instanceId);
   }
 
-  getAppProjections(instanceId) {
+  getAppAppliedRuntime(instanceId) {
     return this.database.prepare(`
       SELECT
-        applied_digest AS appliedDigest,
-        content_json AS contentJson,
         digest,
         kind,
+        platform_revision AS platformRevision,
         status,
         updated_at AS updatedAt
-      FROM app_instance_projections
+      FROM app_applied_runtime
       WHERE instance_id = ?
       ORDER BY kind
-    `).all(instanceId).map((row) => ({
-      ...row,
-      content: JSON.parse(row.contentJson),
-      contentJson: undefined,
-    }));
+    `).all(instanceId).map((row) => ({ ...row }));
   }
 
   getAppConfig(instanceId) {
@@ -1362,6 +1490,7 @@ class SuiteManagerStore {
         id,
         kind,
         publisher,
+        ref,
         repository,
         revision,
         signature,
@@ -1382,6 +1511,7 @@ class SuiteManagerStore {
         id,
         kind,
         publisher,
+        ref,
         repository,
         revision,
         signature,
@@ -1397,13 +1527,14 @@ class SuiteManagerStore {
   insertAppSource(record) {
     this.database.prepare(`
       INSERT INTO app_sources (
-        id, kind, repository, catalog_path, revision, publisher, signature, trust, status, status_reason, added_at, updated_at
+        id, kind, repository, ref, catalog_path, revision, publisher, signature, trust, status, status_reason, added_at, updated_at
       )
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     `).run(
       record.id,
       record.kind,
       record.repository,
+      record.ref ?? null,
       record.catalogPath,
       record.revision ?? null,
       record.publisher ?? null,
@@ -1439,64 +1570,19 @@ class SuiteManagerStore {
     return this.getAppSource(id);
   }
 
-  upsertAppConfigRows({ at, rows }) {
-    for (const row of rows) {
-      this.database.prepare(`
-        INSERT INTO app_instance_config (
-          instance_id, key, value_json, source, secret_ref, redacted_label, fingerprint, updated_at
-        )
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?)
-        ON CONFLICT(instance_id, key) DO UPDATE SET
-          value_json = excluded.value_json,
-          source = excluded.source,
-          secret_ref = excluded.secret_ref,
-          redacted_label = excluded.redacted_label,
-          fingerprint = excluded.fingerprint,
-          updated_at = excluded.updated_at
-      `).run(
-        row.instanceId,
-        row.key,
-        row.valueJson ?? null,
-        row.source,
-        row.secretRef ?? null,
-        row.redactedLabel ?? null,
-        row.fingerprint ?? null,
-        at,
-      );
-    }
+  putAppConfigSecret({ at, fingerprint, instanceId, key, redactedLabel, secretRef, source }) {
+    this.database.prepare(`
+      INSERT INTO app_instance_config (instance_id, key, value_json, source, secret_ref, redacted_label, fingerprint, updated_at)
+      VALUES (?, ?, NULL, ?, ?, ?, ?, ?)
+      ON CONFLICT (instance_id, key) DO UPDATE SET
+        source = excluded.source, secret_ref = excluded.secret_ref, redacted_label = excluded.redacted_label,
+        fingerprint = excluded.fingerprint, updated_at = excluded.updated_at
+    `).run(instanceId, key, source, secretRef, redactedLabel, fingerprint, at);
   }
 
   deleteAppConfigRows({ instanceId, keys }) {
     const remove = this.database.prepare('DELETE FROM app_instance_config WHERE instance_id = ? AND key = ?');
     for (const key of keys) remove.run(instanceId, key);
-  }
-
-  replaceAppProjections({ at, instanceId, projections }) {
-    for (const projection of projections) {
-      this.database.prepare(`
-        INSERT INTO app_instance_projections (
-          instance_id, kind, content_json, digest, applied_digest, status, updated_at
-        )
-        VALUES (?, ?, ?, ?, NULL, 'rendered', ?)
-        ON CONFLICT(instance_id, kind) DO UPDATE SET
-          content_json = excluded.content_json,
-          digest = excluded.digest,
-          applied_digest = CASE
-            WHEN app_instance_projections.applied_digest = excluded.digest THEN app_instance_projections.applied_digest
-            ELSE NULL
-          END,
-          status = CASE
-            WHEN app_instance_projections.applied_digest = excluded.digest THEN app_instance_projections.status
-            ELSE 'rendered'
-          END,
-          updated_at = excluded.updated_at
-      `).run(instanceId, projection.kind, projection.contentJson, projection.digest, at);
-    }
-    this.database.prepare(`
-      UPDATE app_instances
-      SET updated_at = ?
-      WHERE id = ?
-    `).run(at, instanceId);
   }
 
   beginAppIntegration({ at, consumerInstanceId, consumerIntegrationSlot, consumedExportDigest, desiredProjectionDigest, id, providerCapabilityId, providerInstanceId }) {
@@ -1617,35 +1703,6 @@ class SuiteManagerStore {
     return this.getAppGuideState(instanceId);
   }
 
-  applyAppProjection({ at, instanceId, kind, operationId, request = {} }) {
-    this.transaction(() => {
-      const projection = this.database.prepare(`
-        SELECT digest
-        FROM app_instance_projections
-        WHERE instance_id = ? AND kind = ?
-      `).get(instanceId, kind);
-      if (!projection) {
-        throw new Error(`App projection ${kind} was not found.`);
-      }
-      this.database.prepare(`
-        UPDATE app_instance_projections
-        SET applied_digest = digest, status = 'applied', updated_at = ?
-        WHERE instance_id = ? AND kind = ?
-      `).run(at, instanceId, kind);
-      this.database.prepare(`
-        INSERT INTO app_operations (
-          id, instance_id, kind, status, request_json, started_at, completed_at
-        )
-        VALUES (?, ?, 'apply', 'succeeded', ?, ?, ?)
-      `).run(operationId, instanceId, JSON.stringify(request), at, at);
-      this.database.prepare(`
-        UPDATE app_instances
-        SET updated_at = ?
-        WHERE id = ?
-      `).run(at, instanceId);
-    });
-  }
-
   beginAppUpdate({ at, candidateDigest, expectedInstalledDigest, instanceId, operationId, request = {} }) {
     this.transaction(() => {
       const active = this.database.prepare(`
@@ -1706,7 +1763,7 @@ class SuiteManagerStore {
   // is missing, and re-running the failed operation is not possible. It still
   // demands the exact candidate digest, so recovery can only ever commit the
   // update that actually promoted.
-  completeAppUpdate({ at, config = [], folders = [], fromRecovery = false, homepageApplied = false, instanceId, operationId, instance, projections, snapshotPath }) {
+  completeAppUpdate({ applied, at, config = [], folders = [], fromRecovery = false, instanceId, operationId, instance, platformRevision = null, snapshotPath }) {
     const expectedStatus = fromRecovery ? 'failed' : 'running';
     this.transaction(() => {
       this.insertAppInstanceFolders(instanceId, folders, at);
@@ -1744,14 +1801,8 @@ class SuiteManagerStore {
           at,
         );
       }
-      this.database.prepare('DELETE FROM app_instance_projections WHERE instance_id = ?').run(instanceId);
-      for (const projection of projections) {
-        const applied = ['compose', 'caddy', 'health'].includes(projection.kind) || (homepageApplied && projection.kind === 'homepage');
-        this.database.prepare(`
-          INSERT INTO app_instance_projections (instance_id, kind, content_json, digest, applied_digest, status, updated_at)
-          VALUES (?, ?, ?, ?, ?, ?, ?)
-        `).run(instanceId, projection.kind, projection.contentJson, projection.digest, applied ? projection.digest : null, applied ? 'applied' : 'rendered', at);
-      }
+      this.database.prepare('DELETE FROM app_applied_runtime WHERE instance_id = ?').run(instanceId);
+      this.upsertAppliedRuntime({ applied, at, instanceId, platformRevision });
       this.database.prepare('DELETE FROM app_instance_guides WHERE instance_id = ?').run(instanceId);
       this.database.prepare(`
         UPDATE app_operations SET status = 'succeeded', stage = 'completed', error_code = NULL, completed_at = ?
@@ -1830,25 +1881,22 @@ class SuiteManagerStore {
     return row && row.status === 'failed' ? row : null;
   }
 
-  applyAppProjections({ at, instanceId, kinds, operationId, request = {} }) {
+  upsertAppliedRuntime({ applied, at, instanceId, platformRevision }) {
+    const upsert = this.database.prepare(`
+      INSERT INTO app_applied_runtime (instance_id, kind, digest, platform_revision, status, updated_at)
+      VALUES (?, ?, ?, ?, 'applied', ?)
+      ON CONFLICT(instance_id, kind) DO UPDATE SET
+        digest = excluded.digest,
+        platform_revision = excluded.platform_revision,
+        status = 'applied',
+        updated_at = excluded.updated_at
+    `);
+    for (const { digest, kind } of applied) upsert.run(instanceId, kind, digest, platformRevision, at);
+  }
+
+  applyAppProjections({ applied, at, instanceId, operationId, platformRevision = null, request = {} }) {
     this.transaction(() => {
-      for (const kind of kinds) {
-        const projection = this.database.prepare(`
-          SELECT digest
-          FROM app_instance_projections
-          WHERE instance_id = ? AND kind = ?
-        `).get(instanceId, kind);
-        if (!projection) {
-          throw new Error(`App projection ${kind} was not found.`);
-        }
-      }
-      for (const kind of kinds) {
-        this.database.prepare(`
-          UPDATE app_instance_projections
-          SET applied_digest = digest, status = 'applied', updated_at = ?
-          WHERE instance_id = ? AND kind = ?
-        `).run(at, instanceId, kind);
-      }
+      this.upsertAppliedRuntime({ applied, at, instanceId, platformRevision });
       this.database.prepare(`
         INSERT INTO app_operations (
           id, instance_id, kind, status, request_json, started_at, completed_at
@@ -1863,23 +1911,19 @@ class SuiteManagerStore {
     });
   }
 
-  recordAppHealthCheck({ at, errorCode = null, healthy, instanceId, operationId, request = {} }) {
+  // A failed check keeps the digest and revision of the last apply that worked,
+  // so a later look still knows what the host was last known to run.
+  recordAppHealthCheck({ at, digest, errorCode = null, healthy, instanceId, operationId, platformRevision = null, request = {} }) {
     this.transaction(() => {
-      const projection = this.database.prepare(`
-        SELECT digest
-        FROM app_instance_projections
-        WHERE instance_id = ? AND kind = 'health'
-      `).get(instanceId);
-      if (!projection) {
-        throw new Error('App projection health was not found.');
-      }
       this.database.prepare(`
-        UPDATE app_instance_projections
-        SET applied_digest = CASE WHEN ? THEN digest ELSE applied_digest END,
-            status = ?,
-            updated_at = ?
-        WHERE instance_id = ? AND kind = 'health'
-      `).run(healthy ? 1 : 0, healthy ? 'applied' : 'failed', at, instanceId);
+        INSERT INTO app_applied_runtime (instance_id, kind, digest, platform_revision, status, updated_at)
+        VALUES (?, 'health', ?, ?, ?, ?)
+        ON CONFLICT(instance_id, kind) DO UPDATE SET
+          digest = CASE WHEN excluded.status = 'applied' THEN excluded.digest ELSE app_applied_runtime.digest END,
+          platform_revision = CASE WHEN excluded.status = 'applied' THEN excluded.platform_revision ELSE app_applied_runtime.platform_revision END,
+          status = excluded.status,
+          updated_at = excluded.updated_at
+      `).run(instanceId, digest, platformRevision, healthy ? 'applied' : 'failed', at);
       this.database.prepare(`
         INSERT INTO app_operations (
           id, instance_id, kind, status, error_code, request_json, started_at, completed_at
@@ -1897,12 +1941,9 @@ class SuiteManagerStore {
   markAppDisabled({ at, instanceId, operationId, request = {} }) {
     this.transaction(() => {
       this.database.prepare(`
-        UPDATE app_instance_projections
-        SET applied_digest = NULL,
-            status = CASE WHEN kind IN ('compose', 'health') THEN 'rendered' ELSE status END,
-            updated_at = ?
+        DELETE FROM app_applied_runtime
         WHERE instance_id = ? AND kind IN ('compose', 'health')
-      `).run(at, instanceId);
+      `).run(instanceId);
       this.database.prepare(`
         UPDATE app_instances
         SET enabled = 0, status = 'disabled', updated_at = ?
@@ -1939,6 +1980,48 @@ class SuiteManagerStore {
     });
   }
 
+  // Each service's held port, giving a service without one its preferred port, or
+  // the next free one in the span when another service on the server holds that.
+  appServicePorts(instanceId, preferred, { base, span }) {
+    const heldPorts = () => new Map(this.database.prepare('SELECT service_id AS serviceId, port FROM app_service_ports WHERE instance_id = ?').all(instanceId).map((row) => [row.serviceId, row.port]));
+    let held = heldPorts();
+    if ([...preferred.keys()].some((serviceId) => !held.has(serviceId))) {
+      held = this.transaction(() => {
+        const current = heldPorts();
+        const taken = new Set(this.database.prepare('SELECT port FROM app_service_ports').all().map((row) => row.port));
+        for (const [serviceId, wanted] of preferred) {
+          if (current.has(serviceId)) continue;
+          let port = wanted;
+          for (let tried = 0; taken.has(port); tried += 1) {
+            if (tried >= span) throw new Error('Every loopback port for apps is taken.');
+            port = base + (port - base + 1) % span;
+          }
+          this.database.prepare('INSERT INTO app_service_ports (instance_id, service_id, port) VALUES (?, ?, ?)').run(instanceId, serviceId, port);
+          taken.add(port);
+          current.set(serviceId, port);
+        }
+        return current;
+      });
+    }
+    return new Map([...preferred.keys()].map((serviceId) => [serviceId, held.get(serviceId)]));
+  }
+
+  // A program outside MOS took the port, so the service moves to the next one in the
+  // span no service holds. The table never learns about outside programs otherwise.
+  moveAppServicePort(instanceId, port, { base, span }) {
+    this.transaction(() => {
+      const held = this.database.prepare('SELECT service_id AS serviceId FROM app_service_ports WHERE instance_id = ? AND port = ?').get(instanceId, port);
+      if (!held) return;
+      const taken = new Set(this.database.prepare('SELECT port FROM app_service_ports').all().map((row) => row.port));
+      let next = port;
+      for (let tried = 0; taken.has(next); tried += 1) {
+        if (tried >= span) throw new Error('Every loopback port for apps is taken.');
+        next = base + (next - base + 1) % span;
+      }
+      this.database.prepare('UPDATE app_service_ports SET port = ? WHERE instance_id = ? AND service_id = ?').run(next, instanceId, held.serviceId);
+    });
+  }
+
   getAppInstanceFolders(instanceId) {
     return this.database.prepare(`
       SELECT drive_id AS driveId, location_kind AS locationKind, name
@@ -1963,7 +2046,7 @@ class SuiteManagerStore {
     }
   }
 
-  installAppInstance({ at, config = [], folders = [], instance, operationId, projections, request = {} }) {
+  installAppInstance({ at, config = [], folders = [], instance, operationId, request = {} }) {
     this.transaction(() => {
       this.database.prepare(`
         INSERT INTO app_instances (
@@ -2012,15 +2095,6 @@ class SuiteManagerStore {
           item.fingerprint ?? null,
           at,
         );
-      }
-
-      for (const projection of projections) {
-        this.database.prepare(`
-          INSERT INTO app_instance_projections (
-            instance_id, kind, content_json, digest, applied_digest, status, updated_at
-          )
-          VALUES (?, ?, ?, ?, NULL, 'rendered', ?)
-        `).run(instance.id, projection.kind, projection.contentJson, projection.digest, at);
       }
 
       this.insertAppInstanceFolders(instance.id, folders, at);

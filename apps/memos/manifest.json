@@ -2,9 +2,9 @@
   "manifestVersion": 1,
   "id": "memos",
   "name": "Memos",
-  "version": "0.2.2",
+  "version": "0.3.0",
   "appVersion": "26.11.0",
-  "minimumMosVersion": "0.24.0",
+  "minimumMosVersion": "0.25.0",
   "summary": "Quick notes and checklists for the whole household, kept on your own server.",
   "category": "office",
   "icon": "icon.png",
@@ -15,7 +15,9 @@
     "screenshots/calendar.png",
     "mos-account",
     "mos-api.sh",
-    "mos-ai-token"
+    "mos-ai-token",
+    "mos-sign-in",
+    "mos-start"
   ],
   "catalog": {
     "description": "Memos is where the small things go: the shopping list, the plumber's phone number, the idea you had on the train, the list of what still needs doing before the holiday. You type a line and press save, and it lands on a timeline under today's date, the way a sticky note lands on the fridge. Tags with a # keep related notes together, checklists tick off where you left them, and a calendar shows which days you wrote something down. Everything you write is private unless you choose to share it, and it stays on your own server.",
@@ -108,13 +110,26 @@
       "pattern": "[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,34}[a-zA-Z0-9])?"
     }
   },
+  "oidc": {
+    "redirectPaths": [
+      "/auth/callback"
+    ],
+    "tokenEndpointAuthMethod": "client_secret_basic"
+  },
   "resources": {
     "services": {
       "memos": {
         "dockerfile": "Dockerfile",
         "internalPort": 5230,
         "env": {
-          "MEMOS_INSTANCE_URL": "${app.publicUrl}"
+          "MEMOS_INSTANCE_URL": "${app.publicUrl}",
+          "MOS_ADMIN_USERNAME": "${config.adminUsername}",
+          "MOS_OIDC_CLIENT_ID": "${oidc.clientId}",
+          "MOS_OIDC_CLIENT_SECRET": "${oidc.clientSecret}",
+          "MOS_OIDC_AUTHORIZATION_ENDPOINT": "${oidc.authorizationEndpoint}",
+          "MOS_OIDC_TOKEN_ENDPOINT": "${oidc.tokenEndpoint}",
+          "MOS_OIDC_USERINFO_ENDPOINT": "${oidc.userinfoEndpoint}",
+          "MOS_OIDC_SUBJECT": "${oidc.subject}"
         },
         "volumes": [
           "data:/var/opt/memos"

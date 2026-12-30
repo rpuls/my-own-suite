@@ -2,7 +2,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 
 // What every drive-facing agent asks lsblk, so they all read the same tree.
-const LSBLK_ARGS = Object.freeze(['--json', '--bytes', '--output', 'NAME,PATH,LABEL,MODEL,TRAN,RM,TYPE,FSTYPE,UUID,PARTTYPE,SIZE,MOUNTPOINTS']);
+const LSBLK_ARGS = Object.freeze(['--json', '--bytes', '--output', 'NAME,PATH,LABEL,MODEL,TRAN,RM,RO,TYPE,FSTYPE,UUID,PARTTYPE,SIZE,MOUNTPOINTS']);
 
 // Resolved as POSIX because these are Linux mountpoints reported by lsblk, not
 // paths on whatever machine is running the code. `path.resolve` is

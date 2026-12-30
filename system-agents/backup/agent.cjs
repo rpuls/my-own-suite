@@ -19,6 +19,7 @@ const { checkExpectation, restoreExpectation, runningExpectation } = require('./
 const { ProgressPublisher, advanceTimeline, closeTimeline, progressFor, stageSentence } = require('./progress.cjs');
 const { BackupSystemAdapter } = require('./system-adapter.cjs');
 const { BackupScheduler } = require('./scheduler.cjs');
+const { AppWorkLock, LOCKING_JOB_KINDS } = require('./app-work.cjs');
 const { PrimaryDestination } = require('./primary.cjs');
 const { BucketCatalog, DestinationResolver, parseObjectLocator } = require('./destinations.cjs');
 const { isObjectDestinationId, normalizeObjectDestination, ObjectDestinationRegistry, publicObjectDestination } = require('./object-destinations.cjs');
@@ -37,6 +38,7 @@ const { AppPackageService } = require('../../suite-manager/backend/src/apps/app-
 const { HomepageAgentClient } = require('../../suite-manager/backend/src/homepage/homepage-agent-client.cjs');
 const { HomepageService } = require('../../suite-manager/backend/src/homepage/homepage-service.cjs');
 const { BACKUPS_DIR, STORAGE_MOUNT_ROOT, STORAGE_REGISTRY_FILENAME } = require('../../shared/storage-contract.cjs');
+const { StorageRecordError } = require('../lib/storage-registry.cjs');
 const { collectPackageFiles, verifySnapshotIdentity } = require('../../suite-manager/backend/src/apps/package-contracts.cjs');
 const { readAppPackageManifest } = require('../../suite-manager/backend/src/apps/package-manifest.cjs');
 const { SuiteManagerStore } = require('../../suite-manager/backend/src/state/suite-manager-store.cjs');
@@ -278,11 +280,18 @@ function reconcileCurrentJob() {
   if (workerAlive(jobPath(job.id))) return job;
   // A killed worker ran no cleanup: whatever it wrote is referenced by nothing.
   if (job.kind === 'backup') core.noteUncollectedData(job.destinationId);
-  return updateJob(jobPath(job.id), (entry) => {
-    entry.error = `The ${entry.kind || 'backup'} stopped during "${entry.stage || 'an unknown step'}" because the backup worker is no longer running (for example after a power loss or restart).`;
+  const lost = updateJob(jobPath(job.id), (entry) => {
+    const restarted = entry.kind === 'backup' ? ' Your apps were started again.' : '';
+    entry.error = `The ${entry.kind || 'backup'} stopped at "${stageSentence(entry.stage)}" because its work ended, for example when the server restarted or lost power.${restarted}`;
     entry.stage = 'failed';
     entry.status = 'failed';
   });
+  if (lost.kind === 'backup') restartWhatTheBackupStopped(lost);
+  return lost;
+}
+function restartWhatTheBackupStopped(job) {
+  backupSystem.startService('mos-homepage.service');
+  for (const container of job.stoppedContainers || []) backupSystem.startContainer(container);
 }
 function latestJob() {
   return listJobFiles().map((file) => { try { const job = readJson(file); return { job, time: new Date(job.updatedAt || job.createdAt || 0).getTime() }; } catch { return null; } })
@@ -351,6 +360,7 @@ function jobPath(id) { return path.join(jobsDir, `${id}.json`); }
 function createJob(kind, payload) {
   engine.assertInstalled();
   if (isActive(reconcileCurrentJob())) throw Object.assign(new Error('A backup or restore job is already running.'), { code: 'JOB_ACTIVE' });
+  appWork.assertFree(kind);
   const interrupted = core.interruptedRestore();
   // Validation never touches the running suite, so it stays available while an
   // interrupted restore blocks destructive work.
@@ -472,21 +482,23 @@ function progress(file, count) {
     },
   });
 }
-function packageBackupInventory() {
-  const store = new SuiteManagerStore(stateDir);
+// `stagedRoot` reads a backup's staged copy of the state instead of the live one.
+function packageBackupInventory(stagedRoot = null) {
+  const store = new SuiteManagerStore(stagedRoot ? path.join(stagedRoot, 'var-lib-mos', 'suite-manager') : stateDir);
   try {
     return store.getAppInstances().map((instance) => {
-      readAppPackageManifest(instance.snapshotPath);
-      const manifest = verifySnapshotIdentity(instance.snapshotPath, { errorMessage: `Installed package snapshot is invalid for ${instance.packageId}.`, expectedDigest: instance.packageDigest, packageId: instance.packageId });
       const expected = path.join(stateRoot, 'app-packages', instance.id, 'installed');
       if (path.resolve(instance.snapshotPath) !== path.resolve(expected)) throw new Error(`Installed package snapshot path is invalid for ${instance.packageId}.`);
+      const snapshotPath = stagedRoot ? path.join(stagedRoot, 'var-lib-mos', 'app-packages', instance.id, 'installed') : instance.snapshotPath;
+      readAppPackageManifest(snapshotPath);
+      const manifest = verifySnapshotIdentity(snapshotPath, { errorMessage: `Installed package snapshot is invalid for ${instance.packageId}.`, expectedDigest: instance.packageDigest, packageId: instance.packageId });
       return {
         instanceId: instance.id,
         manifestDigest: instance.manifestDigest,
         packageDigest: instance.packageDigest,
         packageId: instance.packageId,
         packageVersion: instance.packageVersion,
-        payload: collectPackageFiles(instance.snapshotPath, { manifest }).map((file) => ({ bytes: file.size, path: file.relativePath, sha256: sha256(file.absolutePath) })),
+        payload: collectPackageFiles(snapshotPath, { manifest }).map((file) => ({ bytes: file.size, path: file.relativePath, sha256: sha256(file.absolutePath) })),
         source: { kind: instance.sourceKind, path: instance.sourcePath, repository: instance.sourceRepository, revision: instance.sourceRevision, trust: instance.sourceTrust },
       };
     });
@@ -586,12 +598,28 @@ async function rebuildRestoredHomepage(logMessage) {
     store.close();
   }
 }
+// Wasted disk at worst, so a failure is logged and never fails the restore. An
+// app installed before MOS recorded source revisions cannot name its images, so then nothing is touched.
+async function reclaimRuntimeOfRemovedApps(store, logMessage, appAgent = new AppAgentClient()) {
+  const instances = store.getAppInstances().filter((instance) => instance.status === 'installed');
+  if (instances.some((instance) => !instance.sourceRevision)) return;
+  const installed = instances.map(({ id, packageId, sourceRevision }) => ({ installedSourceRevision: sourceRevision, instanceId: id, packageId }));
+  try {
+    const { imagesReclaimed } = await appAgent.reclaimOrphanedRuntime({ installed });
+    if (imagesReclaimed) logMessage(`Removed ${imagesReclaimed} app image${imagesReclaimed === 1 ? '' : 's'} this backup does not use`);
+  } catch (error) {
+    logMessage(`The images of apps this backup does not hold could not be removed: ${error.message}`);
+  }
+}
+
 // One app that will not start is reported and the rest carry on: its data is
 // restored either way, and its own page records why and can try again.
 async function reconcileRestoredApps(logMessage, onProgress = () => {}) {
   const store = new SuiteManagerStore(stateDir);
   const notStarted = [];
   try {
+    // Without Suite Manager's sign-in, assistant and address values, so it records no
+    // platform revision: that is what makes Suite Manager's start apply each app again with them.
     const appPackages = new AppPackageService({
       agent: new AppAgentClient(),
       appsDir: path.join(repoDir, 'apps'),
@@ -610,6 +638,7 @@ async function reconcileRestoredApps(logMessage, onProgress = () => {}) {
         notStarted.push({ displayName, packageId: instance.packageId });
       }
     }
+    await reclaimRuntimeOfRemovedApps(store, logMessage);
     return notStarted;
   } finally {
     store.close();
@@ -804,7 +833,7 @@ async function eraseOtherServersArchive(body) {
   try {
     fs.renameSync(archive.root, doomed);
   } catch (error) {
-    if (error.code === 'EROFS') throw new Error('MOS can read this drive but cannot change it until it is checked in Settings → Storage.');
+    if (error.code === 'EROFS') throw new Error('MOS can read this drive but cannot change it until a Windows computer checks it; Settings → Storage shows how.');
     throw error;
   }
   eraseBehind(doomed);
@@ -860,7 +889,20 @@ async function updateInProgress() {
   }
 }
 
+// The update restarts this agent and would cut off what started under it; only its own checkpoint backup goes ahead.
+async function assertNoUpdateRunning(kind, body, updating = updateInProgress) {
+  if (body.initiator === 'update' || !await updating()) return;
+  throw Object.assign(new Error(`An update is running. ${kind === 'restore' ? 'Restore' : 'Back up'} once it has finished.`), { code: 'UPDATE_IN_PROGRESS' });
+}
+
 const primary = new PrimaryDestination({ agentStateDir });
+const appWork = new AppWorkLock({
+  agentStateDir,
+  backupActive: () => {
+    const job = reconcileCurrentJob();
+    return isActive(job) && LOCKING_JOB_KINDS.includes(job.kind);
+  },
+});
 const logLine = (message) => process.stdout.write(`[mos-backup-agent] ${message}\n`);
 // What a server updated from MOS 0.22 left behind, made today's on sight.
 const carryOver = new CarryOver({ agentStateDir, lastBackups, log: logLine, primary, registryPath: path.join(stateRoot, STORAGE_REGISTRY_FILENAME) });
@@ -914,7 +956,13 @@ if (require.main === module && process.argv[2] === '--worker') {
   // A worker that died with the machine never cleared the file the busy page reads.
   if (!isActive(reconcileCurrentJob())) progressPublisher.clear();
   sweepInterruptedErases();
-  carryOver.atStart();
+  try {
+    carryOver.atStart();
+  } catch (error) {
+    // The agent has to stay up to say why: every request that needs the record refuses by name.
+    if (!(error instanceof StorageRecordError)) throw error;
+    logLine(error.message);
+  }
 
   const server = http.createServer(async (request, response) => {
     try {
@@ -1035,6 +1083,7 @@ if (require.main === module && process.argv[2] === '--worker') {
       if (request.method === 'POST' && url.pathname === '/v1/backups') {
         const body = await readBody(request);
         assertRecoveryKeyAcknowledged(url.pathname, body);
+        await assertNoUpdateRunning('backup', body);
         const place = body.destinationId === PRIMARY_DESTINATION ? await primaryDestination() : await knownPlace(body.destinationId);
         if (place.reason) throw new Error(place.reason);
         await (await destinationResolver.target(place.id)).assertAvailable();
@@ -1077,7 +1126,27 @@ if (require.main === module && process.argv[2] === '--worker') {
         respond(response, 202, { job: createJob('delete', body) });
         return;
       }
-      if (request.method === 'POST' && url.pathname === '/v1/restores') { respond(response, 202, { job: createJob('restore', await readBody(request)) }); return; }
+      if (request.method === 'POST' && url.pathname === '/v1/app-work') {
+        const body = await readBody(request);
+        respond(response, 200, { claim: appWork.claim(body.label) });
+        return;
+      }
+      if (request.method === 'POST' && url.pathname === '/v1/app-work/renew') {
+        const body = await readBody(request);
+        respond(response, 200, { claim: appWork.claim(body.label, body.id) });
+        return;
+      }
+      if (request.method === 'POST' && url.pathname === '/v1/app-work/release') {
+        appWork.release((await readBody(request)).id);
+        respond(response, 200, { released: true });
+        return;
+      }
+      if (request.method === 'POST' && url.pathname === '/v1/restores') {
+        const body = await readBody(request);
+        await assertNoUpdateRunning('restore', body);
+        respond(response, 202, { job: createJob('restore', body) });
+        return;
+      }
       if (request.method === 'POST' && url.pathname === '/v1/restores/acknowledge-interruption') {
         respond(response, 200, { acknowledged: core.acknowledgeInterruptedRestore(await readBody(request)) });
         return;
@@ -1101,4 +1170,4 @@ if (require.main === module && process.argv[2] === '--worker') {
   });
 }
 
-module.exports = { RECOVERY_KEY_GATED_ROUTES, RECOVERY_KEY_UNACKNOWLEDGED, packageBackupInventory, sha256, survey, validatePackagePayloads };
+module.exports = { RECOVERY_KEY_GATED_ROUTES, assertNoUpdateRunning, RECOVERY_KEY_UNACKNOWLEDGED, packageBackupInventory, reclaimRuntimeOfRemovedApps, sha256, survey, validatePackagePayloads };

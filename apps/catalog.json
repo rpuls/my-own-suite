@@ -12,10 +12,10 @@
       }
     },
     "immich": {
-      "appVersion": "3.4.1",
-      "minimumMosVersion": "0.24.0",
-      "packageDigest": "sha256:2bb667eba16080491a8d0bcc9c0bbf1dd821444e1fdcbe39bec7c9fd739a07e2",
-      "packageVersion": "0.9.3",
+      "appVersion": "3.4.3",
+      "minimumMosVersion": "0.25.0",
+      "packageDigest": "sha256:055cb004e5f3192541c6661109a8c61d66b74c5d91b36551f6fc895388a5de11",
+      "packageVersion": "0.10.2",
       "path": "apps/immich",
       "privacy": {
         "posture": "external-dependency",
@@ -35,9 +35,9 @@
     },
     "memos": {
       "appVersion": "26.11.0",
-      "minimumMosVersion": "0.24.0",
-      "packageDigest": "sha256:0b50b96e68157005a94520f21ec4415d1e626db99f8b9a33dc2d0ce8d40840fb",
-      "packageVersion": "0.2.2",
+      "minimumMosVersion": "0.25.0",
+      "packageDigest": "sha256:1a6eafd213ae3fe8c79c0288fd7224280ec8de28e2dca1104719e6b4c3e079c0",
+      "packageVersion": "0.3.0",
       "path": "apps/memos",
       "privacy": {
         "posture": "external-dependency",
@@ -68,9 +68,9 @@
     },
     "paperless-ngx": {
       "appVersion": "3.5.1",
-      "minimumMosVersion": "0.24.0",
-      "packageDigest": "sha256:6d8aff156b934b58190f0ae01e6d9c71e99ad6a6e24ec8858cabe8b0f386b486",
-      "packageVersion": "0.4.5",
+      "minimumMosVersion": "0.25.0",
+      "packageDigest": "sha256:e2b010c077fe7c281648281096bb6ea24449057fbbe95af18acd357858a8c690",
+      "packageVersion": "0.5.1",
       "path": "apps/paperless-ngx",
       "privacy": {
         "posture": "private-by-default",
@@ -78,10 +78,10 @@
       }
     },
     "radicale": {
-      "appVersion": "3.9.2",
+      "appVersion": "3.9.3.1",
       "minimumMosVersion": "0.24.0",
-      "packageDigest": "sha256:18d95b784dcae07f3d8c011795289e8197d7f029848aab84224558e0ac698588",
-      "packageVersion": "0.6.2",
+      "packageDigest": "sha256:6139e11e46c4486a1f7c5f4955b145e690690972e96fac59761c3db822513ccd",
+      "packageVersion": "0.6.3",
       "path": "apps/radicale",
       "privacy": {
         "posture": "private-by-default",
@@ -90,9 +90,9 @@
     },
     "seafile": {
       "appVersion": "13.0.28",
-      "minimumMosVersion": "0.24.0",
-      "packageDigest": "sha256:e75ec25a1436576d4ef0cf65c2560059693638cf3b0febb7aa3c561b5d41de3c",
-      "packageVersion": "0.4.1",
+      "minimumMosVersion": "0.25.0",
+      "packageDigest": "sha256:f895f376e97f79e22bbd76a4721a2bf2fd37c5fedb89ce19324103493d00bcd6",
+      "packageVersion": "0.5.2",
       "path": "apps/seafile",
       "privacy": {
         "posture": "private-by-default",

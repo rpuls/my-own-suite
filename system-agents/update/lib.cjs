@@ -48,6 +48,7 @@ function buildPaths(repoRoot = repoRootFrom(process.cwd()), stateRoot = process.
   const updateStateDir = process.env.MOS_UPDATE_AGENT_STATE_DIR || path.join(stateRoot, 'update-agent');
   return {
     changelogPath: path.join(repoRoot, 'CHANGELOG.md'),
+    appliedCommitPath: path.join(updateStateDir, 'applied-commit'),
     configPath: path.join(updateStateDir, 'config.json'),
     currentJobPath: path.join(updateStateDir, 'current-job.json'),
     jobsDir: path.join(updateStateDir, 'jobs'),
@@ -130,6 +131,9 @@ function runNode(paths, scriptPath, args, log) {
   return runStep(paths.repoRoot, what, process.execPath, [scriptPath, ...args]);
 }
 
+// The job record is written by the outgoing agent's worker and read by the next agent, so it states its shape.
+const JOB_RECORD_VERSION = 1;
+
 // The shape of a job that leaves the agent: what the status endpoint reports
 // as the current job and what the worker mirrors into it.
 function summarizeJob(job) {
@@ -141,11 +145,25 @@ function summarizeJob(job) {
     id: job.id,
     logs: Array.isArray(job.logs) ? job.logs.slice(-30) : [],
     output: typeof job.output === 'string' && job.output ? job.output : null,
+    recordVersion: JOB_RECORD_VERSION,
     stage: job.stage || null,
     status: job.status || null,
     target: job.target || null,
     updatedAt: job.updatedAt || null,
   };
+}
+
+// A finished job stored in another shape is rewritten through this one. A job still
+// running belongs to its own worker, which outlives the agent restarts it causes.
+function upgradeJobRecord(paths) {
+  let job;
+  try { job = readJson(paths.currentJobPath); } catch { return false; }
+  // Only a record from before versions is brought up to date; one from a newer MOS is never rewritten as this one.
+  if (!job?.id || job.recordVersion !== undefined || job.status === 'queued' || job.status === 'running') return false;
+  const jobFile = path.join(paths.jobsDir, `${job.id}.json`);
+  if (fs.existsSync(jobFile)) writeJson(jobFile, { ...readJson(jobFile), recordVersion: JOB_RECORD_VERSION });
+  writeJson(paths.currentJobPath, summarizeJob(job));
+  return true;
 }
 
 function currentGitState(repoRoot) {
@@ -374,6 +392,54 @@ function changesShippedCode(repoRoot, fromCommit, toCommit) {
   return diff.value.split('\n').filter(Boolean).some((file) => !UNSHIPPED_PATHS.some((pattern) => pattern.test(file)));
 }
 
+// The commit the last update finished applying. A checkout that moved past it without the
+// build and reconcile finishing is an update still owed, never "up to date" (AGENTS.md rule 7).
+// No release before 0.25 records the commit it applied, so a server coming from
+// one counts as unfinished when its latest finished update job failed (the job
+// running now is the one asking). Carry-over for the 0.24 jump: delete in 0.26.
+function latestFinishedJob(paths) {
+  let active = false;
+  let latest = null;
+  for (const name of fs.readdirSync(paths.jobsDir, { withFileTypes: true }).filter((entry) => entry.isFile() && entry.name.endsWith('.json')).map((entry) => entry.name)) {
+    try {
+      const job = JSON.parse(fs.readFileSync(path.join(paths.jobsDir, name), 'utf8'));
+      if (job.status === 'queued' || job.status === 'running') active = true;
+      else if (!latest || Date.parse(job.updatedAt || 0) > Date.parse(latest.updatedAt || 0)) latest = job;
+    } catch {}
+  }
+  return { active, latest };
+}
+
+function latestJobFailed(paths) {
+  return latestFinishedJob(paths).latest?.status === 'failed';
+}
+
+function readAppliedCommit(paths) {
+  try { return fs.readFileSync(paths.appliedCommitPath, 'utf8').trim() || null; } catch { return null; }
+}
+
+function writeAppliedCommit(paths, commit) {
+  fs.mkdirSync(path.dirname(paths.appliedCommitPath), { recursive: true });
+  fs.writeFileSync(paths.appliedCommitPath, `${commit}\n`);
+}
+
+// The update from 0.24 succeeds under 0.24's worker, which writes no record, so the
+// new agent writes it once that job has succeeded and nothing runs. Delete in 0.26 too.
+function recordCarriedOverAppliedCommit(paths, track = resolveTrack(paths)) {
+  if (readAppliedCommit(paths) || !track.currentCommit || !fs.existsSync(paths.jobsDir)) return false;
+  const { active, latest } = latestFinishedJob(paths);
+  if (active || latest?.status !== 'succeeded') return false;
+  writeAppliedCommit(paths, track.currentCommit);
+  return true;
+}
+
+function platformUnfinished(paths, track = resolveTrack(paths)) {
+  const appliedCommit = readAppliedCommit(paths);
+  return appliedCommit
+    ? Boolean(track.currentCommit && appliedCommit !== track.currentCommit)
+    : fs.existsSync(paths.jobsDir) && latestJobFailed(paths);
+}
+
 async function collectStatus(paths = buildPaths(), { releaseLookup = fetchLatestRelease, retryDelaysMs } = {}) {
   ensurePrerequisites(paths);
   const track = resolveTrack(paths);
@@ -395,13 +461,15 @@ async function collectStatus(paths = buildPaths(), { releaseLookup = fetchLatest
     }
   }
 
+  const unfinished = platformUnfinished(paths, track);
   const updateAvailable = checkFailure
     ? null
-    : track.type === 'branch'
+    : unfinished || (track.type === 'branch'
       ? Boolean(track.currentCommit && latestRevision && track.currentCommit !== latestRevision && changesShippedCode(paths.repoRoot, track.currentCommit, latestRevision))
-      : Boolean(latestRelease?.version && latestRelease.version !== installedVersion);
+      : Boolean(latestRelease?.version && latestRelease.version !== installedVersion));
   if (updateAvailable && track.type === 'stable') await fetchReleaseTag(paths, latestRelease.version);
   const status = {
+    unfinished,
     checkFailure: checkFailure ? { at: now(), ...checkFailure } : null,
     checkedAt: now(),
     changeSummary: buildChangeSummary(paths, { installedVersion, latestRelease, latestRevision, track, updateAvailable }),
@@ -468,11 +536,15 @@ async function runApply(paths, { log = () => {}, releaseLookup } = {}) {
   ensurePrerequisites(paths);
   await ensureCleanWorkingTree(paths);
   const status = await collectStatus(paths, { releaseLookup });
-  if (status.updateAvailable === null) throw new Error(status.checkFailure?.reason || 'The update check could not be completed.');
-  if (!status.updateAvailable) throw new Error('This machine is already up to date on its current track.');
+  // An update still owed is already checked out, so a check that cannot reach the origin need not stop it.
+  const finishInPlace = status.updateAvailable === null && status.unfinished;
+  if (status.updateAvailable === null && !finishInPlace) throw new Error(status.checkFailure?.reason || 'The update check could not be completed.');
+  if (status.updateAvailable === false) throw new Error('This machine is already up to date on its current track.');
 
   log(`Repository before update: ${shortCommit(status.track.currentCommit) || 'unknown'}`);
-  if (status.track.type === 'stable') {
+  if (finishInPlace) {
+    log(`Finishing the update already on this machine, because the update check failed: ${status.checkFailure?.reason || 'unknown reason'}`);
+  } else if (status.track.type === 'stable') {
     await checkoutReleaseTag(paths, status.latestRelease?.version, log);
   } else {
     await checkoutBranch(paths, status.track.ref, log);
@@ -484,15 +556,19 @@ async function runApply(paths, { log = () => {}, releaseLookup } = {}) {
   await runNpm(paths, ['run', 'build:client'], log);
   log('Reconciling MOS host services and agents');
   await runNode(paths, path.join('scripts', 'reconcile-system.cjs'), [], log);
+  writeAppliedCommit(paths, currentGitState(paths.repoRoot).commit);
   log('Managed core update completed; installed app runtimes remain bound to their package snapshots');
   return collectStatus(paths, { releaseLookup });
 }
 
 module.exports = {
+  JOB_RECORD_VERSION,
   StepFailure,
   buildPaths,
   collectStatus,
   readJson,
+  platformUnfinished,
+  recordCarriedOverAppliedCommit,
   readLastStatus,
   repoRootFrom,
   resolveTrack,
@@ -500,6 +576,7 @@ module.exports = {
   shortCommit,
   stageForLog,
   summarizeJob,
+  upgradeJobRecord,
   writeJson,
   writeUpdateTrack,
 };

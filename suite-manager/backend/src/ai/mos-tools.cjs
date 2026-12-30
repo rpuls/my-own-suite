@@ -5,6 +5,7 @@
 // and check those take applies to an AI as well.
 
 const { TOPICS } = require('../diagnostics/support-bundle.cjs');
+const { TERMINAL_COMMAND_TIMEOUT } = require('../../../../shared/terminal-access.cjs');
 const { choice, flag, integer, list, optional, text, toolsFrom } = require('./tool-table.cjs');
 
 const RESTART_WAIT_MS = 45_000;
@@ -21,7 +22,7 @@ const DASHBOARD_MODEL = [
   'Name a group as "Group", or a subgroup as "Group > Subgroup". Positions count from 0; leave a position out to put something last.',
   'Every tile has a kind: "app" (placed by My Own Suite for an installed app), "link" (a plain link), or "home-service" (a link that also publishes an address on the suite).',
   'Every tile can be moved and given a new name, description or icon. Only links can be added, removed, or pointed at a new address.',
-  'Icons are Homepage icon names such as jellyfin, nextcloud or mdi-folder (Material Design Icons with the mdi- prefix), or the address of an image.',
+  'Icons are names from the Dashboard Icons set, such as jellyfin or nextcloud, which My Own Suite serves itself, or the path or address of an image. A link added without one has no icon.',
 ].join(' ');
 
 const DASHBOARD_OPERATION = {
@@ -56,11 +57,11 @@ const TOOLS = {
   list_apps: {
     kind: 'read',
     title: 'List apps',
-    says: 'List the apps installed on this My Own Suite server and whether each one is running.',
+    says: 'List the apps installed on this My Own Suite server and whether the owner has each one turned on. Use check_app to see whether an app actually answers.',
     run: ({ installed }) => reply(JSON.stringify(installed().map((instance) => ({
       app: instance.packageId,
       name: nameOf(instance),
-      running: instance.enabled === true,
+      turnedOn: instance.enabled === true,
     })), null, 2)),
   },
 
@@ -155,6 +156,30 @@ const TOOLS = {
     },
   },
 
+  run_command: {
+    kind: 'terminal',
+    title: 'Run a command on the server',
+    says: [
+      'Run a shell command on this My Own Suite server as root, with bash, and get its output and exit code.',
+      'Offered only while the owner has given this assistant terminal access in My Own Suite, which ends by itself.',
+      'There is no terminal: a command that waits for input gets none, so programs such as top, nano or less do not work. Use their batch or non-interactive forms.',
+      'The call waits for everything that holds the command\'s output, so start a background job with its output redirected, such as nohup job >/dev/null 2>&1 &.',
+      `A command is stopped after ${TERMINAL_COMMAND_TIMEOUT.default} seconds unless timeout_seconds says otherwise, at most ${TERMINAL_COMMAND_TIMEOUT.max}. Output longer than 64 KB keeps its last 64 KB.`,
+      'Say what you are about to do before a command that changes something.',
+    ].join(' '),
+    args: {
+      command: text('The command, as it would be typed in bash.'),
+      timeout_seconds: optional(integer(`Seconds before the command is stopped, 1 to ${TERMINAL_COMMAND_TIMEOUT.max}.`)),
+    },
+    run: async ({ terminal }, { command, timeout_seconds: timeoutSeconds }, { client } = {}) => {
+      try {
+        return commandReply(await terminal.run(client, { command, timeoutSeconds }));
+      } catch (error) {
+        return reply(error?.message || 'The command could not be run.', true);
+      }
+    },
+  },
+
   dashboard_get: {
     kind: 'read',
     title: 'Look at the dashboard',
@@ -223,6 +248,12 @@ function reply(value, isError = false) {
   return { content: [{ text: value, type: 'text' }], isError };
 }
 
+function commandReply({ exitCode, output, signal, timedOut }) {
+  const ending = timedOut ? 'It ran out of time and was stopped.' : signal ? `It was stopped by signal ${signal}.` : `Exit code ${exitCode}.`;
+  const text = String(output || '').trimEnd();
+  return reply(`${ending}\n${text || '(no output)'}`, timedOut || Boolean(signal) || exitCode !== 0);
+}
+
 function nameOf(instance) {
   return instance.displayNameSnapshot || instance.packageId;
 }
@@ -268,7 +299,7 @@ function activityLine(entry) {
   return `${String(entry.at).slice(0, 16)}Z · ${entry.clientName || 'a removed assistant'} · ${entry.sourceName || 'unknown app'} · ${entry.toolTitle || entry.tool} · ${entry.outcome}${repeats}`;
 }
 
-function createMosTools({ ai, appPackages, attention, diagnostics, homepage, runtimeUrls, store }) {
+function createMosTools({ ai, appPackages, attention, diagnostics, homepage, runtimeUrls, store, terminal }) {
   const installed = () => store.getAppInstances().filter((instance) => instance.status === 'installed');
   const matches = (wanted) => {
     const needle = String(wanted || '').trim().toLowerCase();
@@ -285,6 +316,7 @@ function createMosTools({ ai, appPackages, attention, diagnostics, homepage, run
     installed,
     runtimeUrls,
     seenBy: (client) => (packageId) => ai.levelFor(client, packageId) !== 'off',
+    terminal,
   };
   return {
     call: async (name, args, call = {}) => TOOLS[name].run(context, args && typeof args === 'object' ? args : {}, call),

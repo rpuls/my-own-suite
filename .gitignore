@@ -61,3 +61,6 @@ infrastructure/self-host/autoinstall/installer-config/*
 !infrastructure/self-host/autoinstall/installer-config/selfhost-installer.env.template
 test/e2e/results/
 __pycache__/
+
+# Local caches
+.cache/

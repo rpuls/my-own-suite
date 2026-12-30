@@ -15,8 +15,9 @@ export function projectionApplied(app, kind) {
   return Boolean(projection?.appliedDigest && projection.appliedDigest === projection.digest && projection.status === 'applied');
 }
 
+// Running as the Apps screen says it: applied, its containers up, and answering since they started.
 export function appRunning(app) {
-  return Boolean(app.instance && runtimeKinds.every((kind) => projectionApplied(app, kind)));
+  return Boolean(app.instance && runtimeKinds.every((kind) => projectionApplied(app, kind)) && !app.containersDown && !app.starting);
 }
 
 export function isInstalled(app) {
@@ -41,12 +42,16 @@ export async function installedPackages(page) {
   return (await listPackages(page)).filter(isInstalled);
 }
 
+// An app from an outside source has a namespaced id and is served under the reserved `ext-` prefix.
+const OUTSIDE_PACKAGE_ID = /^x-[a-f0-9]{8}-/u;
+
 export function routeUrl(homeUrl, app) {
   const route = app.routes?.[0];
   if (!route?.host) return '';
   const home = new URL(homeUrl);
   const baseHost = home.hostname.startsWith('home.') ? home.hostname.slice(5) : home.hostname;
-  return `${home.protocol}//${route.host}.${baseHost}/`;
+  const host = OUTSIDE_PACKAGE_ID.test(app.id) ? `ext-${route.host}` : route.host;
+  return `${home.protocol}//${host}.${baseHost}/`;
 }
 
 async function refreshRuntimeStatus(page, id) {

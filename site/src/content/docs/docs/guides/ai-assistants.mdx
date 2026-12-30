@@ -45,6 +45,10 @@ Your suite is one MCP server at `https://<your suite>/ai/mcp`, for Suite Manager
 Remote MCP over Streamable HTTP (protocol 2025-03-26 or newer), JSON responses, a bearer token in the `Authorization` header. Static bearer tokens only: no OAuth, so clients that connect only through OAuth sign-in cannot connect. A client that connects from its company's servers rather than from your computer needs your suite's address to be reachable from the internet. Requests from a web page in a browser are refused.
 :::
 
+## Apps that are assistants
+
+Some apps you install are AI assistants themselves. One appears in your list of assistants the moment it is installed, with every app at Off, and you choose what it may do exactly as for any other assistant. There is nothing to paste. Uninstalling the app removes it.
+
 ## Connect with an address and a token
 
 <Steps>
@@ -93,7 +97,17 @@ ChatGPT cannot reach your suite directly, so MOS runs OpenAI's tunnel client and
 | **See** | Looks things up |
 | **See and do** | Also adds and changes things |
 
-Suite Manager's level covers every app: at **See** it can read every app's recent logs, at **See and do** it can restart any app. **Customize** allows or blocks single tools, also for an app at Off. **"For apps you install later"**, in an assistant's menu, sets what a new app starts as (Off unless you change it).
+Suite Manager's level covers every app: at **See** it can read every app's recent logs, at **See and do** it can restart any app. **Customize** allows or blocks single tools, also for an app at Off. **"For apps you install later"**, in an assistant's menu, sets what a new app starts as (Off unless you change it). A change takes effect at once, also for an assistant that is connected right now.
+
+## Let an assistant run commands on your server
+
+When you are working through a problem with an assistant, you can let it run commands on the server itself for a while, without SSH keys or passwords. Turn on **Settings → Developer mode**, then choose **Allow terminal access** on the assistant's row, pick 1 hour, 24 hours or 7 days, and confirm with your Suite Manager password.
+
+That assistant then has full control of the server, as root: it can read every app's data and secrets, change or delete anything and install software. So can anything that steers it, such as instructions hidden in a document it reads. Give it only to an assistant you are working with right now.
+
+- **It ends by itself** when the time is up, when the server restarts and when you remove the assistant. **End terminal access** ends it at once.
+- **One assistant at a time,** and never an app that is an assistant.
+- **AI activity shows when it ran commands,** not the commands themselves.
 
 ## Apps that keep their own sign-in
 

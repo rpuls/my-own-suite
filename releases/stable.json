@@ -1,6 +1,12 @@
 {
   "channel": "stable",
-  "notesUrl": "https://github.com/rpuls/my-own-suite/releases/tag/v0.24.0",
-  "publishedAt": "2026-12-01T16:26:15.510Z",
-  "version": "0.24.0"
+  "notesUrl": "https://github.com/rpuls/my-own-suite/releases/tag/v0.25.0",
+  "publishedAt": "2026-12-30T21:08:13.454Z",
+  "version": "0.25.0",
+  "upgradeProof": {
+    "passedAt": "2026-12-30T16:33:04.000Z",
+    "runId": "20261230-140239-upgrade-account-leaks-tiles",
+    "updatedFrom": "377d19a4f18a57a538428252558d9f09a8006d37",
+    "updatedTo": "23e57daeb0367047e1d14cca5359bfd5366ff15f"
+  }
 }

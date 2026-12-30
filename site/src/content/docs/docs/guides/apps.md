@@ -9,7 +9,7 @@ Everything you host lives in the **Apps** screen of Suite Manager: a curated cat
 
 1. Open **Suite Manager → Apps** and browse or search the catalog. Each app's card shows what it replaces, how involved the setup is, and roughly how heavy it is on your server; the detail view adds features, related apps, and its [privacy posture](/docs/privacy/how-we-assess/) — the A-to-D grade every catalog app receives from the MOS privacy assessment.
 2. Click through to **install**. Some apps need nothing from you at all. Others ask for one or two inputs — typically an admin email (pre-filled with your owner email) and a password. An app that keeps its library on a drive, like Jellyfin, asks which drive; see [Your files on a drive](/docs/guides/files-on-a-drive/). Secrets an app needs internally are generated for you and stored on the server, never shown or asked for.
-3. Wait for the install to finish. Under the hood, MOS builds the app from its pinned recipe, starts it, wires up its web address, and adds a tile to your Home dashboard.
+3. Wait for the install to finish. Under the hood, MOS builds the app from its pinned recipe, starts it, wires up its web address, and adds a tile to your Home dashboard. The app shows **Starting** until its own page loads, and **Open** waits until then. If it takes long, the Starting app step shows what the app last answered and when MOS will give up; **Stop installing** stops it, keeping the app's data, and **Finish install** tries again later.
 
 **That recipe is then yours.** MOS keeps a verified copy of the exact package it installed, and your app runs from that copy from then on. Nothing we change in the repository later can reach in and alter the app you're already running — it changes only when you choose to update it.
 
@@ -29,11 +29,23 @@ An app with its own accounts asks for your sign-in in the install form: a name o
 - **To change your password later,** open the app's **Settings** and choose **Set a new password**. MOS asks for your Suite Manager password first.
 - **Navidrome and Stirling PDF cannot take a new password that way,** so they do not offer it. Change it inside the app.
 
+### Sign in with My Own Suite
+
+Apps that support it show **Sign in with My Own Suite** beside their own sign-in. While you are signed in to Suite Manager, one click takes you into the app as its administrator, with no second password.
+
+- **It signs in only you, the owner.** The app's own password keeps working, so its phone and TV apps and the accounts of your household carry on as before.
+- **It needs your suite on [HTTPS](/docs/guides/https-domain/).** Until then the apps show only their own sign-in, and their settings say so.
+- **There is no switch.** Every app that offers it has it, including apps from sources you added; the install form and the app's settings say when an app does.
+
+### Keys you make yourself
+
+Some apps offer a key you use somewhere else, such as an API key for a program on your computer. Such an app has none until you make one, at install or later in its **Settings**, so no key exists that nothing needs. MOS shows a new key once, to copy. You can replace or remove it at any time: the app restarts, and the old key stops working.
+
 ## Connecting apps to each other
 
 Some apps become more than the sum of their parts when connected — the classic pair being [Seafile](/docs/apps/seafile/) and [ONLYOFFICE](/docs/apps/onlyoffice/): connect them and every document in your file cloud opens for editing right in the browser.
 
-When two installed apps can work together, the Apps screen offers a **connect** action. MOS handles the exchange — shared secrets, network access, configuration — and records the relationship, so you never copy keys between admin panels. Disconnecting or uninstalling either side updates the relationship honestly instead of leaving a half-connected state.
+When two installed apps can work together, the Apps screen offers a **connect** action. MOS handles the exchange — shared secrets, network access, configuration — and records the relationship, so you never copy keys between admin panels. Disconnecting or uninstalling either side updates the relationship honestly instead of leaving a half-connected state: uninstall ONLYOFFICE, and Seafile restarts without it and keeps working.
 
 ## Bringing your own apps
 

@@ -10,6 +10,8 @@ import hmac
 import json
 import os
 import re
+import signal
+import sys
 import threading
 import time
 import urllib.error
@@ -385,4 +387,6 @@ class Handler(BaseHTTPRequestHandler):
 
 
 if __name__ == "__main__":
+    # As PID 1 the process ignores SIGTERM unless it handles it, so every stop waited out Docker's 30 s.
+    signal.signal(signal.SIGTERM, lambda *_: sys.exit(0))
     ThreadingHTTPServer(("0.0.0.0", PORT), Handler).serve_forever()

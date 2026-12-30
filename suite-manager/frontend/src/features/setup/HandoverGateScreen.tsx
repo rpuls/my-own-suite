@@ -59,6 +59,14 @@ export function HandoverGateScreen({ handover, onLogout, onRefresh, owner }: Han
 
   useEffect(() => { void load(); }, [load]);
 
+  // The service that knows the key restarts during an update, so an unknown answer is asked again by itself.
+  const keyUnknown = handover.recoveryKey === 'unknown';
+  useEffect(() => {
+    if (!keyUnknown) return undefined;
+    const timer = window.setInterval(() => { void onRefresh().catch(() => {}); }, 5_000);
+    return () => window.clearInterval(timer);
+  }, [keyUnknown, onRefresh]);
+
   async function refresh() {
     setBusy(true);
     setError('');
@@ -119,7 +127,7 @@ export function HandoverGateScreen({ handover, onLogout, onRefresh, owner }: Han
         <p>
           MOS could not read whether this server&rsquo;s disk is encrypted, or which key opens it: the service it
           asks is not answering. It will not open Suite Manager on a guess, because a key skipped here is one you
-          were never shown. Try again in a moment; if this keeps happening, restart the server.
+          were never shown. MOS may be finishing an update; this page checks again by itself every few seconds.
         </p>
         <div className="suite-hero-actions">
           <button className="mos-btn mos-btn-secondary" disabled={busy} onClick={() => void refresh()} type="button">Try again</button>

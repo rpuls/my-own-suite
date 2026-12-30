@@ -7,7 +7,7 @@
 const assert = require('node:assert/strict');
 const test = require('node:test');
 
-const { CANCELLABLE_STAGES, checkpointTarget, CheckpointFailure, SKIPPABLE_STAGES, takeCheckpoint, WAITING_REASONS } = require('./checkpoint.cjs');
+const { CANCELLABLE_STAGES, checkpointTarget, CheckpointFailure, reusableCheckpoint, SKIPPABLE_STAGES, takeCheckpoint, WAITING_REASONS } = require('./checkpoint.cjs');
 
 const PRIMARY = { destinationId: '/media/backup', label: 'Backup drive' };
 
@@ -102,8 +102,8 @@ test('a destination that is not there makes the update wait, and it starts by it
   assert.equal(world.backup.calls.starts.length, 2, 'it asks again rather than needing another click');
 });
 
-test('a busy backup queue and an agent mid-restart are both waits, not failures', async () => {
-  for (const code of ['BACKUP_AGENT_UNAVAILABLE', 'JOB_ACTIVE', 'DESTINATION_UNREACHABLE']) {
+test('a busy backup queue, app work and an agent mid-restart are all waits, not failures', async () => {
+  for (const code of ['APP_WORK_ACTIVE', 'BACKUP_AGENT_UNAVAILABLE', 'JOB_ACTIVE', 'DESTINATION_UNREACHABLE']) {
     const world = harness({ jobStates: [{ status: 'succeeded' }], startFailures: [refusal(code, 'refused')] });
     const result = await world.run();
     assert.equal(result.status, 'succeeded', `${code} must hold the update open`);
@@ -174,4 +174,33 @@ test('the checkpoint is named after what the update was heading for', () => {
   assert.equal(checkpointTarget({ latestRevision: 'abcdef0123456789', track: { type: 'branch' } }), 'abcdef012345');
   // A check that never completed leaves it unnamed rather than guessing.
   assert.equal(checkpointTarget(null), '');
+});
+
+test('finishing a cut-off update reuses the backup it took just before, and only that one', () => {
+  const now = new Date('2026-12-29T12:00:00.000Z');
+  const checkpoint = { backupId: 'b1', jobId: 'b1', status: 'succeeded', takenAt: '2026-12-29T11:50:00.000Z', target: '2e49294eb6ad' };
+  const cutOff = { checkpoint, createdAt: '2026-12-29T11:45:00.000Z', id: 'job-1', kind: 'apply', status: 'failed' };
+  const finishing = { checkpoint: { status: 'pending' }, createdAt: '2026-12-29T12:00:00.000Z', id: 'job-2', kind: 'apply', status: 'running' };
+  const ask = (jobs, target = '2e49294eb6ad', at = now) => reusableCheckpoint(jobs, { currentJob: finishing, now: at, target });
+
+  assert.deepEqual(ask([cutOff, finishing]), checkpoint);
+  assert.equal(ask([cutOff, finishing], 'ffffffffffff'), null);
+  assert.equal(ask([cutOff, finishing], '2e49294eb6ad', new Date('2026-12-29T13:00:00.000Z')), null);
+  assert.equal(ask([{ ...cutOff, status: 'succeeded' }, finishing]), null);
+  assert.equal(ask([{ ...cutOff, checkpoint: { ...checkpoint, status: 'skipped' } }, finishing]), null);
+  assert.deepEqual(ask([{ ...cutOff, checkpoint: { ...checkpoint, takenAt: undefined }, kind: undefined }, finishing]), { ...checkpoint, takenAt: undefined });
+  assert.equal(ask([{ ...cutOff, checkpoint: { ...checkpoint, takenAt: undefined }, createdAt: '2026-12-29T10:30:00.000Z' }, finishing]), null);
+  const later = { ...cutOff, checkpoint: { status: 'failed' }, createdAt: '2026-12-29T11:55:00.000Z', id: 'job-3' };
+  assert.equal(ask([cutOff, later, finishing]), null);
+});
+
+test('the resume after a restart takes the backup or skip the cut-off update concluded, however old', () => {
+  const now = new Date('2026-12-30T12:00:00.000Z');
+  const cutOff = { checkpoint: { backupId: 'b1', status: 'succeeded', target: '2e49294eb6ad' }, createdAt: '2026-12-29T11:45:00.000Z', cutOff: true, id: 'job-1', status: 'failed' };
+  const resuming = { createdAt: '2026-12-30T12:00:00.000Z', id: 'job-2', kind: 'apply', resumes: 'job-1', status: 'running' };
+  const ask = (jobs) => reusableCheckpoint(jobs, { currentJob: resuming, now, target: 'ffffffffffff' });
+
+  assert.deepEqual(ask([cutOff, resuming]), cutOff.checkpoint);
+  assert.deepEqual(ask([{ ...cutOff, checkpoint: { status: 'skipped' } }, resuming]), { status: 'skipped' });
+  assert.equal(ask([{ ...cutOff, checkpoint: { status: 'running' } }, resuming]), null);
 });

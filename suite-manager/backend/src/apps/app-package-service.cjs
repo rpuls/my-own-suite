@@ -10,6 +10,7 @@ const {
   appPublicIdentity,
   appRouteForHomepage,
   assertAppAgentContract,
+  bareTileIcon,
   capabilityMatches,
   createConfigRows,
   digestFor,
@@ -18,16 +19,19 @@ const {
   healthTargetFor,
   homepageEntryForHomepage,
   homepageProjectionApplied,
+  tileIcon,
   hostArchitectureOf,
-  integrationConfigKey,
   integrationSlots,
-  loopbackPortFor,
+  integrationValueKey,
+  isRecord,
+  preferredLoopbackPorts,
   managedEnvNames,
   materializeRuntimeCaddy,
   materializeRuntimeCompose,
   networkConnectRequest,
   OWNER_ENV_NAME_PATTERN,
   ownerEnvSecretKey,
+  ownerKeyValid,
   primaryProjectedRoute,
   privacyReviewPresentation,
   publicInstance,
@@ -45,10 +49,13 @@ const {
   runtimeRouteApplied,
   secretFilePath,
   setupFields,
+  withAppliedIdentity,
   writeSecretFile,
 } = require('./app-package-internals.cjs');
 const { AppOperationLimiter } = require('./app-operation-limits.cjs');
-const { declaredFolders, placeFolders } = require('./app-storage.cjs');
+const { AppPlatformReapply } = require('./app-platform-reapply.cjs');
+const { AppReadiness } = require('./app-readiness.cjs');
+const { declaredFolders, placeFolders, storageRequired } = require('./app-storage.cjs');
 const { AppUpdateService } = require('./app-update-service.cjs');
 const {
   compareSemver,
@@ -66,7 +73,9 @@ const {
   readAppPackageManifest,
 } = require('./package-manifest.cjs');
 const { accountInputProblem, accountOf } = require('../../../../shared/app-account-contract.cjs');
+const { HOST_ALIAS_PATTERN } = require('../../../../shared/app-agent-contract.cjs');
 const { baseHostOf } = require('../../../../shared/suite-address.cjs');
+const { appPublicUrlFor } = require('../address/app-public-urls.cjs');
 const { buildOperationDiagnostics } = require('../diagnostics/operation-diagnostics.cjs');
 const { readStoredRelay, smtpTemplateValues } = require('../settings/smtp-relay.cjs');
 const { AiServiceStore } = require('../ai/ai-service-store.cjs');
@@ -81,34 +90,48 @@ const OWNER_ENV_HEALTH_TIMEOUT_MS = 90_000;
 const OWNER_ENV_HEALTH_BACKOFF_MS = [2_000, 4_000, 8_000, 10_000];
 const DRIVE_FACTS_TTL_MS = 15_000;
 
+const DRIVE_NOT_CONNECTED = 'The drive this app keeps its files on is not connected to this server. Plug it in, then start the app again.';
+
 class AppPackageService {
   constructor({
     agent = null,
     appsDir,
+    // The backup agent's lock (app-work.cjs); absent where no backup can run.
+    appWork = { claim: async () => async () => {} },
     catalogService = null,
     // The packages the owner's added sources publish, read from their cache. A
     // thunk because the source service installs through this one, so the two are
     // wired to each other rather than one owning the other.
     externalCatalog = () => [],
+    easyDoorBase = () => null,
     externalClient = null,
     // The Homepage links holding an address under the suite, subdomain to link name.
     homeLinks = async () => new Map(),
     limiter = new AppOperationLimiter(),
     now = () => new Date(),
     officialRepository = 'https://github.com/rpuls/my-own-suite',
+    mcpValues = () => new Map(),
+    oidcValues = () => new Map(),
+    platformReapply = {},
     secretDir = null,
     store,
     suiteAddress = null,
   }) {
     this.agent = agent;
     this.appsDir = appsDir;
+    this.appWork = appWork;
     this.catalogService = catalogService;
     this.externalCatalog = externalCatalog;
     this.externalClient = externalClient;
     this.homeLinks = homeLinks;
     this.limiter = limiter;
+    // Apps this Suite Manager is applying now, so the Apps screen never takes one for an install lost in a restart.
+    this.applying = new Set();
     this.now = now;
     this.officialRepository = officialRepository;
+    this.oidcValues = oidcValues;
+    this.mcpValues = mcpValues;
+    this.easyDoorBase = easyDoorBase;
     this.secretDir = secretDir || path.join(store.stateDir, 'app-secrets');
     this.store = store;
     this.suiteAddress = suiteAddress;
@@ -119,7 +142,15 @@ class AppPackageService {
     // service is useless without the packages it updates. The dependency runs
     // one way, so neither module imports the other.
     this.updates = new AppUpdateService({ apps: this });
+    this.platformReapply = new AppPlatformReapply({ ...platformReapply, apps: this });
+    this.readiness = new AppReadiness({ check: (packageId) => this.probeHealth(packageId) });
   }
+
+  reapplyPlatformRuntimes(requestContext = {}, options = {}) { return this.platformReapply.run(requestContext, options); }
+
+  platformReapplyProgress() { return this.platformReapply.progress(); }
+
+  get lastPlatformReapply() { return this.platformReapply.lastResult; }
 
   // The update saga, delegated verbatim. AppUpdateService owns the sequencing;
   // these keep the one entry point every route, agent and test already calls.
@@ -143,6 +174,8 @@ class AppPackageService {
     // Every poll of the Apps page lands here, and a drive count only changes when
     // a drive is plugged in, so an answer this fresh is good enough.
     const drives = this.lastDrives && this.now().getTime() - this.lastDrives.at < DRIVE_FACTS_TTL_MS ? this.lastDrives.drives : await this.storageDrives();
+    // Every catalog refresh asks too; this covers a server whose first refresh could not reach the update agent.
+    if (this.catalogService && !this.catalogService.trackRef) await this.catalogService.resolveTrack?.();
     // On the Easy Door over HTTP the certificate is on its way and the switch is automatic.
     return {
       architecture: this.hostArchitecture,
@@ -150,17 +183,62 @@ class AppPackageService {
       homeLinks: await this.homeLinks().catch(() => null),
       https: address ? address.scheme === 'https' : null,
       httpsPending: address?.kind === 'easy-door' && address.scheme === 'http',
+      meetsMinimumMos: this.catalogService ? (minimum) => this.meetsMinimumMos(minimum) : null,
       // A drive that needs a check still opens the install, where the picker says why it waits.
       storageDrives: drives ? drives.filter((drive) => drive.connected && drive.holdsAppFoldersFormat).length : null,
     };
   }
 
-  // Whether each installed app's containers are all up, or null when the agent cannot say.
-  async containersDown() {
+  // Each installed app's runtime as it is now: 'down' unless all its containers are
+  // up, 'starting' until it has answered its health check since they last started
+  // ('certificate' while only its certificate keeps its page from loading), then
+  // 'running'. Null when the agent cannot say.
+  async runtimeStates() {
     const answer = await Promise.resolve(this.agent?.containerStates?.()).catch(() => null);
     const states = answer?.packages && typeof answer.packages === 'object' ? answer.packages : null;
     if (!states) return null;
-    return (packageId) => !(states[packageId]?.length && states[packageId].every((state) => state === 'running'));
+    const down = (packageId) => !(states[packageId]?.length && states[packageId].every((state) => state === 'running'));
+    const startedAt = Object.fromEntries(Object.entries(answer.startedAt || {}).filter(([packageId]) => !down(packageId) && this.store.getAppInstanceByPackageId(packageId)?.status === 'installed'));
+    const starting = await this.readiness.startingOf(startedAt);
+    const startingState = (packageId) => (this.readiness.awaitsCertificate(packageId) ? 'certificate' : 'starting');
+    return (packageId) => (down(packageId) ? 'down' : starting(packageId) ? startingState(packageId) : 'running');
+  }
+
+  // What the app agent is starting now, by package id, and how far each start is; empty when it cannot say.
+  async startsInProgress() {
+    const answer = await Promise.resolve(this.agent?.startsInProgress?.()).catch(() => null);
+    return answer?.starting && typeof answer.starting === 'object' ? answer.starting : {};
+  }
+
+  // One look at whether the app is ready, recording nothing: the Apps screen asks this
+  // of every app its containers restarted, and only the owner's refresh is an operation.
+  async probeHealth(packageId) {
+    const instance = this.store.getAppInstanceByPackageId(packageId);
+    await this.agent.checkHealth(this.readinessCheck(instance, this.installedPackageFor(instance)));
+  }
+
+  // Ready is the health URL answering and, when the package names one, the page an owner lands on loading.
+  readinessCheck(instance, installedPackage, healthProjection = this.healthProjectionOf(instance, installedPackage)) {
+    const page = this.landingPageOf(instance.packageId, installedPackage.manifest);
+    return { health: runtimeHealthFor(installedPackage.manifest, healthProjection), packageId: instance.packageId, ...(page ? { page } : {}) };
+  }
+
+  healthProjectionOf(instance, installedPackage) {
+    return this.renderedProjections(instance, installedPackage).find((projection) => projection.kind === 'health');
+  }
+
+  // The full URL of `health.page` on the app's own address, or null when the package names none.
+  landingPageOf(packageId, manifest, publicUrl = null) {
+    if (!manifest.health?.page) return null;
+    const base = publicUrl || appPublicUrlFor(this.suiteAddress.read(), packageId, (id) => this.publicRouteHostFor(id)).publicUrl;
+    return new URL(manifest.health.page, base).href;
+  }
+
+  // What an install's last step waits on: the address answering, or the page loading there.
+  readinessAddressOf(packageId, publicUrl) {
+    const { manifest } = this.installedPackageFor(this.store.getAppInstanceByPackageId(packageId));
+    const page = this.landingPageOf(packageId, manifest, publicUrl);
+    return { publicUrl, ...(page ? { page } : {}) };
   }
 
   // The drives the storage module knows, or null when the agent cannot say.
@@ -182,12 +260,20 @@ class AppPackageService {
     return new Map(this.listPackages().map((app) => [app.id, { installed: installed.has(app.id), name: app.name }]));
   }
 
+  // Every app's subdomains are asked about, so one app whose snapshot cannot be
+  // read is skipped here rather than failing the question for all the others.
+  projectedRouteHostsOf(instance) {
+    let appPackage;
+    try { appPackage = this.installedPackageFor(instance); } catch { return []; }
+    const caddy = this.renderedProjections(instance, appPackage).find((projection) => projection.kind === 'caddy')?.content;
+    return Array.isArray(caddy?.routes) ? caddy.routes.map((route) => route.host) : [];
+  }
+
   // Each installed app's subdomains, to its name, for keeping Homepage links off them.
   appRouteHosts() {
     const hosts = new Map();
     for (const instance of this.store.getAppInstances()) {
-      const caddy = this.store.getAppProjections(instance.id).find((projection) => projection.kind === 'caddy')?.content;
-      for (const route of Array.isArray(caddy?.routes) ? caddy.routes : []) hosts.set(route.host, instance.displayNameSnapshot || instance.packageId);
+      for (const host of this.projectedRouteHostsOf(instance)) hosts.set(host, instance.displayNameSnapshot || instance.packageId);
     }
     return hosts;
   }
@@ -200,8 +286,8 @@ class AppPackageService {
 
   // Refusing up front turns a build that cannot pull its images, or an app that
   // cannot work here, into an answer the owner can act on.
-  async assertHostRequirementsMet(manifest, agentStatus = null) {
-    const unmet = unmetHostRequirements(declaredHostRequirements(manifest), await this.hostFacts(agentStatus));
+  async assertHostRequirementsMet(manifest, agentStatus = null, { external = false } = {}) {
+    const unmet = unmetHostRequirements(declaredHostRequirements(manifest, { external }), await this.hostFacts(agentStatus));
     if (unmet.length) {
       throw new AppPackageServiceError('APP_HOST_REQUIREMENT_UNMET', `This app cannot be installed on this server. ${unmet.map((item) => item.reason).join(' ')}`, 409);
     }
@@ -227,6 +313,45 @@ class AppPackageService {
     return appPackage;
   }
 
+  // An instance's projections as the running code renders them from its own
+  // records now, each with what the host was last told about it. Nothing the
+  // render returns was ever stored.
+  renderedProjections(instance, appPackage = this.installedPackageFor(instance)) {
+    const applied = new Map(this.store.getAppAppliedRuntime(instance.id).map((row) => [row.kind, row]));
+    return renderInstanceProjections(appPackage.manifest, this.store.getAppConfig(instance.id), {
+      folders: this.store.getAppInstanceFolders(instance.id),
+      instanceId: instance.id,
+      integrations: this.store.getAppIntegrations(),
+      ownerEnv: this.store.getAppEnv(instance.id),
+      packageId: instance.packageId,
+      ports: this.servicePortsFor(instance, appPackage.manifest),
+    }).map((projection) => withAppliedIdentity(projection, applied.get(projection.kind), instance.updatedAt, this.platformRevision));
+  }
+
+  // The loopback ports this instance's services hold on the host for this manifest.
+  servicePortsFor(instance, manifest) {
+    return this.store.appServicePorts(instance.id, preferredLoopbackPorts(manifest, instance.packageId), { base: APP_LOOPBACK_PORT_BASE, span: APP_LOOPBACK_PORT_SPAN });
+  }
+
+  // The failure stays the owner's to see; the move only makes their retry work.
+  moveTakenPort(instance, error) {
+    if (error?.code !== 'APP_PORT_TAKEN' || !Number.isInteger(error.port)) return;
+    try {
+      this.store.moveAppServicePort(instance.id, error.port, { base: APP_LOOPBACK_PORT_BASE, span: APP_LOOPBACK_PORT_SPAN });
+    } catch { /* the next retry fails the same way and says so */ }
+  }
+
+  // The commit this Suite Manager runs from, which derives every app's wiring; null when it cannot say.
+  get platformRevision() {
+    return this.platformReapply.platformRevision;
+  }
+
+  // Whether a tile for this app was ever put on Homepage and is still there to
+  // remove, whatever its entry looks like now.
+  hasHomepageTile(instance) {
+    return this.store.getAppAppliedRuntime(instance.id).some((row) => row.kind === 'homepage' && row.status === 'applied');
+  }
+
   // The host label an installed app answers on, for callers that hold only a
   // package id and need to build its public URL. Null when the package is not
   // installed or has no projected route: there is no address to report, and
@@ -234,7 +359,7 @@ class AppPackageService {
   publicRouteHostFor(packageId) {
     const instance = this.store.getAppInstanceByPackageId(packageId);
     if (!instance) return null;
-    return primaryProjectedRoute(this.store.getAppProjections(instance.id))?.host || null;
+    return primaryProjectedRoute(this.renderedProjections(instance))?.host || null;
   }
 
   // The package a dashboard tile belongs to, for the tile redirect, which holds
@@ -288,9 +413,87 @@ class AppPackageService {
     return aiValuesForApp(this.store, packageId, (ref) => readSecretValue(this.secretDir, ref));
   }
 
+  // The ${oidc.*} values for one app: MOS's sign-in for it, or none. An update passes
+  // the manifest it moves to, which may declare sign-in where the installed one did not.
+  oidcRuntimeValues(packageId, manifest = null) {
+    return this.oidcValues(packageId, manifest);
+  }
+
+  // The ${mcp.*} values for one app: the suite's tools, if its package declares `assistant`.
+  mcpRuntimeValues(packageId, manifest = null) {
+    return this.mcpValues(packageId, manifest);
+  }
+
+  // The suite's names an app's containers resolve to the host: the suite itself,
+  // its Easy Door name, and the addresses of every app this one is connected to.
+  hostAliasesFor(packageId) {
+    const address = this.suiteAddress?.readOrNull?.();
+    if (!address) return [];
+    const easyDoorBase = this.easyDoorBase();
+    const bases = [...new Set([baseHostOf(address), easyDoorBase].filter(Boolean))];
+    const instances = this.store.getAppInstances();
+    const consumer = instances.find((instance) => instance.packageId === packageId);
+    const providerIds = new Set(this.store.getAppIntegrations()
+      .filter((relationship) => relationship.consumerInstanceId === consumer?.id && relationship.status !== 'removed')
+      .map((relationship) => relationship.providerInstanceId));
+    const providerHosts = instances.filter((instance) => providerIds.has(instance.id)).flatMap((instance) => this.projectedRouteHostsOf(instance));
+    const names = [address.host, easyDoorBase && `home.${easyDoorBase}`, ...providerHosts.flatMap((host) => bases.map((base) => `${host}.${base}`))];
+    return [...new Set(names.filter((name) => name && HOST_ALIAS_PATTERN.test(name)))].sort();
+  }
+
+  // The ${integration.*} values an app's connections hand it, each read from its
+  // provider as it is now, with the secrets among them for redaction. `appUrl` is
+  // the app's own address, whose base and scheme its providers share.
+  integrationRuntimeValues(packageId, manifest, appUrl) {
+    const instances = this.store.getAppInstances();
+    const consumer = instances.find((instance) => instance.packageId === packageId);
+    const handed = { secrets: [], values: new Map() };
+    if (!consumer) return handed;
+    const consumerManifest = manifest || this.installedPackageFor(consumer).manifest;
+    for (const relationship of this.store.getAppIntegrations()) {
+      if (relationship.consumerInstanceId !== consumer.id || relationship.status === 'removed') continue;
+      const provider = instances.find((instance) => instance.id === relationship.providerInstanceId);
+      if (!provider) continue;
+      const providerUrl = appPublicIdentity(this.renderedProjections(provider), appUrl);
+      try {
+        const { secrets, values } = this.connectionValues({
+          consumerManifest,
+          provider,
+          providerCapabilityId: relationship.providerCapabilityId,
+          providerUrl,
+          slotId: relationship.consumerIntegrationSlot,
+        });
+        handed.secrets.push(...secrets);
+        for (const [key, value] of values) handed.values.set(key, value);
+      } catch {
+        // Left out like a missing ${ai.*} value: the app runs without this connection,
+        // and reconciling the connection is what reports it as failed.
+      }
+    }
+    return handed;
+  }
+
+  // Everything a materialized runtime reads beside the app's own setup values. An
+  // update passes the manifest it moves to, which may declare what the installed one did not.
+  runtimeValues(packageId, manifest, appUrl) {
+    return {
+      ai: this.aiRuntimeValues(packageId),
+      hostAliases: this.hostAliasesFor(packageId),
+      integration: this.integrationRuntimeValues(packageId, manifest, appUrl).values,
+      mcp: this.mcpRuntimeValues(packageId, manifest),
+      oidc: this.oidcRuntimeValues(packageId, manifest),
+      smtp: this.smtpRuntimeValues(),
+    };
+  }
+
+  // Every secret an app's runtime receives, so failure diagnostics can blank them.
+  redactionSecrets(packageId, configRows, envRows, appUrl) {
+    return [...redactionSecretsFor(configRows, envRows), ...this.integrationRuntimeValues(packageId, null, appUrl).secrets, this.smtpRuntimeValues()?.get('password'), this.aiRuntimeValues(packageId).get('apiKey'), this.oidcRuntimeValues(packageId).get('clientSecret'), this.mcpRuntimeValues(packageId).get('token')].filter(Boolean);
+  }
+
   installProgressOf(packageId) {
     const instance = this.store.getAppInstanceByPackageId(packageId);
-    const projections = instance ? this.store.getAppProjections(instance.id) : [];
+    const projections = instance ? this.renderedProjections(instance) : [];
     return {
       homepageApplied: homepageProjectionApplied(projections),
       installed: instance?.status === 'installed',
@@ -298,12 +501,27 @@ class AppPackageService {
     };
   }
 
+  // A start the agent reports that no request of this Suite Manager made: an install it lost in a restart.
+  startIsUnclaimed(packageId) {
+    return !this.applying.has(packageId) && !this.installProgressOf(packageId).runtimeApplied;
+  }
+
   // The install flow's apply runs for minutes, so a second tab or a reload can
   // ask again mid-build. Its own key refuses that without gating stop or uninstall.
   async startPackageRuntime(packageId, requestContext = {}) {
     const instance = this.store.getAppInstanceByPackageId(packageId);
     if (instance) await this.assertAddressFree(packageId, this.installedPackageFor(instance).manifest.routes);
-    return this.limiter.runExclusive(`start:${packageId}`, () => this.applyPackageRuntime(packageId, requestContext));
+    return this.startingApp(packageId, () => this.limiter.runExclusive(`start:${packageId}`, () => this.applyPackageRuntime(packageId, requestContext)));
+  }
+
+  // A backup copies apps while they are stopped, so nothing starts one again until it has finished.
+  async startingApp(packageId, work) {
+    const release = await this.appWork.claim(this.appNames().get(packageId)?.name || packageId, { refused: 'A backup or restore is running. Start or restart apps once it has finished.' });
+    try {
+      return await work();
+    } finally {
+      await release();
+    }
   }
 
   async applyPackageRuntime(packageId, requestContext = {}, options = {}) {
@@ -312,30 +530,34 @@ class AppPackageService {
       throw new AppPackageServiceError('APP_NOT_INSTALLED', 'Install this app before applying its runtime.', 409);
     }
 
-    const projections = this.store.getAppProjections(instance.id);
+    const installedPackage = this.installedPackageFor(instance);
+    const { manifest } = installedPackage;
+    if (storageRequired(manifest) && !this.store.getAppInstanceFolders(instance.id).length) {
+      await this.placeFolders(manifest, null);
+    }
+    const projections = this.renderedProjections(instance, installedPackage);
     const configRows = this.configWithSecrets(instance.id);
     const envRows = this.ownerEnvWithSecrets(instance.id);
     const composeProjection = projections.find((projection) => projection.kind === 'compose');
     const caddyProjection = projections.find((projection) => projection.kind === 'caddy');
     const healthProjection = projections.find((projection) => projection.kind === 'health');
-    if (!composeProjection || !caddyProjection || !healthProjection) {
-      throw new AppPackageServiceError('APP_RUNTIME_PROJECTION_MISSING', 'This app is missing runtime projections.', 409);
-    }
+    const { platformRevision } = this;
 
-    const { manifest } = this.installedPackageFor(instance);
     // Derived here rather than taken from the caller. The caller only knows the
     // package id, and an app's web address comes from its projected route host;
     // deriving from the projection is what keeps appHost in agreement with the
     // sites the agent renders, for every caller (request, boot reconcile, HTTPS
     // re-apply, restore) at once.
-    const { appHost, publicUrl } = appPublicIdentity(projections, requestContextForPackage(packageId, requestContext));
+    const appUrl = requestContextForPackage(packageId, requestContext);
+    const { appHost, publicUrl } = appPublicIdentity(projections, appUrl);
     let result;
+    this.applying.add(packageId);
     try {
       result = await this.agent.apply({
         appHost,
         ...(instance.awaitingAccountSince ? { awaitingAccount: true } : {}),
         caddy: materializeRuntimeCaddy(caddyProjection.content, configRows),
-        compose: materializeRuntimeCompose(composeProjection.content, configRows, envRows, { ai: this.aiRuntimeValues(packageId), smtp: this.smtpRuntimeValues() }),
+        compose: materializeRuntimeCompose(composeProjection.content, configRows, envRows, this.runtimeValues(packageId, null, appUrl)),
         health: runtimeHealthFor(manifest, healthProjection),
         instanceId: instance.id,
         packageDigest: instance.packageDigest,
@@ -361,19 +583,23 @@ class AppPackageService {
           kind: 'apply',
           operationId: crypto.randomUUID(),
           request: { packageId: manifest.id, target: 'runtime' },
-          ...buildOperationDiagnostics(error, { fallbackCode: 'APP_RUNTIME_APPLY_FAILED', secrets: [...redactionSecretsFor(configRows, envRows), this.smtpRuntimeValues()?.get('password'), this.aiRuntimeValues(packageId).get('apiKey')].filter(Boolean) }),
+          ...buildOperationDiagnostics(error, { fallbackCode: 'APP_RUNTIME_APPLY_FAILED', secrets: this.redactionSecrets(packageId, configRows, envRows, appUrl) }),
         });
       } catch { /* the original failure is the one that matters */ }
+      this.moveTakenPort(instance, error);
       throw error;
+    } finally {
+      this.applying.delete(packageId);
     }
 
     const at = this.now().toISOString();
     const operationId = crypto.randomUUID();
     this.store.applyAppProjections({
+      applied: [caddyProjection, composeProjection, healthProjection].map(({ digest, kind }) => ({ digest, kind })),
       at,
       instanceId: instance.id,
-      kinds: ['compose', 'caddy', 'health'],
       operationId,
+      platformRevision,
       request: {
         packageId: manifest.id,
         projectionDigests: {
@@ -392,7 +618,6 @@ class AppPackageService {
   }
 
   // A setup field the new package no longer declares has nothing left to read it.
-  // Integration values live in the same table, so only former setup fields go.
   retiredConfigKeys({ from, to }) {
     const declared = new Set(setupFields(to).map((field) => field.id));
     return setupFields(from).map((field) => field.id).filter((id) => !declared.has(id));
@@ -413,7 +638,9 @@ class AppPackageService {
   accountRequestFor(manifest, { config = {}, password } = {}) {
     const declared = accountOf(manifest);
     if (!declared) return null;
-    const username = declared.usernameField ? String(config[declared.usernameField] ?? '').trim() : '';
+    const username = declared.usernameField ? String(config[declared.usernameField] ?? '') : '';
+    // Refused rather than trimmed: the name is stored as typed, and the app's other settings are built from it.
+    if (username !== username.trim()) throw new AppPackageServiceError('APP_ACCOUNT_INPUT_INVALID', 'Type the sign-in name without spaces before or after it.', 422);
     const problem = accountInputProblem(declared, { password, username });
     if (problem) throw new AppPackageServiceError('APP_ACCOUNT_INPUT_INVALID', problem.message, 422);
     return { email: this.store.getOwner()?.email || '', password, username };
@@ -479,21 +706,25 @@ class AppPackageService {
     if (!consumer || consumer.status !== 'installed' || !provider || provider.status !== 'installed') {
       throw new AppPackageServiceError('APP_INTEGRATION_APPS_NOT_READY', 'Install both apps before connecting them.', 409);
     }
-    if (!runtimeApplied(this.store.getAppProjections(consumer.id)) || !runtimeApplied(this.store.getAppProjections(provider.id))) {
+    if (!runtimeApplied(this.renderedProjections(consumer)) || !runtimeApplied(this.renderedProjections(provider))) {
       throw new AppPackageServiceError('APP_INTEGRATION_RUNTIME_NOT_READY', 'Both app runtimes must be running before this integration can be applied.', 409);
     }
 
-    const providerPublicUrl = requestContextForPackage(providerPackageId, requestContext);
-    const { capabilityId, consumerPackage, providerCapability, providerPackage, rows } = this.resolveIntegration({ consumer, provider, providerCapabilityId, providerPublicUrl, slotId });
+    const consumerPackage = this.installedPackageFor(consumer);
+    const providerUrl = requestContextForPackage(providerPackageId, requestContext);
+    // Resolved once here only to refuse a connection the two packages cannot make;
+    // every apply resolves it again from the provider as it is then.
+    const { capabilityId, providerCapability, providerPackage } = this.connectionValues({
+      consumerManifest: consumerPackage.manifest,
+      provider,
+      providerCapabilityId,
+      providerUrl,
+      slotId,
+    });
 
-    // Rendered fresh rather than patched over whatever is stored: the stored
-    // projections stay a pure function of manifest + config + relationships,
-    // which is what lets an app update re-render them without losing this
-    // connection. The relationship row is written below in the same
-    // transaction; rendering sees it as already present.
-    const rowKeys = new Set(rows.map((row) => row.key));
-    const nextConfig = [...this.store.getAppConfig(consumer.id).filter((row) => !rowKeys.has(row.key)), ...rows];
-    const nextProjections = renderInstanceProjections(consumerPackage.manifest, nextConfig, {
+    // Rendered as the apply below will render it, with the relationship row that
+    // is written after this, to record the digest it expects.
+    const nextProjections = renderInstanceProjections(consumerPackage.manifest, this.store.getAppConfig(consumer.id), {
       folders: this.store.getAppInstanceFolders(consumer.id),
       instanceId: consumer.id,
       integrations: [
@@ -502,23 +733,18 @@ class AppPackageService {
       ],
       ownerEnv: this.store.getAppEnv(consumer.id),
       packageId: consumer.packageId,
+      ports: this.servicePortsFor(consumer, consumerPackage.manifest),
     });
     const composeDigest = nextProjections.find((projection) => projection.kind === 'compose')?.digest || null;
-    const consumedExportDigest = digestFor({ capabilityId, providerCapability, publicUrl: providerPublicUrl.publicUrl });
-    const at = this.now().toISOString();
-    this.store.transaction(() => {
-      this.store.upsertAppConfigRows({ at, rows });
-      this.store.replaceAppProjections({ at, instanceId: consumer.id, projections: nextProjections });
-      this.store.beginAppIntegration({
-        at,
-        consumerInstanceId: consumer.id,
-        consumerIntegrationSlot: slotId,
-        consumedExportDigest,
-        desiredProjectionDigest: composeDigest,
-        id: crypto.randomUUID(),
-        providerCapabilityId: capabilityId,
-        providerInstanceId: provider.id,
-      });
+    this.store.beginAppIntegration({
+      at: this.now().toISOString(),
+      consumerInstanceId: consumer.id,
+      consumerIntegrationSlot: slotId,
+      consumedExportDigest: digestFor({ capabilityId, providerCapability, publicUrl: providerUrl.publicUrl }),
+      desiredProjectionDigest: composeDigest,
+      id: crypto.randomUUID(),
+      providerCapabilityId: capabilityId,
+      providerInstanceId: provider.id,
     });
 
     try {
@@ -558,12 +784,13 @@ class AppPackageService {
     }
   }
 
-  // What a connection takes from the provider for the consumer's service-env
-  // target, resolved against the provider's address as it is right now.
-  resolveIntegration({ consumer, provider, providerCapabilityId, providerPublicUrl, slotId }) {
-    const consumerPackage = this.installedPackageFor(consumer);
+  // What a connection hands the consumer's service-env target, resolved against
+  // the provider as it is right now. Nothing of it is stored with the consumer, so
+  // a provider that moves, rotates a secret or is removed changes what the next
+  // apply hands over, and can never leave the consumer holding a value it cannot read.
+  connectionValues({ consumerManifest, provider, providerCapabilityId, providerUrl, slotId }) {
     const providerPackage = this.installedPackageFor(provider);
-    const [, slot] = integrationSlots(consumerPackage.manifest).find(([id]) => id === slotId) || [];
+    const [, slot] = integrationSlots(consumerManifest).find(([id]) => id === slotId) || [];
     const [capabilityId, providerCapability] = exportEntries(providerPackage.manifest).find(([id]) => id === providerCapabilityId) || [];
     if (!slot || !providerCapability || !slot.accepts.some((matcher) => capabilityMatches(providerCapability, matcher))) {
       throw new AppPackageServiceError('APP_INTEGRATION_NOT_COMPATIBLE', 'These app packages do not declare a compatible integration.', 409);
@@ -571,50 +798,31 @@ class AppPackageService {
     if (slot.apply?.kind !== 'service-env') {
       throw new AppPackageServiceError('APP_INTEGRATION_APPLY_UNSUPPORTED', 'This integration apply type is not supported yet.', 409);
     }
-    const target = consumerPackage.manifest.configTargets?.[slot.apply.target];
+    const target = consumerManifest.configTargets?.[slot.apply.target];
     if (!target || target.kind !== 'service-env') {
       throw new AppPackageServiceError('APP_INTEGRATION_TARGET_INVALID', 'This integration target is not declared by the app package.', 409);
     }
 
     const providerConfig = this.store.getAppConfig(provider.id);
-    const consumerExportEntry = exportEntries(consumerPackage.manifest)[0];
+    const consumerExportEntry = exportEntries(consumerManifest)[0];
     const consumerExport = consumerExportEntry ? { id: consumerExportEntry[0], capability: consumerExportEntry[1] } : null;
-    const rows = [];
+    const values = new Map();
+    const secrets = [];
     for (const [envKey, template] of Object.entries(slot.apply.values || {})) {
       if (!target.allowedKeys.includes(envKey)) {
         throw new AppPackageServiceError('APP_INTEGRATION_TARGET_INVALID', 'The app package did not allow this integration setting.', 409);
       }
-      const resolved = resolveCapabilityValue(template, {
-        consumerExport,
-        providerCapability,
-        providerConfig,
-        providerPublicUrl,
-      });
-      const configKey = integrationConfigKey(slotId, envKey);
-      if (typeof resolved === 'string' && resolved.startsWith('__secret_ref__:')) {
-        const secretRef = resolved.slice('__secret_ref__:'.length);
-        rows.push({
-          fingerprint: fingerprintFor(secretRef),
-          instanceId: consumer.id,
-          key: configKey,
-          redactedLabel: `${providerPackage.manifest.name} integration secret`,
-          secretRef,
-          source: 'system',
-        });
-      } else {
-        rows.push({
-          instanceId: consumer.id,
-          key: configKey,
-          source: 'system',
-          value: resolved,
-          valueJson: stableJson(resolved),
-        });
-      }
+      const resolved = resolveCapabilityValue(template, { consumerExport, providerCapability, providerConfig, providerPublicUrl: providerUrl });
+      const secretRef = typeof resolved === 'string' && resolved.startsWith('__secret_ref__:') ? resolved.slice('__secret_ref__:'.length) : null;
+      const value = secretRef ? readSecretValue(this.secretDir, secretRef) : resolved;
+      if (secretRef) secrets.push(value);
+      values.set(integrationValueKey(slotId, envKey), value);
     }
-    return { capabilityId, consumerPackage, providerCapability, providerPackage, rows };
+    return { capabilityId, providerCapability, providerPackage, secrets, values };
   }
 
-  async reapplyIntegrationRelationship(relationship, requestContext = {}) {
+  // `consumerApplied`: the consumer was just applied on this platform, so only its network join is left.
+  async reapplyIntegrationRelationship(relationship, requestContext = {}, { consumerApplied = false } = {}) {
     const provider = this.store.getAppInstances().find((item) => item.id === relationship.providerInstanceId);
     const consumer = this.store.getAppInstances().find((item) => item.id === relationship.consumerInstanceId);
     if (!provider || !consumer) {
@@ -644,7 +852,7 @@ class AppPackageService {
       });
       return { relationshipId: relationship.id, status: 'degraded' };
     }
-    if (!runtimeApplied(this.store.getAppProjections(provider.id)) || !runtimeApplied(this.store.getAppProjections(consumer.id))) {
+    if (!runtimeApplied(this.renderedProjections(provider)) || !runtimeApplied(this.renderedProjections(consumer))) {
       this.store.markAppIntegrationStatus({
         at: this.now().toISOString(),
         errorCode: 'APP_INTEGRATION_RUNTIME_NOT_READY',
@@ -655,19 +863,16 @@ class AppPackageService {
     }
 
     try {
-      // The provider's address is stored in the consumer's config rows when the
-      // connection is made, so it is resolved again here: it may have moved since.
-      this.store.upsertAppConfigRows({
-        at: this.now().toISOString(),
-        rows: this.resolveIntegration({
-          consumer,
-          provider,
-          providerCapabilityId: relationship.providerCapabilityId,
-          providerPublicUrl: requestContextForPackage(provider.packageId, requestContext),
-          slotId: relationship.consumerIntegrationSlot,
-        }).rows,
+      // Resolved first so a connection the provider can no longer serve is
+      // reported as failed, rather than quietly left out of the consumer's runtime.
+      this.connectionValues({
+        consumerManifest: this.installedPackageFor(consumer).manifest,
+        provider,
+        providerCapabilityId: relationship.providerCapabilityId,
+        providerUrl: requestContextForPackage(provider.packageId, requestContext),
+        slotId: relationship.consumerIntegrationSlot,
       });
-      await this.applyPackageRuntime(consumer.packageId, requestContextForPackage(consumer.packageId, requestContext));
+      if (!consumerApplied) await this.applyPackageRuntime(consumer.packageId, requestContextForPackage(consumer.packageId, requestContext));
       const network = await this.agent.connectNetwork(networkConnectRequest(
         { manifest: this.installedPackageFor(consumer).manifest, packageId: consumer.packageId },
         { manifest: this.installedPackageFor(provider).manifest, packageId: provider.packageId },
@@ -676,7 +881,7 @@ class AppPackageService {
         at: this.now().toISOString(),
         consumerInstanceId: consumer.id,
         consumerIntegrationSlot: relationship.consumerIntegrationSlot,
-        lastAppliedProjectionDigest: this.store.getAppProjections(consumer.id).find((projection) => projection.kind === 'compose')?.digest || relationship.desiredProjectionDigest,
+        lastAppliedProjectionDigest: this.renderedProjections(consumer).find((projection) => projection.kind === 'compose')?.digest || relationship.desiredProjectionDigest,
         providerCapabilityId: relationship.providerCapabilityId,
         providerInstanceId: provider.id,
       });
@@ -710,13 +915,9 @@ class AppPackageService {
       throw new AppPackageServiceError('APP_NOT_INSTALLED', 'Install this app before checking its runtime.', 409);
     }
 
-    const projections = this.store.getAppProjections(instance.id);
-    const healthProjection = projections.find((projection) => projection.kind === 'health');
-    if (!healthProjection) {
-      throw new AppPackageServiceError('APP_RUNTIME_PROJECTION_MISSING', 'This app is missing runtime projections.', 409);
-    }
-
-    const { manifest } = this.installedPackageFor(instance);
+    const installedPackage = this.installedPackageFor(instance);
+    const healthProjection = this.healthProjectionOf(instance, installedPackage);
+    const { platformRevision } = this;
     const at = this.now().toISOString();
     const operationId = crypto.randomUUID();
     const request = {
@@ -726,15 +927,14 @@ class AppPackageService {
     };
 
     try {
-      const result = await this.agent.checkHealth({
-        health: runtimeHealthFor(manifest, healthProjection),
-        packageId: instance.packageId,
-      });
+      const result = await this.agent.checkHealth(this.readinessCheck(instance, installedPackage, healthProjection));
       this.store.recordAppHealthCheck({
         at,
+        digest: healthProjection.digest,
         healthy: true,
         instanceId: instance.id,
         operationId,
+        platformRevision,
         request,
       });
       return {
@@ -744,10 +944,12 @@ class AppPackageService {
     } catch (error) {
       this.store.recordAppHealthCheck({
         at,
+        digest: healthProjection.digest,
         errorCode: error.code || 'APP_HEALTH_CHECK_FAILED',
         healthy: false,
         instanceId: instance.id,
         operationId,
+        platformRevision,
         request,
       });
       throw new AppPackageServiceError(
@@ -760,11 +962,31 @@ class AppPackageService {
 
   // Lifecycle operations hold the same per-app key as the update transaction.
   // A restart that lands in an update's activate→commit window re-applies the
-  // old stored projections over the candidate runtime, and an uninstall deletes
+  // old runtime over the candidate one, and an uninstall deletes
   // the instance row out from under the transaction — the key makes those
   // orderings impossible instead of merely unlikely.
   async restartPackageRuntime(packageId, requestContext = {}) {
-    return this.limiter.runExclusive(packageId, () => this.performRestartPackageRuntime(packageId, requestContext));
+    return this.startingApp(packageId, () => this.limiter.runExclusive(packageId, () => this.performRestartPackageRuntime(packageId, requestContext)));
+  }
+
+  // Why the app cannot run now, when the drive its folders are on is unplugged or ejected.
+  async pausedDriveReason(packageId) {
+    const known = await this.storageDrives();
+    const drives = known || [];
+    if (drives.some((drive) => drive.state === 'read-only' && (drive.writers || []).includes(packageId))) {
+      return 'This app saves files to its drive, which can only be read right now, so it stays stopped. It starts by itself once the drive can be written again.';
+    }
+    const pausedOn = drives.find((drive) => (drive.apps || []).includes(packageId) && ['away', 'ejected'].includes(drive.state));
+    if (!pausedOn) return known && this.foldersOnUnknownDrive(packageId, drives) ? DRIVE_NOT_CONNECTED : null;
+    const drive = pausedOn.name || pausedOn.label || 'its drive';
+    return `This app is paused while ${drive} is ${pausedOn.state === 'away' ? 'unplugged' : 'ejected'}. Plug it in and choose Use it again in Settings → Storage.`;
+  }
+
+  // A server restored from a backup may never have seen the drive the app's folders are on.
+  foldersOnUnknownDrive(packageId, drives) {
+    const instance = this.store.getAppInstanceByPackageId(packageId);
+    const folders = instance ? this.store.getAppInstanceFolders(instance.id) : [];
+    return folders.some((folder) => !drives.some((drive) => drive.id === folder.driveId));
   }
 
   async performRestartPackageRuntime(packageId, requestContext = {}) {
@@ -772,17 +994,13 @@ class AppPackageService {
     if (!instance || instance.status !== 'installed') {
       throw new AppPackageServiceError('APP_NOT_INSTALLED', 'Start this app before restarting it.', 409);
     }
-    const projections = this.store.getAppProjections(instance.id);
-    if (!runtimeRouteApplied(projections)) {
+    if (!runtimeRouteApplied(this.renderedProjections(instance))) {
       throw new AppPackageServiceError('APP_RUNTIME_NOT_APPLIED', 'Start this app before restarting it.', 409);
     }
     // Refused before anything runs: a restart that failed for want of the drive
     // would stay on the app as its last failure after Use it again brought it back.
-    const pausedOn = (await this.storageDrives() || []).find((drive) => (drive.apps || []).includes(packageId) && ['away', 'ejected'].includes(drive.state));
-    if (pausedOn) {
-      const drive = pausedOn.name || pausedOn.label || 'its drive';
-      throw new AppPackageServiceError('APP_DRIVE_PAUSED', `This app is paused while ${drive} is ${pausedOn.state === 'away' ? 'unplugged' : 'ejected'}. Plug it in and choose Use it again in Settings → Storage.`, 409);
-    }
+    const paused = await this.pausedDriveReason(packageId);
+    if (paused) throw new AppPackageServiceError('APP_DRIVE_PAUSED', paused, 409);
 
     const applied = await this.applyPackageRuntime(packageId, requestContext);
     return {
@@ -801,7 +1019,7 @@ class AppPackageService {
   // Validation is collected rather than thrown on the first problem, so the
   // dialog can render every rejected name against its own row instead of
   // showing one error at a time.
-  validateOwnerEnvSubmission({ configRows, entries, instance, integrations, manifest, previousRows }) {
+  validateOwnerEnvSubmission({ entries, instance, integrations, manifest, previousRows }) {
     const details = [];
     const defaultService = this.ownerEnvDefaultService(manifest);
     const seen = new Set();
@@ -828,7 +1046,7 @@ class AppPackageService {
         continue;
       }
       seen.add(`${service}\u0000${name}`);
-      if (!managed.has(service)) managed.set(service, managedEnvNames(manifest, configRows, integrations, instance.id, service));
+      if (!managed.has(service)) managed.set(service, managedEnvNames(manifest, integrations, instance.id, service));
       if (managed.get(service).has(name)) {
         reject(`${name} is set by MOS and cannot be overridden here.`);
         continue;
@@ -851,6 +1069,10 @@ class AppPackageService {
         reject(`${name} needs a value.`);
         continue;
       }
+      if (entry.value.includes('\u0000')) {
+        reject(`${name} contains a character apps cannot receive.`);
+        continue;
+      }
       validated.push({ held, name, secret, service, value: entry.value });
     }
     if (details.length) {
@@ -867,9 +1089,9 @@ class AppPackageService {
   //
   // Holds the same per-app operation key as restart, enable, disable and
   // uninstall: an env save landing inside an update's activate-to-commit window
-  // would write projections that update is in the middle of replacing.
+  // would apply a runtime that update is in the middle of replacing.
   async savePackageEnvironment(packageId, input = {}, requestContext = {}) {
-    return this.limiter.runExclusive(packageId, () => this.performSavePackageEnvironment(packageId, input, requestContext));
+    return this.startingApp(packageId, () => this.limiter.runExclusive(packageId, () => this.performSavePackageEnvironment(packageId, input, requestContext)));
   }
 
   async performSavePackageEnvironment(packageId, input = {}, requestContext = {}) {
@@ -877,19 +1099,19 @@ class AppPackageService {
     if (!instance || instance.status !== 'installed') {
       throw new AppPackageServiceError('APP_NOT_INSTALLED', 'Start this app before changing its environment variables.', 409);
     }
-    const previousProjections = this.store.getAppProjections(instance.id);
-    if (!runtimeRouteApplied(previousProjections)) {
+    const installedPackage = this.installedPackageFor(instance);
+    if (!runtimeRouteApplied(this.renderedProjections(instance, installedPackage))) {
       throw new AppPackageServiceError('APP_RUNTIME_NOT_APPLIED', 'Start this app before changing its environment variables.', 409);
     }
 
-    const { manifest } = this.installedPackageFor(instance);
-    const configRows = this.store.getAppConfig(instance.id);
+    const { manifest } = installedPackage;
     const integrations = this.store.getAppIntegrations();
     const previousRows = this.store.getAppEnv(instance.id);
     const entries = Array.isArray(input.entries) ? input.entries : [];
-    const validated = this.validateOwnerEnvSubmission({ configRows, entries, instance, integrations, manifest, previousRows });
+    const validated = this.validateOwnerEnvSubmission({ entries, instance, integrations, manifest, previousRows });
     const heldFolders = this.store.getAppInstanceFolders(instance.id);
     const addedFolders = await this.foldersForDrive(manifest, heldFolders, typeof input.drive === 'string' ? input.drive : '');
+    const heldKeys = this.heldOwnerKeys(instance, manifest, input.keys);
 
     // Every stored secret is read into memory before any of them is overwritten.
     // A secret file is keyed by its name, so saving a new value for a name that
@@ -918,26 +1140,16 @@ class AppPackageService {
       return { name: entry.name, secret: false, service: entry.service, value: entry.value };
     });
 
-    // Rendered fresh through the one render path rather than patched over the
-    // stored projections, for the same reason connectPackages does: stored
-    // projections stay a pure function of manifest + config + relationships +
-    // owner env, so an app update re-renders them without losing this change.
-    const nextProjections = renderInstanceProjections(manifest, configRows, {
-      folders: [...heldFolders, ...addedFolders],
-      instanceId: instance.id,
-      integrations,
-      ownerEnv: rows,
-      packageId: instance.packageId,
-    });
-    const restoreProjections = previousProjections
-      .filter((projection) => nextProjections.some((next) => next.kind === projection.kind))
-      .map((projection) => ({ contentJson: stableJson(projection.content), digest: projection.digest, kind: projection.kind }));
-
     const at = this.now().toISOString();
+    const madeKeys = new Map([...heldKeys].filter(([, held]) => held.next !== null)
+      .map(([id, held]) => [id, writeSecretFile(this.secretDir, instance.id, id, held.next)]));
     this.store.transaction(() => {
       this.store.replaceAppEnvRows({ at, instanceId: instance.id, rows });
-      this.store.replaceAppProjections({ at, instanceId: instance.id, projections: nextProjections });
       this.store.insertAppInstanceFolders(instance.id, addedFolders, at);
+      for (const [id, held] of heldKeys) {
+        if (held.next === null) this.store.deleteAppConfigRows({ instanceId: instance.id, keys: [id] });
+        else this.store.putAppConfigSecret({ at, fingerprint: fingerprintFor(held.next), instanceId: instance.id, key: id, redactedLabel: held.label, secretRef: madeKeys.get(id), source: 'generated' });
+      }
     });
 
     try {
@@ -946,11 +1158,11 @@ class AppPackageService {
     } catch (error) {
       const rollback = await this.rollbackPackageEnvironment({
         addedFolders,
+        heldKeys,
         heldSecrets,
         instance,
         packageId,
         previousRows,
-        projections: restoreProjections,
         requestContext,
         rows,
       });
@@ -977,6 +1189,9 @@ class AppPackageService {
     for (const key of heldSecrets.keys()) {
       if (!keptKeys.has(key)) fs.rmSync(secretFilePath(this.secretDir, instance.id, key), { force: true });
     }
+    for (const [id, held] of heldKeys) {
+      if (held.next === null) fs.rmSync(secretFilePath(this.secretDir, instance.id, id), { force: true });
+    }
 
     return {
       instance: this.publicView(this.store.getAppInstanceByPackageId(packageId)),
@@ -990,11 +1205,14 @@ class AppPackageService {
   }
 
   // Puts the instance back the way it was: the previous env rows, their previous
-  // secret values, and the previous projections, then the runtime built from
-  // them. Reports rather than throws, because the caller has to be able to tell
+  // secret values, then the runtime rendered from them. Reports rather than throws, because the caller has to be able to tell
   // "your change was refused" from "and the app is in neither state".
-  async rollbackPackageEnvironment({ addedFolders, heldSecrets, instance, packageId, previousRows, projections, requestContext, rows }) {
+  async rollbackPackageEnvironment({ addedFolders, heldKeys, heldSecrets, instance, packageId, previousRows, requestContext, rows }) {
     try {
+      for (const [id, held] of heldKeys) {
+        if (held.row) writeSecretFile(this.secretDir, instance.id, id, held.value);
+        else fs.rmSync(secretFilePath(this.secretDir, instance.id, id), { force: true });
+      }
       for (const row of rows) {
         if (!row.secret) continue;
         const key = ownerEnvSecretKey(row.service, row.name);
@@ -1004,8 +1222,11 @@ class AppPackageService {
       const at = this.now().toISOString();
       this.store.transaction(() => {
         this.store.replaceAppEnvRows({ at, instanceId: instance.id, rows: previousRows });
-        this.store.replaceAppProjections({ at, instanceId: instance.id, projections });
         this.store.removeAppInstanceFolders(instance.id, addedFolders.map((folder) => folder.name));
+        for (const [id, held] of heldKeys) {
+          if (held.row) this.store.putAppConfigSecret({ ...held.row, at, instanceId: instance.id });
+          else this.store.deleteAppConfigRows({ instanceId: instance.id, keys: [id] });
+        }
       });
       await this.applyPackageRuntime(packageId, requestContext);
       await this.waitForPackageHealth(packageId);
@@ -1013,6 +1234,33 @@ class AppPackageService {
     } catch (error) {
       return { errorCode: error.code || 'APP_ENV_ROLLBACK_FAILED', restored: false };
     }
+  }
+
+  // Each owner key the save makes, replaces or removes (`null`), with the row it
+  // had read before anything is written, so a rollback can put it back or take it away.
+  // Only a field the installed package marks ownerKey qualifies, and only a key of its declared strength.
+  heldOwnerKeys(instance, manifest, keys) {
+    const held = new Map();
+    if (keys === undefined || keys === null) return held;
+    if (!isRecord(keys)) throw new AppPackageServiceError('APP_KEY_INVALID', 'New keys must be sent as an object.', 400);
+    const stored = this.store.getAppConfig(instance.id);
+    for (const [id, next] of Object.entries(keys)) {
+      const field = setupFields(manifest).find((candidate) => candidate.id === id);
+      if (!field || field.ownerKey !== true) {
+        throw new AppPackageServiceError('APP_KEY_INVALID', `${manifest.name} has no key named ${id}.`, 400);
+      }
+      if (next !== null && !ownerKeyValid(field, next)) {
+        throw new AppPackageServiceError('APP_KEY_INVALID', `${field.label || id} is not a key MOS made.`, 400);
+      }
+      const row = stored.find((candidate) => candidate.key === id && candidate.secretRef) || null;
+      held.set(id, {
+        label: field.redactedLabel || field.label || id,
+        next,
+        row: row && { fingerprint: row.fingerprint, key: id, redactedLabel: row.redactedLabel, secretRef: row.secretRef, source: row.source },
+        value: row ? readSecretValue(this.secretDir, row.secretRef) : null,
+      });
+    }
+    return held;
   }
 
   // Confirms the app is still answering after a change was applied. The agent's
@@ -1121,7 +1369,7 @@ class AppPackageService {
     return candidate;
   }
 
-  // For MOS's own packages; one from an added source is always held to the version.
+  // Whatever wrote the package: on a branch track the code is ahead of VERSION.
   meetsMinimumMos(minimum) {
     return this.catalogService?.meetsMinimumMos?.(minimum) ?? compareSemver(this.platformVersion, minimum || '0.0.0') >= 0;
   }
@@ -1154,11 +1402,10 @@ class AppPackageService {
     if (!card?.version || compareSemver(card.version, instance.packageVersion) <= 0) {
       return { available: null, installed, sourceCheckedAt: card?.source?.checkedAt || null, status: 'external-source' };
     }
-    const minimumMosVersion = card.minimumMosVersion || '0.0.0';
     return {
       available: {
         appVersion: card.appVersion,
-        compatibility: compareSemver(this.platformVersion, minimumMosVersion) >= 0 ? 'compatible' : 'requires-platform-update',
+        compatibility: this.meetsMinimumMos(card.minimumMosVersion) ? 'compatible' : 'requires-platform-update',
         minimumMosVersion: card.minimumMosVersion || '',
         packageDigest: card.packageDigest,
         packageVersion: card.version,
@@ -1426,6 +1673,17 @@ class AppPackageService {
   async installPackage(packageId, input = {}) {
     const current = this.store.getAppInstanceByPackageId(packageId);
     if (current) {
+      if (input.drive) {
+        await this.limiter.runExclusive(packageId, async () => {
+          const { manifest } = this.installedPackageFor(current);
+          const held = this.store.getAppInstanceFolders(current.id);
+          const added = await this.foldersForDrive(manifest, held, input.drive);
+          if (added.length) {
+            const at = this.now().toISOString();
+            this.store.transaction(() => this.store.insertAppInstanceFolders(current.id, added, at));
+          }
+        });
+      }
       return this.publicView(this.withGuideState(current));
     }
 
@@ -1542,7 +1800,7 @@ class AppPackageService {
   // external packages reach this point by different routes — different agent
   // calls, different identities, different trust — but from the snapshot onward
   // they are one pipeline: prove the snapshot is the package that was validated,
-  // turn owner input into config rows, project the runtime, record the instance.
+  // turn owner input into config rows, prove they render, record the instance.
   // Kept in one place because a divergence here is a package installed against
   // an identity nothing checked, and the two callers would drift silently.
   //
@@ -1556,14 +1814,13 @@ class AppPackageService {
         throw new AppPackageServiceError('APP_PACKAGE_SNAPSHOT_INVALID', 'The installed app package snapshot does not match the validated source package.', 502);
       }
       const config = createConfigRows({ input, instanceId: instance.id, manifest: installedManifest, secretDir: this.secretDir });
-      const projections = renderDryRunProjections(installedManifest, config, { folders, packageId });
+      renderInstanceProjections(installedManifest, config, { folders, instanceId: instance.id, packageId });
       this.store.installAppInstance({
         at,
         config,
         folders,
         instance: { ...instance, awaitingAccount: Boolean(accountOf(installedManifest)) },
         operationId: crypto.randomUUID(),
-        projections,
         request: {
           config: config.map((item) => ({ generated: item.source === 'generated', key: item.key, secret: item.secret === true, source: item.source })),
           dryRunOnly: true,
@@ -1593,7 +1850,7 @@ class AppPackageService {
   // both serve `notes.<host>`. Refuse up front rather than let a package take a
   // web address another installed app already answers on.
   assertRouteHostsAvailable(manifest, packageId) {
-    // Compared as effective hosts, which is what the stored projections hold and
+    // Compared as effective hosts, which is what the projections hold and
     // what Caddy serves. Comparing the manifest's raw host against a projected
     // one would compare `notes` to `ext-notes` and find no clash, so two
     // external packages claiming the same address would both install and only
@@ -1601,10 +1858,9 @@ class AppPackageService {
     const requested = new Set((manifest.routes || []).map((route) => effectiveRouteHost(route.host, packageId)));
     for (const other of this.store.getAppInstances()) {
       if (other.packageId === packageId) continue;
-      const caddy = this.store.getAppProjections(other.id).find((projection) => projection.kind === 'caddy')?.content;
-      for (const route of Array.isArray(caddy?.routes) ? caddy.routes : []) {
-        if (requested.has(route.host)) {
-          throw new AppPackageServiceError('APP_ROUTE_HOST_TAKEN', `Another installed app already serves the web address "${route.host}".`, 409);
+      for (const host of this.projectedRouteHostsOf(other)) {
+        if (requested.has(host)) {
+          throw new AppPackageServiceError('APP_ROUTE_HOST_TAKEN', `Another installed app already serves the web address "${host}".`, 409);
         }
       }
     }
@@ -1629,7 +1885,7 @@ class AppPackageService {
     }
     const agentStatus = await this.agent.status().catch(() => null);
     assertAppAgentContract(agentStatus);
-    await this.assertHostRequirementsMet(manifest, agentStatus);
+    await this.assertHostRequirementsMet(manifest, agentStatus, { external: true });
     this.assertRouteHostsAvailable(manifest, packageId);
 
     const at = this.now().toISOString();
@@ -1672,9 +1928,19 @@ class AppPackageService {
     return { ...instance, guideState: this.store.getAppGuideState(instance.id) };
   }
 
+  // An app whose snapshot cannot be read still has to be listed, as one that is
+  // not running, so the owner can see it and contain it.
+  projectionsForView(instance) {
+    try {
+      return this.renderedProjections(instance);
+    } catch {
+      return [];
+    }
+  }
+
   publicView(instance) {
     return {
-      ...publicInstance(instance, this.store.getAppProjections(instance.id), this.store.getAppConfig(instance.id), this.store.getAppEnv(instance.id)),
+      ...publicInstance(instance, this.projectionsForView(instance), this.store.getAppConfig(instance.id), this.store.getAppEnv(instance.id)),
       folders: this.store.getAppInstanceFolders(instance.id),
     };
   }
@@ -1701,7 +1967,7 @@ class AppPackageService {
       throw new AppPackageServiceError('APP_NOT_INSTALLED', 'Install this app before adding it to Homepage.', 409);
     }
 
-    const projections = this.store.getAppProjections(instance.id);
+    const projections = this.renderedProjections(instance);
     const homepageProjection = projections.find((projection) => projection.kind === 'homepage');
     if (!homepageProjection) {
       throw new AppPackageServiceError('APP_HOMEPAGE_PROJECTION_MISSING', 'This app does not expose a Homepage projection.', 409);
@@ -1713,16 +1979,16 @@ class AppPackageService {
     const current = await homepageService.read({ file: 'services.template.yaml' });
     const configRows = this.configWithSecrets(instance.id);
     const result = await homepageService.addManagedApp({
-      entry: homepageEntryForHomepage(instance, projections, configRows, requestContext),
+      entry: homepageEntryForHomepage(instance, projections, this.installedPackageFor(instance).manifest, configRows, requestContext),
       expectedRevision: current.revision,
       requestId: instance.id,
     });
 
     const at = this.now().toISOString();
-    this.store.applyAppProjection({
+    this.store.applyAppProjections({
+      applied: [{ digest: homepageProjection.digest, kind: 'homepage' }],
       at,
       instanceId: instance.id,
-      kind: 'homepage',
       operationId: crypto.randomUUID(),
       request: {
         packageId: instance.packageId,
@@ -1737,6 +2003,31 @@ class AppPackageService {
     };
   }
 
+  // Applies each app's runtime in turn, reporting the whole queue every time an
+  // app starts or ends, because one at a time is slow enough to need showing. An
+  // outcome is the apply's result, its error, or the reason it was skipped.
+  async applyRuntimesInTurn(instances, { apply, onApp = () => {} }) {
+    const queue = instances.map((instance) => ({ name: instance.displayNameSnapshot || instance.packageId, startedAt: null, state: 'waiting' }));
+    const report = () => onApp(queue.map((entry) => ({ ...entry })));
+    const outcomes = [];
+    for (const [index, instance] of instances.entries()) {
+      Object.assign(queue[index], { startedAt: this.now().toISOString(), state: 'rebuilding' });
+      report();
+      const outcome = { instance };
+      try {
+        const result = await apply(instance);
+        if (result?.skipped) outcome.skipped = result.skipped;
+        else outcome.result = result;
+      } catch (error) {
+        outcome.error = error;
+      }
+      Object.assign(queue[index], outcome.error ? { state: 'failed' } : outcome.skipped ? { reason: outcome.skipped, state: 'skipped' } : { state: 'done' });
+      outcomes.push(outcome);
+    }
+    report();
+    return outcomes;
+  }
+
   // Everything that baked the suite's address in, rebuilt on the current one:
   // Homepage's managed entries and routes first, then every installed app's
   // runtime. Per-app failures are reported, never thrown, because the address
@@ -1744,35 +2035,29 @@ class AppPackageService {
   // queue each time an app starts or ends, because one at a time is slow enough to need showing.
   async reconcilePublicUrls(homepageService, requestContext = {}, { onApp = () => {} } = {}) {
     const { homepage, homepageEntryFailures } = await this.reconcileHomepageUrls(homepageService, requestContext);
-    const runtime = [];
-
     const installed = this.store.getAppInstances().filter((instance) => instance.status === 'installed');
-    const queue = installed.map((instance) => ({ name: instance.displayNameSnapshot || instance.packageId, startedAt: null, state: 'waiting' }));
-    const report = () => onApp(queue.map((entry) => ({ ...entry })));
-    for (const [index, instance] of installed.entries()) {
-      Object.assign(queue[index], { startedAt: this.now().toISOString(), state: 'rebuilding' });
-      report();
+    const outcomes = await this.applyRuntimesInTurn(installed, {
+      apply: (instance) => this.applyPackageRuntime(instance.packageId, requestContextForPackage(instance.packageId, requestContext)),
+      onApp,
+    });
+    const runtime = outcomes.map(({ error, instance, result }) => {
       const packageContext = requestContextForPackage(instance.packageId, requestContext);
-      try {
-        const result = await this.applyPackageRuntime(instance.packageId, packageContext);
-        runtime.push({
-          appHost: result.appHost || packageContext.appHost,
-          packageId: instance.packageId,
-          publicUrl: result.publicUrl || packageContext.publicUrl,
-          status: result.status || 'applied',
-        });
-      } catch (error) {
-        runtime.push({
+      if (error) {
+        return {
           appHost: packageContext.appHost,
           errorCode: error.code || 'APP_RUNTIME_PUBLIC_URL_REAPPLY_FAILED',
           packageId: instance.packageId,
           publicUrl: packageContext.publicUrl,
           status: 'failed',
-        });
+        };
       }
-      queue[index].state = runtime.at(-1).status === 'failed' ? 'failed' : 'done';
-    }
-    report();
+      return {
+        appHost: result.appHost || packageContext.appHost,
+        packageId: instance.packageId,
+        publicUrl: result.publicUrl || packageContext.publicUrl,
+        status: result.status || 'applied',
+      };
+    });
 
     // Applying recreated every container, so each connected pair is joined
     // again, the way a restart joins it, with the consumer's imports re-resolved.
@@ -1794,6 +2079,23 @@ class AppPackageService {
     };
   }
 
+  // Each installed app's tile icon as an earlier version set it, and the package's
+  // own icon it becomes. It depends on the snapshot alone, never on the re-apply.
+  appTileIconMoves() {
+    const moves = [];
+    for (const instance of this.store.getAppInstances()) {
+      if (instance.status !== 'installed') continue;
+      try {
+        const homepage = this.renderedProjections(instance).find((projection) => projection.kind === 'homepage')?.content;
+        if (!homepage) continue;
+        const to = tileIcon(instance, this.installedPackageFor(instance).manifest, homepage);
+        const from = bareTileIcon(instance, homepage);
+        if (to !== from) moves.push({ from, id: instance.id, to });
+      } catch { /* an app that cannot render keeps its tile as it is */ }
+    }
+    return moves;
+  }
+
   // The Homepage half alone: the restore calls it after it has rebuilt each app
   // runtime itself, so the dashboard and its home-service routes come back from
   // the restored config rather than from whatever the receiving machine had.
@@ -1802,26 +2104,25 @@ class AppPackageService {
     const homepageEntryFailures = [];
     for (const instance of this.store.getAppInstances()) {
       if (instance.status !== 'installed') continue;
-      const projections = this.store.getAppProjections(instance.id);
-      if (homepageProjectionApplied(projections)) {
-        try {
-          const configRows = this.configWithSecrets(instance.id);
-          // The tile's own href is derived from its id and needs nothing from
-          // here. This still resolves the entry because a widget's endpoints are
-          // absolute and have to be re-derived against the new address.
-          const entry = homepageEntryForHomepage(instance, projections, configRows, requestContextForPackage(instance.packageId, requestContext));
-          homepageEntries.push({
-            id: instance.id,
-            ...(entry.widget === undefined ? {} : { widget: entry.widget }),
-          });
-        } catch (error) {
-          homepageEntryFailures.push({
-            errorCode: error.code || 'APP_HOMEPAGE_ENTRY_RECONCILE_FAILED',
-            id: instance.id,
-            packageId: instance.packageId,
-            status: 'failed',
-          });
-        }
+      try {
+        const projections = this.renderedProjections(instance);
+        if (!homepageProjectionApplied(projections)) continue;
+        const configRows = this.configWithSecrets(instance.id);
+        // The tile's own href is derived from its id and needs nothing from
+        // here. This still resolves the entry because a widget's endpoints are
+        // absolute and have to be re-derived against the new address.
+        const entry = homepageEntryForHomepage(instance, projections, this.installedPackageFor(instance).manifest, configRows, requestContextForPackage(instance.packageId, requestContext));
+        homepageEntries.push({
+          id: instance.id,
+          ...(entry.widget === undefined ? {} : { widget: entry.widget }),
+        });
+      } catch (error) {
+        homepageEntryFailures.push({
+          errorCode: error.code || 'APP_HOMEPAGE_ENTRY_RECONCILE_FAILED',
+          id: instance.id,
+          packageId: instance.packageId,
+          status: 'failed',
+        });
       }
     }
 
@@ -1842,9 +2143,9 @@ class AppPackageService {
   async refreshHomepageWidget(packageId, homepageService, requestContext = {}) {
     try {
       const instance = this.store.getAppInstanceByPackageId(packageId);
-      const projections = this.store.getAppProjections(instance.id);
+      const projections = this.renderedProjections(instance);
       if (!homepageProjectionApplied(projections)) return { status: 'skipped' };
-      const { widget } = homepageEntryForHomepage(instance, projections, this.configWithSecrets(instance.id), requestContextForPackage(packageId, requestContext));
+      const { widget } = homepageEntryForHomepage(instance, projections, this.installedPackageFor(instance).manifest, this.configWithSecrets(instance.id), requestContextForPackage(packageId, requestContext));
       if (widget === undefined) return { status: 'skipped' };
       await homepageService.reconcileUrls({ entries: [{ id: instance.id, widget }] });
       return { status: 'applied' };
@@ -1854,8 +2155,7 @@ class AppPackageService {
   }
 
   async removePackageFromHomepage(instance, homepageService) {
-    const projections = this.store.getAppProjections(instance.id);
-    if (!homepageProjectionApplied(projections)) {
+    if (!this.hasHomepageTile(instance)) {
       return { skipped: true };
     }
     const current = await homepageService.read({ file: 'services.template.yaml' });
@@ -1884,9 +2184,7 @@ class AppPackageService {
       };
     }
 
-    const projections = this.store.getAppProjections(instance.id);
-    const services = projections.find((projection) => projection.kind === 'compose')?.content?.services || [];
-    const agent = await this.agent.stop({ packageId: instance.packageId, services: services.map((service) => service.id) });
+    const agent = await this.agent.stop({ packageId: instance.packageId });
     const at = this.now().toISOString();
     this.store.markAppDisabled({
       at,
@@ -1910,7 +2208,7 @@ class AppPackageService {
   // Serialized against updates under the same per-app key (see
   // restartPackageRuntime).
   async enablePackage(packageId, requestContext = {}) {
-    return this.limiter.runExclusive(packageId, () => this.performEnablePackage(packageId, requestContext));
+    return this.startingApp(packageId, () => this.limiter.runExclusive(packageId, () => this.performEnablePackage(packageId, requestContext)));
   }
 
   async performEnablePackage(packageId, requestContext = {}) {
@@ -1941,8 +2239,31 @@ class AppPackageService {
 
   // Serialized against updates under the same per-app key (see
   // restartPackageRuntime).
-  async uninstallPackage(packageId, homepageService) {
-    return this.limiter.runExclusive(packageId, () => this.performUninstallPackage(packageId, homepageService));
+  async uninstallPackage(packageId, homepageService, requestContext = {}) {
+    const instance = this.store.getAppInstanceByPackageId(packageId);
+    const consumerIds = new Set(this.store.getAppIntegrations()
+      .filter((relationship) => relationship.providerInstanceId === instance?.id && relationship.status !== 'removed')
+      .map((relationship) => relationship.consumerInstanceId));
+    const consumers = this.store.getAppInstances().filter((candidate) => consumerIds.has(candidate.id));
+    const uninstalled = await this.limiter.runExclusive(packageId, () => this.performUninstallPackage(packageId, homepageService));
+    return { ...uninstalled, consumers: await this.reapplyFormerConsumers(consumers, requestContext) };
+  }
+
+  // An app that used the one just removed is applied again without it straight
+  // away, rather than running on against an address and a secret that are gone.
+  // It never fails the uninstall: the provider is already gone either way.
+  async reapplyFormerConsumers(consumers, requestContext) {
+    const results = [];
+    for (const consumer of consumers) {
+      if (consumer.status !== 'installed') continue;
+      try {
+        await this.limiter.runExclusive(consumer.packageId, () => this.applyPackageRuntime(consumer.packageId, requestContextForPackage(consumer.packageId, requestContext)));
+        results.push({ packageId: consumer.packageId, status: 'applied' });
+      } catch (error) {
+        results.push({ errorCode: error.code || 'APP_RUNTIME_APPLY_FAILED', packageId: consumer.packageId, status: 'failed' });
+      }
+    }
+    return results;
   }
 
   async performUninstallPackage(packageId, homepageService) {
@@ -1954,10 +2275,6 @@ class AppPackageService {
     // installing or updating. Removing a broken app is how an owner recovers,
     // and a handshake that has to succeed first would take that away in exactly
     // the state that needs it.
-    const projections = this.store.getAppProjections(instance.id);
-    const composeProjection = projections.find((projection) => projection.kind === 'compose');
-    const services = composeProjection?.content?.services || [];
-    const volumes = composeProjection?.content?.volumes || [];
     const homepage = await this.removePackageFromHomepage(instance, homepageService);
     // Deleting the instance row below drops the last reference to this app's
     // snapshot directory and to the revision naming its images, so the agent is
@@ -1966,8 +2283,6 @@ class AppPackageService {
       installedSourceRevision: instance.sourceRevision,
       instanceId: instance.id,
       packageId: instance.packageId,
-      services: services.map((service) => service.id),
-      volumes,
     });
     fs.rmSync(path.join(this.secretDir, instance.id), { recursive: true, force: true });
     this.store.markAppIntegrationsForInstance({
@@ -1996,7 +2311,7 @@ module.exports = {
   digestFor,
   healthTargetFor,
   homepageEntryForHomepage,
-  loopbackPortFor,
+  preferredLoopbackPorts,
   materializeRuntimeCaddy,
   materializeRuntimeCompose,
   renderDryRunProjections,

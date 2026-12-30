@@ -1,10 +1,10 @@
 import { ai } from './ai.mjs';
 import { aiService } from './ai-service.mjs';
-import { absent, app, connect, install, installed, lifecycle, password, routes, tiles, update, updateOffered, verify } from './apps.mjs';
+import { absent, app, connect, install, installed, lifecycle, password, routes, suiteSignIn, tiles, update, updateOffered, verify } from './apps.mjs';
 import { backup, cleanup, driveAway, driveFound, eraseOtherArchive, renameStorage, restore, takeover } from './backups.mjs';
 import { compare } from './compare.mjs';
 import { diagnostics } from './diagnostics.mjs';
-import { drive, driveCheck, driveEject, drivePull, powerCut, reboot, uninstall, useAgain } from './drive.mjs';
+import { drive, driveCheck, driveEject, driveHibernated, drivePull, powerCut, reboot, uninstall, useAgain } from './drive.mjs';
 import { files, filesLeftovers, filesLive, filesReadOnly } from './files.mjs';
 import { homepage, homepageCheck } from './homepage.mjs';
 import { dns01 } from './https.mjs';
@@ -32,6 +32,7 @@ export const MODULES = {
   drive,
   'drive-check': driveCheck,
   'drive-eject': driveEject,
+  'drive-hibernated': driveHibernated,
   'drive-pull': drivePull,
   'drive-files': files,
   'drive-files-leftovers': filesLeftovers,
@@ -56,6 +57,7 @@ export const MODULES = {
   reset,
   restore,
   routes,
+  'suite-sign-in': suiteSignIn,
   takeover,
   tiles,
   uninstall,

@@ -33,4 +33,7 @@ const server = routeTable({
   },
 });
 
+const CERTIFICATE_SETTLE_INTERVAL_MS = 30_000;
+
 serveOnSocket(server, { name: 'mos-https-agent', socketPath });
+setInterval(() => void core.settleCertificates().catch((error) => process.stderr.write(`[mos-https-agent] ${error.message}\n`)), CERTIFICATE_SETTLE_INTERVAL_MS);

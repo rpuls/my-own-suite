@@ -1,8 +1,10 @@
-const { jsonResponse } = require('../responses.cjs');
+const { searchIcons } = require('../../homepage/dashboard-icons.cjs');
+const { UNTRUSTED_IMAGE_HEADERS, fileResponse, jsonResponse } = require('../responses.cjs');
 
 const CUSTOMIZE = 'Sign in to customize Homepage.';
+const ICON_HEADERS = { 'Cache-Control': 'private, max-age=86400', ...UNTRUSTED_IMAGE_HEADERS };
 
-function customizeRoutes({ homepageConfig }) {
+function customizeRoutes({ dashboardIcons, homepageConfig }) {
   const post = (path, operation) => ({
     method: 'POST',
     path,
@@ -28,6 +30,22 @@ function customizeRoutes({ homepageConfig }) {
     post('/customize/add-link', (input) => homepageConfig.add(input, false)),
     post('/customize/add-home-service', (input) => homepageConfig.add(input, true)),
     post('/customize/home-service-preview', (input) => homepageConfig.previewHomeService(input)),
+    {
+      method: 'GET',
+      path: '/customize/icons',
+      signIn: CUSTOMIZE,
+      handler: async ({ response, url }) => {
+        jsonResponse(response, 200, { icons: searchIcons(url.searchParams.get('q')) });
+      },
+    },
+    {
+      method: 'GET',
+      pattern: /^\/customize\/icons\/([^/]+)$/u,
+      signIn: CUSTOMIZE,
+      handler: async ({ params: [id], response }) => {
+        fileResponse(response, dashboardIcons.file(id), ICON_HEADERS);
+      },
+    },
     {
       method: 'GET',
       path: '/customize/history',

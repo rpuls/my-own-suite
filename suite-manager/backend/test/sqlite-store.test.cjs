@@ -58,14 +58,15 @@ test('fresh state creates the SQLite schema and records every migration', async 
     'ai_services',
     'ai_tool_exceptions',
     'ai_tool_pins',
+    'app_applied_runtime',
     'app_instance_config',
     'app_instance_env',
     'app_instance_folders',
     'app_instance_guides',
-    'app_instance_projections',
     'app_instances',
     'app_integrations',
     'app_operations',
+    'app_service_ports',
     'app_sources',
     'homepage_checkpoints',
     'homepage_operations',
@@ -80,6 +81,7 @@ test('fresh state creates the SQLite schema and records every migration', async 
     'sessions',
     'sign_in_alert_state',
     'smtp_settings',
+    'terminal_access_ends',
   ]);
   assert.deepEqual(migrations, MIGRATIONS.map(({ name, version }) => ({ name, version })));
 });
@@ -256,6 +258,26 @@ test('rebuilding the security event table keeps the events recorded before it', 
   upgraded.close();
 });
 
+test('opening a database drops the connection values a connect used to copy into the consumer', async () => {
+  const stateDir = await tempStateDir();
+  const database = new DatabaseSync(path.join(stateDir, DATABASE_FILENAME));
+  database.exec('CREATE TABLE schema_migrations (version INTEGER PRIMARY KEY, name TEXT NOT NULL, applied_at TEXT NOT NULL) STRICT;');
+  for (const migration of MIGRATIONS.filter(({ version }) => version < 32)) {
+    database.exec(migration.sql);
+    database.prepare('INSERT INTO schema_migrations (version, name, applied_at) VALUES (?, ?, ?)').run(migration.version, migration.name, '2026-12-15T00:00:00.000Z');
+  }
+  database.exec('PRAGMA foreign_keys = OFF;');
+  const insert = database.prepare('INSERT INTO app_instance_config (instance_id, key, value_json, source, secret_ref, updated_at) VALUES (?, ?, ?, ?, ?, ?)');
+  insert.run('seafile-instance', 'integrationDocumentEditorOnlyofficeJwtSecret', null, 'system', '/state/secrets/onlyoffice-instance/jwtSecret.secret', '2026-12-15T00:00:00.000Z');
+  insert.run('seafile-instance', 'integrationDocumentEditorOnlyofficeApijsUrl', '"https://onlyoffice.example.test/"', 'system', null, '2026-12-15T00:00:00.000Z');
+  insert.run('seafile-instance', 'adminEmail', '"owner@example.test"', 'user', null, '2026-12-15T00:00:00.000Z');
+  database.close();
+
+  const upgraded = new SuiteManagerStore(stateDir);
+  assert.deepEqual(upgraded.database.prepare('SELECT key FROM app_instance_config').all().map((row) => row.key), ['adminEmail']);
+  upgraded.close();
+});
+
 test('an existing version-one database receives the named HTTPS migration', async () => {
   const stateDir = await tempStateDir();
   const databasePath = path.join(stateDir, DATABASE_FILENAME);
@@ -303,7 +325,67 @@ test('an existing version-one database receives the named HTTPS migration', asyn
     'ai-services',
     'ai-client-issued-url',
     'app-awaiting-account',
+    'app-source-ref',
+    'app-sign-in',
+    'app-applied-runtime',
+    'ai-app-clients',
+    'connection-values-derived',
+    'app-sign-in-derived',
+    'app-service-ports',
+    'terminal-access-ends',
   ]);
+  upgraded.close();
+});
+
+test('an owner\'s choice to turn an app\'s sign-in off or on is dropped, since the package now decides', async () => {
+  const stateDir = await tempStateDir();
+  const database = new DatabaseSync(path.join(stateDir, DATABASE_FILENAME));
+  database.exec('CREATE TABLE schema_migrations (version INTEGER PRIMARY KEY, name TEXT NOT NULL, applied_at TEXT NOT NULL) STRICT;');
+  for (const migration of MIGRATIONS.filter(({ version }) => version <= 32)) {
+    database.exec(migration.sql);
+    database.prepare('INSERT INTO schema_migrations (version, name, applied_at) VALUES (?, ?, ?)').run(migration.version, migration.name, '2026-12-01T00:00:00.000Z');
+  }
+  database.prepare(`
+    INSERT INTO app_instances (id, package_id, package_version, display_name_snapshot, category_snapshot, manifest_digest, status, enabled, created_at, updated_at)
+    VALUES ('instance-one', 'example-app', '0.1.0', 'Example App', 'tools', 'sha256:manifest', 'installed', 1, '2026-12-01T00:00:00.000Z', '2026-12-01T00:00:00.000Z')
+  `).run();
+  database.prepare("INSERT INTO app_sign_in (instance_id, enabled, updated_at) VALUES ('instance-one', 0, '2026-12-02T00:00:00.000Z')").run();
+  database.close();
+
+  const upgraded = new SuiteManagerStore(stateDir);
+  assert.equal(upgraded.database.prepare("SELECT 1 FROM sqlite_master WHERE name = 'app_sign_in'").get(), undefined);
+  assert.equal(upgraded.getAppInstanceByPackageId('example-app').id, 'instance-one');
+  upgraded.close();
+});
+
+test('a database from before applied runtimes keeps only what was applied, with no platform revision', async () => {
+  const stateDir = await tempStateDir();
+  const database = new DatabaseSync(path.join(stateDir, DATABASE_FILENAME));
+  database.exec('PRAGMA foreign_keys = ON; CREATE TABLE schema_migrations (version INTEGER PRIMARY KEY, name TEXT NOT NULL, applied_at TEXT NOT NULL) STRICT;');
+  for (const migration of MIGRATIONS.filter(({ version }) => version <= 29)) {
+    database.exec(migration.sql);
+    database.prepare('INSERT INTO schema_migrations (version, name, applied_at) VALUES (?, ?, ?)').run(migration.version, migration.name, '2026-06-20T00:00:00.000Z');
+  }
+  database.prepare(`
+    INSERT INTO app_instances (id, package_id, package_version, display_name_snapshot, category_snapshot, manifest_digest, status, enabled, created_at, updated_at)
+    VALUES ('instance-one', 'example-app', '0.1.0', 'Example App', 'tools', 'sha256:manifest', 'installed', 1, '2026-06-20T00:00:00.000Z', '2026-06-20T00:00:00.000Z')
+  `).run();
+  const insertProjection = database.prepare(`
+    INSERT INTO app_instance_projections (instance_id, kind, content_json, digest, applied_digest, status, updated_at)
+    VALUES ('instance-one', ?, '{}', ?, ?, ?, '2026-06-21T00:00:00.000Z')
+  `);
+  insertProjection.run('compose', 'sha256:compose', 'sha256:compose', 'applied');
+  insertProjection.run('caddy', 'sha256:caddy-new', 'sha256:caddy-old', 'rendered');
+  insertProjection.run('health', 'sha256:health', null, 'rendered');
+  insertProjection.run('homepage', 'sha256:homepage', 'sha256:homepage', 'applied');
+  database.close();
+
+  const upgraded = new SuiteManagerStore(stateDir);
+  assert.deepEqual(upgraded.getAppAppliedRuntime('instance-one'), [
+    { digest: 'sha256:compose', kind: 'compose', platformRevision: null, status: 'applied', updatedAt: '2026-06-21T00:00:00.000Z' },
+    { digest: 'sha256:homepage', kind: 'homepage', platformRevision: null, status: 'applied', updatedAt: '2026-06-21T00:00:00.000Z' },
+  ]);
+  assert.equal(upgraded.database.prepare("SELECT 1 FROM sqlite_master WHERE name = 'app_instance_projections'").get(), undefined);
   upgraded.close();
 });
 
@@ -392,18 +474,6 @@ test('app instance state stays package-generic and stores projection digests', a
       },
     },
     operationId: 'operation-one',
-    projections: [
-      {
-        contentJson: '{"services":[]}',
-        digest: 'sha256:compose',
-        kind: 'compose',
-      },
-      {
-        contentJson: '{"routes":[]}',
-        digest: 'sha256:caddy',
-        kind: 'caddy',
-      },
-    ],
     request: { dryRunOnly: true },
   });
 
@@ -420,26 +490,19 @@ test('app instance state stays package-generic and stores projection digests', a
   assert.equal(instance.privacyStatus, 'reviewed');
   assert.equal(instance.privacyPosture, 'privacy-configured');
 
-  const projections = store.getAppProjections(instance.id);
-  assert.deepEqual(projections.map(({ digest, kind, status }) => ({ digest, kind, status })), [
-    { digest: 'sha256:caddy', kind: 'caddy', status: 'rendered' },
-    { digest: 'sha256:compose', kind: 'compose', status: 'rendered' },
-  ]);
+  assert.deepEqual(store.getAppAppliedRuntime(instance.id), []);
 
   store.applyAppProjections({
+    applied: [{ digest: 'sha256:compose', kind: 'compose' }, { digest: 'sha256:caddy', kind: 'caddy' }],
     at: '2026-06-27T10:05:00.000Z',
     instanceId: instance.id,
-    kinds: ['compose', 'caddy'],
     operationId: 'operation-two',
+    platformRevision: 'a'.repeat(40),
     request: { target: 'runtime' },
   });
-  assert.deepEqual(store.getAppProjections(instance.id).map(({ appliedDigest, digest, kind, status }) => ({
-    applied: appliedDigest === digest,
-    kind,
-    status,
-  })), [
-    { applied: true, kind: 'caddy', status: 'applied' },
-    { applied: true, kind: 'compose', status: 'applied' },
+  assert.deepEqual(store.getAppAppliedRuntime(instance.id).map(({ digest, kind, platformRevision, status }) => ({ digest, kind, platformRevision, status })), [
+    { digest: 'sha256:caddy', kind: 'caddy', platformRevision: 'a'.repeat(40), status: 'applied' },
+    { digest: 'sha256:compose', kind: 'compose', platformRevision: 'a'.repeat(40), status: 'applied' },
   ]);
 
   const columns = store.database.prepare('PRAGMA table_info(app_instances)').all().map(({ name }) => name);
@@ -459,7 +522,7 @@ test('app update operations persist digest-bound stages and reject overlap', asy
       snapshotPath: '/var/lib/mos/app-packages/update-instance/installed',
       source: { kind: 'official-git', path: 'apps/update-example', repository: 'https://github.com/rpuls/my-own-suite', revision: 'a'.repeat(40), trust: 'mos-reviewed' },
     },
-    operationId: 'install-update-instance', projections: [],
+    operationId: 'install-update-instance',
   });
   store.beginAppUpdate({ at, candidateDigest: `sha256:${'b'.repeat(64)}`, expectedInstalledDigest: `sha256:${'a'.repeat(64)}`, instanceId: 'update-instance', operationId: 'update-one' });
   assert.throws(() => store.beginAppUpdate({ at, candidateDigest: `sha256:${'c'.repeat(64)}`, expectedInstalledDigest: `sha256:${'a'.repeat(64)}`, instanceId: 'update-instance', operationId: 'update-two' }), /APP_UPDATE_ALREADY_RUNNING/u);
@@ -492,38 +555,44 @@ test('app health refresh records validation operations and projection truth', as
       packageVersion: '0.1.0',
     },
     operationId: 'operation-one',
-    projections: [
-      { contentJson: '{"target":"http://127.0.0.1:18123/health","type":"http"}', digest: 'sha256:health', kind: 'health' },
-    ],
     request: { dryRunOnly: true },
   });
+  const health = () => store.getAppAppliedRuntime('instance-one').map(({ digest, kind, platformRevision, status }) => ({ digest, kind, platformRevision, status }));
 
   store.recordAppHealthCheck({
     at: '2026-06-27T10:05:00.000Z',
+    digest: 'sha256:health',
     errorCode: 'APP_HEALTH_FAILED',
     healthy: false,
     instanceId: 'instance-one',
     operationId: 'operation-two',
+    platformRevision: 'a'.repeat(40),
     request: { target: 'health' },
   });
-  assert.deepEqual(store.getAppProjections('instance-one').map(({ appliedDigest, kind, status }) => ({ appliedDigest, kind, status })), [
-    { appliedDigest: null, kind: 'health', status: 'failed' },
-  ]);
+  assert.deepEqual(health(), [{ digest: 'sha256:health', kind: 'health', platformRevision: 'a'.repeat(40), status: 'failed' }]);
 
   store.recordAppHealthCheck({
     at: '2026-06-27T10:06:00.000Z',
+    digest: 'sha256:health-next',
     healthy: true,
     instanceId: 'instance-one',
     operationId: 'operation-three',
+    platformRevision: 'b'.repeat(40),
     request: { target: 'health' },
   });
-  assert.deepEqual(store.getAppProjections('instance-one').map(({ appliedDigest, digest, kind, status }) => ({
-    applied: appliedDigest === digest,
-    kind,
-    status,
-  })), [
-    { applied: true, kind: 'health', status: 'applied' },
-  ]);
+  assert.deepEqual(health(), [{ digest: 'sha256:health-next', kind: 'health', platformRevision: 'b'.repeat(40), status: 'applied' }]);
+
+  store.recordAppHealthCheck({
+    at: '2026-06-27T10:07:00.000Z',
+    digest: 'sha256:health-latest',
+    errorCode: 'APP_HEALTH_FAILED',
+    healthy: false,
+    instanceId: 'instance-one',
+    operationId: 'operation-four',
+    platformRevision: 'c'.repeat(40),
+    request: { target: 'health' },
+  });
+  assert.deepEqual(health(), [{ digest: 'sha256:health-next', kind: 'health', platformRevision: 'b'.repeat(40), status: 'failed' }]);
 
   const operations = store.database.prepare(`
     SELECT error_code AS errorCode, kind, status FROM app_operations WHERE kind = 'validate' ORDER BY started_at
@@ -531,6 +600,7 @@ test('app health refresh records validation operations and projection truth', as
   assert.deepEqual(operations, [
     { errorCode: 'APP_HEALTH_FAILED', kind: 'validate', status: 'failed' },
     { errorCode: null, kind: 'validate', status: 'succeeded' },
+    { errorCode: 'APP_HEALTH_FAILED', kind: 'validate', status: 'failed' },
   ]);
   store.close();
 });
@@ -558,25 +628,23 @@ test('app lifecycle transitions preserve stopped app metadata and delete state o
       packageVersion: '0.1.0',
     },
     operationId: 'operation-one',
-    projections: [
-      { contentJson: '{"services":[]}', digest: 'sha256:compose', kind: 'compose' },
-      { contentJson: '{"routes":[]}', digest: 'sha256:caddy', kind: 'caddy' },
-      { contentJson: '{"target":"http://127.0.0.1:18123/health","type":"http"}', digest: 'sha256:health', kind: 'health' },
-      { contentJson: '{"name":"Example App"}', digest: 'sha256:homepage', kind: 'homepage' },
-    ],
     request: { dryRunOnly: true },
   });
   store.applyAppProjections({
+    applied: [
+      { digest: 'sha256:compose', kind: 'compose' },
+      { digest: 'sha256:caddy', kind: 'caddy' },
+      { digest: 'sha256:health', kind: 'health' },
+    ],
     at: '2026-06-27T10:01:00.000Z',
     instanceId: 'instance-one',
-    kinds: ['compose', 'caddy', 'health'],
     operationId: 'operation-two',
     request: { target: 'runtime' },
   });
-  store.applyAppProjection({
+  store.applyAppProjections({
+    applied: [{ digest: 'sha256:homepage', kind: 'homepage' }],
     at: '2026-06-27T10:02:00.000Z',
     instanceId: 'instance-one',
-    kind: 'homepage',
     operationId: 'operation-three',
     request: { target: 'homepage' },
   });
@@ -593,16 +661,9 @@ test('app lifecycle transitions preserve stopped app metadata and delete state o
   assert.deepEqual(store.getAppConfig('instance-one').map(({ fingerprint, key, secret, secretRef }) => ({ fingerprint, key, secret, secretRef })), [
     { fingerprint: 'sha256:secret', key: 'adminToken', secret: true, secretRef: '/state/app-secrets/instance-one/adminToken.secret' },
   ]);
-  assert.deepEqual(store.getAppProjections('instance-one').map(({ appliedDigest, digest, kind, status }) => ({
-    applied: appliedDigest === digest,
-    digest,
-    kind,
-    status,
-  })), [
-    { applied: true, digest: 'sha256:caddy', kind: 'caddy', status: 'applied' },
-    { applied: false, digest: 'sha256:compose', kind: 'compose', status: 'rendered' },
-    { applied: false, digest: 'sha256:health', kind: 'health', status: 'rendered' },
-    { applied: true, digest: 'sha256:homepage', kind: 'homepage', status: 'applied' },
+  assert.deepEqual(store.getAppAppliedRuntime('instance-one').map(({ digest, kind, status }) => ({ digest, kind, status })), [
+    { digest: 'sha256:caddy', kind: 'caddy', status: 'applied' },
+    { digest: 'sha256:homepage', kind: 'homepage', status: 'applied' },
   ]);
 
   store.markAppEnabled({
@@ -621,7 +682,7 @@ test('app lifecycle transitions preserve stopped app metadata and delete state o
   instance = store.getAppInstanceByPackageId('example-app');
   assert.equal(instance, null);
   assert.equal(store.getAppConfig('instance-one').length, 0);
-  assert.equal(store.getAppProjections('instance-one').length, 0);
+  assert.equal(store.getAppAppliedRuntime('instance-one').length, 0);
 
   const operations = store.database.prepare(`
     SELECT kind, status FROM app_operations WHERE kind IN ('disable', 'enable', 'uninstall') ORDER BY started_at
@@ -644,7 +705,6 @@ test('app guide state is persisted per app instance', async () => {
       packageVersion: '0.1.0',
     },
     operationId: 'operation-one',
-    projections: [],
     request: { dryRunOnly: true },
   });
 
@@ -725,7 +785,6 @@ test('external sources persist separately and removing one never uninstalls its 
       source: { kind: 'external-git', path: 'apps/community-notes', repository: 'https://code.example/community/apps', revision: '89abcdef0123456789abcdef0123456789abcdef', trust: 'unverified' },
     },
     operationId: 'operation-external-one',
-    projections: [{ contentJson: '{"services":[]}', digest: 'sha256:compose', kind: 'compose' }],
     request: { dryRunOnly: true },
   });
 
@@ -765,7 +824,6 @@ async function storeWithInstalledApp() {
       },
     },
     operationId: 'operation-install',
-    projections: [{ contentJson: '{"services":[]}', digest: 'sha256:compose', kind: 'compose' }],
     request: {},
   });
   return store;
@@ -806,9 +864,9 @@ test('the latest failure is reported only while it is still the last word on the
   // A successful apply after the failure means the owner already fixed it, and
   // a screen that kept showing the old reason would be reporting a live problem.
   store.applyAppProjections({
+    applied: [{ digest: 'sha256:compose', kind: 'compose' }],
     at: '2026-09-01T10:10:00.000Z',
     instanceId: 'instance-one',
-    kinds: ['compose'],
     operationId: 'operation-recovered',
     request: { target: 'runtime' },
   });
@@ -820,4 +878,55 @@ test('an app with no failure on record reports none', async () => {
   const store = await storeWithInstalledApp();
   assert.equal(store.latestFailedAppOperation('instance-one'), null);
   store.close();
+});
+
+test('assistants, their levels, exceptions and activity keep every row through the app-client rebuild', async () => {
+  const stateDir = await tempStateDir();
+  const database = new DatabaseSync(path.join(stateDir, DATABASE_FILENAME));
+  database.exec('CREATE TABLE schema_migrations (version INTEGER PRIMARY KEY, name TEXT NOT NULL, applied_at TEXT NOT NULL) STRICT;');
+  database.exec('PRAGMA foreign_keys = ON;');
+  for (const migration of MIGRATIONS.filter(({ version }) => version < 31)) {
+    database.exec(migration.sql);
+    database.prepare('INSERT INTO schema_migrations (version, name, applied_at) VALUES (?, ?, ?)').run(migration.version, migration.name, '2026-12-01T00:00:00.000Z');
+  }
+  const at = '2026-12-01T10:00:00.000Z';
+  database.prepare("INSERT INTO ai_clients (id, name, preset, route, token_hash, default_level, created_at, issued_url) VALUES ('c1', 'Claude', 'claude', 'direct', 'h1', 'see', ?, 'https://home.example.net/ai/mcp')").run(at);
+  database.prepare("INSERT INTO ai_clients (id, name, preset, route, token_hash, created_at) VALUES ('c2', 'ChatGPT', 'chatgpt', 'tunnel', 'h2', ?)").run(at);
+  database.prepare("INSERT INTO ai_app_levels (client_id, source, level, updated_at) VALUES ('c1', 'memos', 'act', ?)").run(at);
+  database.prepare("INSERT INTO ai_tool_exceptions (client_id, tool, allowed, updated_at) VALUES ('c1', 'memos_memo_delete', 0, ?)").run(at);
+  database.prepare("INSERT INTO ai_activity (at, last_at, client_id, client_name, method, outcome, duration_ms) VALUES (?, ?, 'c1', 'Claude', 'tools/call', 'ok', 3)").run(at, at);
+  database.close();
+
+  const upgraded = new SuiteManagerStore(stateDir);
+  const count = (table) => upgraded.database.prepare(`SELECT COUNT(*) AS n FROM ${table}`).get().n;
+  assert.deepEqual([count('ai_clients'), count('ai_app_levels'), count('ai_tool_exceptions'), count('ai_activity')], [2, 1, 1, 1]);
+  assert.deepEqual({ ...upgraded.database.prepare("SELECT default_level, issued_url, instance_id FROM ai_clients WHERE id = 'c1'").get() }, { default_level: 'see', instance_id: null, issued_url: 'https://home.example.net/ai/mcp' });
+  assert.equal(upgraded.database.prepare('PRAGMA foreign_keys').get().foreign_keys, 1);
+  assert.throws(() => upgraded.database.prepare("INSERT INTO ai_clients (id, name, preset, route, token_hash, created_at) VALUES ('c3', 'App', 'app', 'app', 'h3', ?)").run(at), /CHECK/u);
+  upgraded.close();
+});
+
+test('two apps that want one loopback port each hold a different one, kept until uninstall', async () => {
+  const store = new SuiteManagerStore(await tempStateDir());
+  const span = { base: 18000, span: 1000 };
+  const install = (id) => store.installAppInstance({
+    at: '2026-12-28T10:00:00.000Z',
+    instance: { categorySnapshot: 'tools', displayNameSnapshot: id, id, manifestDigest: 'sha256:m', packageId: id, packageVersion: '0.1.0' },
+    operationId: `op-${id}`,
+  });
+  install('first');
+  install('second');
+
+  assert.deepEqual([...store.appServicePorts('first', new Map([['web', 18999]]), span)], [['web', 18999]]);
+  assert.deepEqual([...store.appServicePorts('second', new Map([['web', 18999], ['api', 18999]]), span)], [['web', 18000], ['api', 18001]]);
+  assert.deepEqual([...store.appServicePorts('second', new Map([['web', 18500]]), span)], [['web', 18000]]);
+
+  store.deleteAppInstance({ instanceId: 'first' });
+  install('third');
+  assert.deepEqual([...store.appServicePorts('third', new Map([['web', 18999]]), span)], [['web', 18999]]);
+
+  store.moveAppServicePort('third', 18999, span);
+  assert.deepEqual([...store.appServicePorts('third', new Map([['web', 18999]]), span)], [['web', 18002]]);
+  store.moveAppServicePort('third', 18500, span);
+  assert.deepEqual([...store.appServicePorts('third', new Map([['web', 18999]]), span)], [['web', 18002]]);
 });

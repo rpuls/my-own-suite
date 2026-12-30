@@ -1,3 +1,4 @@
+const { CodedError } = require('../../../../shared/coded-error.cjs');
 const { readJsonBody } = require('./request.cjs');
 const { jsonResponse } = require('./responses.cjs');
 
@@ -17,6 +18,14 @@ function matchRoute(routes, method, routePath) {
   return null;
 }
 
+async function readObjectBody(request, limit) {
+  const input = await readJsonBody(request, limit);
+  if (input === null || typeof input !== 'object' || Array.isArray(input)) {
+    throw new CodedError('REQUEST_BODY_INVALID', 'Request body must be a JSON object.', { statusCode: 400 });
+  }
+  return input;
+}
+
 // Answers the request and resolves true when a route matched. A route with a
 // `signIn` sentence answers 401 with it before its handler runs.
 function createRouter(routes, { isSignedIn }) {
@@ -30,7 +39,7 @@ function createRouter(routes, { isSignedIn }) {
     }
     await route.handler({
       ...context,
-      body: (limit = route.bodyLimit) => readJsonBody(context.request, limit),
+      body: (limit = route.bodyLimit) => readObjectBody(context.request, limit),
       params: params.map(decodeURIComponent),
     });
     return true;

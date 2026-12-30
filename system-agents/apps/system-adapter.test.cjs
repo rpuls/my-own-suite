@@ -6,8 +6,9 @@ const path = require('node:path');
 const test = require('node:test');
 const { digestAppPackage } = require('../../suite-manager/backend/src/apps/package-contracts.cjs');
 const { StorageError } = require('./storage.cjs');
+const { CommandFailure } = require('../lib/command-output.cjs');
 
-const { ADDRESS_TIMEOUT_MS, CRASH_LOOP_RESTARTS, DISPLACED_INSTALLED_DIR, HEALTH_REFRESH_TIMEOUT_MS, HEALTH_TIMEOUT_MS, SystemAppAdapter, removeAppRouteBlock, upsertAppRouteBlock, waitForHttp } = require('./system-adapter.cjs');
+const { ADDRESS_TIMEOUT_MS, CRASH_LOOP_RESTARTS, DISPLACED_INSTALLED_DIR, HEALTH_REFRESH_TIMEOUT_MS, HEALTH_TIMEOUT_MS, SystemAppAdapter, isCertificateFailure, packageSubnets, parseRouteTable, probePage, removeAppRouteBlock, upsertAppRouteBlock, waitForHttp } = require('./system-adapter.cjs');
 
 async function tempDir() {
   return fsp.mkdtemp(path.join(os.tmpdir(), 'mos-app-agent-'));
@@ -255,6 +256,7 @@ test('system adapter builds, runs, health-checks, writes routes, and reloads Cad
     appPackageRoot,
     caddyBinary: 'caddy',
     dockerBinary: 'docker',
+    platformRevision: 'f'.repeat(40),
     routesPath,
     async execute(file, args, options = {}) {
       if (args[0] === 'image' && args[1] === 'inspect') throw new Error('No such image');
@@ -284,32 +286,36 @@ test('system adapter builds, runs, health-checks, writes routes, and reloads Cad
 
   assert.deepEqual(result.steps, ['built', 'started', 'healthy', 'route-written', 'caddy-reloaded']);
   assert.deepEqual(commands.find((command) => command.file === 'health').args, ['http://127.0.0.1:18123/health', 'example-tool:3000']);
-  // build, container rm, package network create, volume inspect, labeled volume create, run.
-  assert.deepEqual(commands.map((command) => command.file), ['docker', 'docker', 'docker', 'docker', 'docker', 'docker', 'health', 'caddy', '/usr/bin/systemctl']);
+  // build, container stop and rm, network inspect, network create, volume inspect, labeled volume create, run.
+  assert.deepEqual(commands.map((command) => command.file), ['docker', 'docker', 'docker', 'docker', 'docker', 'docker', 'docker', 'docker', 'health', 'caddy', '/usr/bin/systemctl']);
   assert.equal(commands[0].cwd, packageDir);
   assert.ok(commands[0].args.includes('mos.package-version=0.1.0'));
   assert.ok(commands[0].args.includes(`mos.package-digest=${packageDigest}`));
   assert.ok(commands[0].args.includes('mos.source-revision=0123456789abcdef0123456789abcdef01234567'));
   // A package with a single service gets its own network like any other, so no
   // app is left on the default bridge where every other app there can reach it.
-  assert.deepEqual(commands[2].args, ['network', 'create', 'mos-app-example-tool']);
-  assert.deepEqual(commands[4].args.slice(0, 2), ['volume', 'create']);
-  assert.equal(commands[4].args.at(-1), 'mos-app-example-tool-configs');
-  assert.ok(commands[4].args.includes('mos.owned=true'));
-  assert.ok(commands[4].args.includes(`mos.instance=${instanceId}`));
-  assert.deepEqual(commands[5].args.slice(0, 6), ['run', '--detach', '--name', 'mos-app-example-tool', '--restart', 'unless-stopped']);
-  assert.ok(commands[5].args.join(' ').includes('--network mos-app-example-tool --network-alias example-tool'));
-  assert.ok(commands[5].args.join(' ').includes('--publish 127.0.0.1:18123:3000'));
+  assert.deepEqual(commands[3].args.slice(0, 2), ['network', 'inspect']);
+  assert.deepEqual(commands[4].args.slice(0, 3), ['network', 'create', '--subnet']);
+  assert.equal(commands[4].args.at(-1), 'mos-app-example-tool');
+  assert.deepEqual(commands[6].args.slice(0, 2), ['volume', 'create']);
+  assert.equal(commands[6].args.at(-1), 'mos-app-example-tool-configs');
+  assert.ok(commands[6].args.includes('mos.owned=true'));
+  assert.ok(commands[6].args.includes(`mos.instance=${instanceId}`));
+  assert.deepEqual(commands[7].args.slice(0, 6), ['run', '--detach', '--name', 'mos-app-example-tool', '--restart', 'unless-stopped']);
+  assert.ok(commands[7].args.join(' ').includes('--network mos-app-example-tool --network-alias example-tool'));
+  assert.ok(commands[7].args.join(' ').includes('--publish 127.0.0.1:18123:3000'));
   // An app that logs on a loop must not be able to fill the root disk and take
   // the whole suite down; asserted by content rather than position so the next
   // flag added to the run does not break this.
-  assert.ok(commands[5].args.join(' ').includes('--log-opt max-size=10m'));
-  assert.ok(commands[5].args.join(' ').includes('--log-opt max-file=3'));
-  assert.ok(commands[5].args.includes('SERVER_HOST=http://example-tool.mos.home/'));
-  assert.ok(commands[5].args.includes('mos.package-version=0.1.0'));
-  assert.ok(commands[5].args.includes(`mos.package-digest=${packageDigest}`));
-  assert.ok(commands[5].args.includes('mos.source-revision=0123456789abcdef0123456789abcdef01234567'));
-  assert.ok(commands[5].args.includes('mos-app-example-tool-configs:/configs'));
+  assert.ok(commands[7].args.join(' ').includes('--log-opt max-size=10m'));
+  assert.ok(commands[7].args.join(' ').includes('--stop-timeout 30'), 'every stop gives the app time to save its state');
+  assert.ok(commands[7].args.join(' ').includes('--log-opt max-file=3'));
+  assert.ok(commands[7].args.includes('SERVER_HOST=http://example-tool.mos.home/'));
+  assert.ok(commands[7].args.includes('mos.package-version=0.1.0'));
+  assert.ok(commands[7].args.includes(`mos.package-digest=${packageDigest}`));
+  assert.ok(commands[7].args.includes('mos.source-revision=0123456789abcdef0123456789abcdef01234567'));
+  assert.ok(commands[7].args.includes(`mos.platform-revision=${'f'.repeat(40)}`));
+  assert.ok(commands[7].args.includes('mos-app-example-tool-configs:/configs'));
   assert.match(await fsp.readFile(routesPath, 'utf8'), /mos-app-route:start example-tool/u);
   assert.match(await fsp.readFile(routesPath, 'utf8'), /reverse_proxy http:\/\/127\.0\.0\.1:18123/u);
 });
@@ -363,7 +369,7 @@ test('system adapter applies runtime for an external app under its namespaced id
   const result = await adapter.applyAppService(request);
 
   assert.deepEqual(result.steps, ['built', 'started', 'healthy', 'route-written', 'caddy-reloaded']);
-  assert.deepEqual(commands[3].args.slice(0, 4), ['run', '--detach', '--name', `mos-app-${packageId}`]);
+  assert.deepEqual(commands[5].args.slice(0, 4), ['run', '--detach', '--name', `mos-app-${packageId}`]);
   assert.match(await fsp.readFile(routesPath, 'utf8'), new RegExp(`mos-app-route:start ${packageId}`, 'u'));
 
   // The identity check still refuses a snapshot that is not the package the
@@ -442,19 +448,23 @@ http://second-app.mos.home {
     async execute(file, args, options = {}) {
       if (args[0] === 'image' && args[1] === 'inspect') throw new Error('No such image');
       commands.push({ args, cwd: options.cwd, file });
+      if (args[0] === 'ps') return { stdout: 'c1\nc2\n' };
+      if (args[0] === 'volume' && args[1] === 'ls') return { stdout: 'mos-app-second-app-data\nmos-app-second-app-cache\n' };
+      return { stdout: '' };
     },
   });
 
-  const result = await adapter.removeAppService({ packageId: 'second-app', volumes: ['data', 'cache'] });
+  const result = await adapter.removeAppService({ packageId: 'second-app' });
 
   assert.deepEqual(result.steps, ['stopped', 'volumes-removed', 'route-removed', 'caddy-reloaded']);
   assert.deepEqual(commands.map((command) => [command.file, command.args.slice(0, 3)]), [
-    ['docker', ['rm', '-f', 'mos-app-second-app']],
+    ['docker', ['ps', '-aq', '--filter']],
+    ['docker', ['stop', 'c1', 'c2']],
+    ['docker', ['rm', '-f', 'c1']],
     ['docker', ['network', 'inspect', '--format']],
     ['docker', ['network', 'rm', 'mos-app-second-app']],
-    ['docker', ['volume', 'inspect', 'mos-app-second-app-data']],
+    ['docker', ['volume', 'ls', '-q']],
     ['docker', ['volume', 'rm', 'mos-app-second-app-data']],
-    ['docker', ['volume', 'inspect', 'mos-app-second-app-cache']],
     ['docker', ['volume', 'rm', 'mos-app-second-app-cache']],
     ['caddy', ['validate', '--adapter', 'caddyfile']],
     ['/usr/bin/systemctl', ['reload', 'caddy.service']],
@@ -465,7 +475,50 @@ http://second-app.mos.home {
   assert.doesNotMatch(routes, /second-app/u);
 });
 
-test('system adapter stops runtime without removing app routes or volumes', async () => {
+test('an uninstall finishes when the drive record cannot be read, leaving its claims as they were', async () => {
+  const root = await tempDir();
+  const routesPath = path.join(root, 'routes.caddy');
+  await fsp.writeFile(routesPath, '# mos-app-route:start notes\nhttp://notes.mos.home {\n  reverse_proxy http://127.0.0.1:18103\n}\n# mos-app-route:end notes\n');
+  const adapter = new SystemAppAdapter({
+    caddyBinary: 'caddy',
+    dockerBinary: 'docker',
+    routesPath,
+    async execute(file, args) { return { stdout: args[0] === 'volume' && args[1] === 'ls' ? 'mos-app-notes-data\n' : '' }; },
+    storage: { release: () => { throw Object.assign(new Error('storage.json is version 9; this MOS reads version 2.'), { code: 'STORAGE_RECORD_UNREADABLE' }); } },
+  });
+
+  const result = await adapter.removeAppService({ packageId: 'notes' });
+
+  assert.deepEqual(result.steps, ['stopped', 'volumes-removed', 'route-removed', 'caddy-reloaded']);
+});
+
+test('an uninstall removes the volumes its snapshot names, made before volumes carried labels', async () => {
+  const root = await tempDir();
+  const instanceId = '12345678-1234-4123-8123-123456789abd';
+  await fsp.mkdir(path.join(root, 'packages', instanceId, 'installed'), { recursive: true });
+  await fsp.writeFile(path.join(root, 'packages', instanceId, 'installed', 'manifest.json'), JSON.stringify({ id: 'notes', resources: { services: { db: { volumes: ['db-data:/var/lib/db'] }, web: { volumes: ['uploads:/uploads'] } } } }));
+  const removed = [];
+  const adapter = new SystemAppAdapter({
+    appPackageRoot: path.join(root, 'packages'),
+    caddyBinary: 'caddy',
+    dockerBinary: 'docker',
+    routesPath: path.join(root, 'routes.caddy'),
+    async execute(file, args) {
+      if (args[0] === 'volume' && args[1] === 'inspect') {
+        if (args.at(-1) === 'mos-app-notes-uploads') throw new Error('No such volume');
+        return { stdout: 'null' };
+      }
+      if (args[0] === 'volume' && args[1] === 'rm') removed.push(args[2]);
+      return { stdout: '' };
+    },
+  });
+
+  await adapter.removeAppService({ instanceId, packageId: 'notes' });
+
+  assert.deepEqual(removed, ['mos-app-notes-db-data']);
+});
+
+test('system adapter stops runtime without removing app routes, volumes or network', async () => {
   const root = await tempDir();
   const routesPath = path.join(root, 'routes.caddy');
   const commands = [];
@@ -481,17 +534,17 @@ http://second-app.mos.home {
     routesPath,
     async execute(file, args) {
       commands.push({ args, file });
+      return { stdout: args[0] === 'ps' ? 'c1\nc2\n' : '' };
     },
   });
 
-  const result = await adapter.stopAppService({ packageId: 'second-app', serviceIds: ['web'] });
+  const result = await adapter.stopAppService({ packageId: 'second-app' });
 
   assert.deepEqual(result.steps, ['stopped']);
   assert.deepEqual(commands.map((command) => command.args), [
-    ['rm', '-f', 'mos-app-second-app'],
-    ['rm', '-f', 'mos-app-second-app-web'],
-    ['network', 'inspect', '--format', '{{range .Containers}}{{.Name}} {{end}}', 'mos-app-second-app'],
-    ['network', 'rm', 'mos-app-second-app'],
+    ['ps', '-aq', '--filter', 'label=mos.package=second-app'],
+    ['stop', 'c1', 'c2'],
+    ['rm', '-f', 'c1', 'c2'],
   ]);
   assert.equal(commands.some((command) => command.args.includes('volume') || command.args.includes('rmi')), false);
   assert.match(await fsp.readFile(routesPath, 'utf8'), /mos-app-route:start second-app/u);
@@ -547,6 +600,7 @@ test('system adapter runs multi-service packages on a private package network', 
       {
         dockerfile: 'Dockerfile',
         environment: { SEAFILE_SERVER_HOSTNAME: 'seafile.mos.home' },
+        hostAliases: ['home.mos.home', 'office.mos.home'],
         id: 'seafile',
         imageTag: 'mos-app-seafile-seafile:0.1.0',
         internalPort: 80,
@@ -558,12 +612,55 @@ test('system adapter runs multi-service packages on a private package network', 
   });
 
   const dockerRuns = commands.filter((command) => command.file === 'docker' && command.args[0] === 'run');
-  assert.equal(commands.some((command) => command.file === 'docker' && command.args.join(' ') === 'network create mos-app-seafile'), true);
+  assert.equal(commands.some((command) => command.file === 'docker' && command.args[1] === 'create' && command.args.at(-1) === 'mos-app-seafile'), true);
+  assert.equal(commands.some((command) => command.args[0] === 'network' && command.args[1] === 'rm'), false);
   assert.equal(dockerRuns.length, 2);
   assert.ok(dockerRuns[0].args.includes('--network-alias'));
   assert.equal(dockerRuns[0].args.includes('--publish'), false);
   assert.ok(dockerRuns[1].args.includes('127.0.0.1:18123:80'));
   assert.ok(dockerRuns[1].args.includes('mos-app-seafile-data:/shared'));
+  assert.equal(dockerRuns[0].args.includes('--add-host'), false);
+  const added = dockerRuns[1].args.flatMap((arg, index) => (arg === '--add-host' ? [dockerRuns[1].args[index + 1]] : []));
+  assert.deepEqual(added, ['home.mos.home:host-gateway', 'office.mos.home:host-gateway']);
+});
+
+test('a service that cannot start takes down the services the same start already ran', async () => {
+  const root = await tempDir();
+  const appPackageRoot = path.join(root, 'packages');
+  const instanceId = '12345678-1234-4123-8123-123456789abc';
+  const packageDir = path.join(appPackageRoot, instanceId, 'installed');
+  const commands = [];
+  await fsp.mkdir(packageDir, { recursive: true });
+  await fsp.writeFile(path.join(packageDir, 'manifest.json'), `${JSON.stringify({ id: 'pair', packageFiles: [] })}\n`);
+  await fsp.writeFile(path.join(packageDir, 'Dockerfile'), 'FROM scratch\n');
+  const adapter = new SystemAppAdapter({
+    appPackageRoot,
+    dockerBinary: 'docker',
+    routesPath: path.join(root, 'routes.caddy'),
+    async execute(file, args) {
+      if (args[0] === 'image' && args[1] === 'inspect') throw new Error('No such image');
+      commands.push(args);
+      if (args[0] === 'run' && args.includes('mos-app-pair-web:0.1.0')) throw Object.assign(new Error('port is already allocated'), { code: 125 });
+    },
+  });
+  const service = (id, extra) => ({ dockerfile: 'Dockerfile', environment: {}, id, imageTag: `mos-app-pair-${id}:0.1.0`, internalPort: 80, public: false, volumes: [], ...extra });
+
+  await assert.rejects(adapter.applyAppServices({
+    caddyRoutes: '',
+    healthHost: 'web',
+    healthTarget: 'http://127.0.0.1:18123/',
+    instanceId,
+    packageDigest: digestAppPackage(packageDir),
+    packageId: 'pair',
+    packageVersion: '0.1.0',
+    sourceRevision: '0123456789abcdef0123456789abcdef01234567',
+    services: [service('db'), service('web', { loopbackPort: 18123, public: true })],
+  }), (error) => error.code === 'APP_RUN_FAILED');
+
+  const lastRun = commands.findLastIndex((args) => args[0] === 'run');
+  const removedAfter = commands.slice(lastRun + 1).filter((args) => args[0] === 'rm');
+  assert.equal(removedAfter.length, 1);
+  assert.equal(removedAfter[0].length, 4);
 });
 
 test('system adapter builds an identity-bound update candidate without touching runtime state', async () => {
@@ -623,6 +720,41 @@ test('a missing base image is downloaded before the build and outside its time l
   assert.ok(pull.timeoutMs > build.timeoutMs);
   assert.ok(build.args.includes('mos.package=example-tool'));
   assert.deepEqual(activities, ['downloading vendor/app@sha256:aaa for service "web"', 'docker build for service "web"']);
+});
+
+test('a base image download the registry refuses is tried again, but one that ran out its clock is not', async () => {
+  const root = await tempDir();
+  await fsp.writeFile(path.join(root, 'Dockerfile'), 'FROM vendor/app@sha256:aaa\n');
+  const adapterFailing = (failures) => {
+    const pulls = [];
+    const pauses = [];
+    const adapter = new SystemAppAdapter({
+      dockerBinary: 'docker',
+      async execute(file, args) {
+        if (args[0] === 'image') throw new Error('No such image');
+        if (args[0] !== 'pull') return;
+        pulls.push(args[1]);
+        if (failures.length) throw failures.shift();
+      },
+      async pause(ms) { pauses.push(ms); },
+    });
+    return { adapter, pauses, pulls };
+  };
+  const build = (adapter) => adapter.buildServiceImage({ dockerfile: 'Dockerfile', id: 'web', imageTag: 'app:test' }, { cwd: root, labels: {} }, () => {});
+  const busy = () => new CommandFailure('COMMAND_FAILED', { exitCode: 1, output: 'Error response from daemon: 503 The server is busy' });
+
+  const recovers = adapterFailing([busy(), busy()]);
+  assert.equal(await build(recovers.adapter), true);
+  assert.equal(recovers.pulls.length, 3);
+  assert.deepEqual(recovers.pauses, [1_000, 3_000]);
+
+  const stays = adapterFailing([busy(), busy(), busy()]);
+  await assert.rejects(build(stays.adapter), /COMMAND_FAILED/u);
+  assert.equal(stays.pulls.length, 3);
+
+  const slow = adapterFailing([new CommandFailure('COMMAND_TIMEOUT', { timeoutMs: 1 })]);
+  await assert.rejects(build(slow.adapter), /COMMAND_TIMEOUT/u);
+  assert.equal(slow.pulls.length, 1);
 });
 
 test('an image already built under its tag is reused, not built again', async () => {
@@ -910,7 +1042,10 @@ http://example-tool.mos.home {
     caddyBinary: 'caddy',
     dockerBinary: 'docker',
     routesPath,
-    async execute(file, args) { commands.push({ args, file }); },
+    async execute(file, args) {
+      commands.push({ args, file });
+      return { stdout: '' };
+    },
   });
   return { adapter, commands, installedDigest, instanceRoot };
 }
@@ -921,7 +1056,7 @@ test('an uninstall reclaims its app images and the snapshot directory that outli
   const revision = 'e'.repeat(40);
   const { adapter, commands, installedDigest, instanceRoot } = await uninstallableInstance(root, { instanceId });
 
-  const result = await adapter.removeAppService({ installedSourceRevision: revision, instanceId, packageId: 'example-tool', serviceIds: ['app', 'db'], volumes: ['data'] });
+  const result = await adapter.removeAppService({ installedSourceRevision: revision, instanceId, packageId: 'example-tool' });
 
   assert.equal(result.imagesReclaimed, 2);
   assert.deepEqual(removedImages(commands), [imageFor('app', installedDigest, revision), imageFor('db', installedDigest, revision)]);
@@ -938,7 +1073,7 @@ test('an uninstall reclaims the generation its app kept for rollback', async () 
   const retained = `mos-app-example-tool-app:0.9.0-pkg-${'a'.repeat(12)}-src-${'b'.repeat(12)}`;
   const { adapter, commands, installedDigest } = await uninstallableInstance(root, { instanceId, previousImageTags: [retained] });
 
-  const result = await adapter.removeAppService({ installedSourceRevision: revision, instanceId, packageId: 'example-tool', serviceIds: ['app', 'db'] });
+  const result = await adapter.removeAppService({ installedSourceRevision: revision, instanceId, packageId: 'example-tool' });
 
   // Nothing is rolling back to a package that is being uninstalled.
   assert.equal(result.imagesReclaimed, 3);
@@ -951,7 +1086,7 @@ test('an uninstall never reclaims images for a package its snapshot is not', asy
   const retained = `mos-app-other-app-app:0.9.0-pkg-${'a'.repeat(12)}-src-${'b'.repeat(12)}`;
   const { adapter, commands, instanceRoot } = await uninstallableInstance(root, { instanceId, previousImageTags: [retained] });
 
-  const result = await adapter.removeAppService({ installedSourceRevision: 'e'.repeat(40), instanceId, packageId: 'other-app', serviceIds: ['app'] });
+  const result = await adapter.removeAppService({ installedSourceRevision: 'e'.repeat(40), instanceId, packageId: 'other-app' });
 
   // The snapshot holds example-tool, so nothing here can name an image of the
   // app the caller claims to be uninstalling except the tags it recorded itself.
@@ -960,15 +1095,39 @@ test('an uninstall never reclaims images for a package its snapshot is not', asy
   assert.equal(fs.existsSync(instanceRoot), false);
 });
 
+test('after a restore, the images and networks of apps the restored state does not hold are reclaimed', async () => {
+  const root = await tempDir();
+  const instanceId = '12345678-1234-4123-8123-123456789abc';
+  const revision = 'e'.repeat(40);
+  const retained = `mos-app-example-tool-app:0.9.0-pkg-${'a'.repeat(12)}-src-${'b'.repeat(12)}`;
+  const { adapter, commands, installedDigest } = await uninstallableInstance(root, { instanceId, previousImageTags: [retained] });
+  const removedApp = `mos-app-immich-server:2.0.0-pkg-${'1'.repeat(12)}-src-${'2'.repeat(12)}`;
+  adapter.execute = async (file, args) => {
+    commands.push({ args, file });
+    if (args[0] === 'image' && args[1] === 'ls') {
+      return { stdout: [imageFor('app', installedDigest, revision), imageFor('db', installedDigest, revision), retained, removedApp, 'postgres:16', 'mos-suite-manager:latest'].join('\n') };
+    }
+    if (args[0] === 'network' && args[1] === 'ls') return { stdout: 'mos-app-example-tool\nmos-app-immich\nmos-app-\n' };
+    return { stdout: '' };
+  };
+
+  const result = await adapter.reclaimOrphanedRuntime([{ installedSourceRevision: revision, instanceId, packageId: 'example-tool' }]);
+
+  assert.deepEqual(removedImages(commands), [removedApp]);
+  assert.deepEqual(commands.filter(({ args }) => args[0] === 'network' && args[1] === 'rm').map(({ args }) => args[2]), ['mos-app-immich']);
+  assert.deepEqual(result, { imagesReclaimed: 1, networksRemoved: 1 });
+});
+
 test('an uninstall survives an image docker will not remove', async () => {
   const root = await tempDir();
   const instanceId = '12345678-1234-4123-8123-123456789abc';
   const { adapter, instanceRoot } = await uninstallableInstance(root, { instanceId });
   adapter.execute = async (file, args) => {
     if (args[0] === 'image' && args[1] === 'rm') throw new Error('image is being used by running container');
+    return { stdout: '' };
   };
 
-  const result = await adapter.removeAppService({ installedSourceRevision: 'e'.repeat(40), instanceId, packageId: 'example-tool', serviceIds: ['app'] });
+  const result = await adapter.removeAppService({ installedSourceRevision: 'e'.repeat(40), instanceId, packageId: 'example-tool' });
 
   assert.equal(result.imagesReclaimed, 0);
   assert.ok(result.steps.includes('stopped'));
@@ -990,6 +1149,32 @@ test('system adapter checks app health with a short refresh budget', async () =>
     options: { deadlineMs: HEALTH_REFRESH_TIMEOUT_MS, host: 'example-tool:3000' },
     url: 'http://127.0.0.1:18123/health',
   }]);
+});
+
+test('container states carry when each app last started its containers', async () => {
+  const adapter = new SystemAppAdapter({
+    dockerBinary: 'docker',
+    async executeCapture(file, args) {
+      if (args[0] === 'ps') return 'a1\nb2\nc3\n';
+      return [
+        'seafile running 2026-12-16T01:00:05.123456789Z',
+        'seafile running 2026-12-16T01:00:09.000000001Z',
+        'memos exited 2026-12-15T22:00:00.000000000Z',
+      ].join('\n');
+    },
+  });
+
+  assert.deepEqual(await adapter.containerStates(), {
+    startedAt: { memos: '2026-12-15T22:00:00.000000000Z', seafile: '2026-12-16T01:00:09.000000001Z' },
+    states: { memos: ['exited'], seafile: ['running', 'running'] },
+  });
+});
+
+test('container states of a server with no apps ask Docker once', async () => {
+  const calls = [];
+  const adapter = new SystemAppAdapter({ dockerBinary: 'docker', async executeCapture(file, args) { calls.push(args[0]); return ''; } });
+  assert.deepEqual(await adapter.containerStates(), { startedAt: {}, states: {} });
+  assert.deepEqual(calls, ['ps']);
 });
 
 function connectAdapter(attached) {
@@ -1022,7 +1207,7 @@ test('system adapter joins a plugin to the network the main app already holds', 
   // network when they started, and re-attaching a running app would drop the
   // network out from under it for as long as the reconnect takes.
   assert.deepEqual(commands.map((command) => command.args), [
-    ['network', 'create', 'mos-app-seafile'],
+    ['network', 'inspect', '--format', '{{.Name}}', 'mos-app-seafile'],
     ['network', 'inspect', '--format', '{{range .Containers}}{{.Name}} {{end}}', 'mos-app-seafile'],
     ['network', 'connect', '--alias', 'onlyoffice', 'mos-app-seafile', 'mos-app-onlyoffice'],
   ]);
@@ -1046,7 +1231,7 @@ test('system adapter joins a single-service plugin to the main app network', asy
 
   assert.deepEqual(result.steps, ['network-connected']);
   assert.deepEqual(commands.map((command) => command.args), [
-    ['network', 'create', 'mos-app-paperless-ngx'],
+    ['network', 'inspect', '--format', '{{.Name}}', 'mos-app-paperless-ngx'],
     ['network', 'inspect', '--format', '{{range .Containers}}{{.Name}} {{end}}', 'mos-app-paperless-ngx'],
     ['network', 'connect', '--alias', 'x-6b3c113c-epson2paperless', '--alias', 'epson2paperless', 'mos-app-paperless-ngx', 'mos-app-x-6b3c113c-epson2paperless'],
   ]);
@@ -1068,12 +1253,108 @@ test('system adapter attaches the main app when it is not on its own network yet
   });
 
   assert.deepEqual(commands.map((command) => command.args), [
-    ['network', 'create', 'mos-app-paperless-ngx'],
+    ['network', 'inspect', '--format', '{{.Name}}', 'mos-app-paperless-ngx'],
     ['network', 'inspect', '--format', '{{range .Containers}}{{.Name}} {{end}}', 'mos-app-paperless-ngx'],
     ['network', 'connect', '--alias', 'paperless-ngx', '--alias', 'paperless', 'mos-app-paperless-ngx', 'mos-app-paperless-ngx-paperless'],
     ['network', 'connect', '--alias', 'paperless-ngx', '--alias', 'broker', 'mos-app-paperless-ngx', 'mos-app-paperless-ngx-broker'],
     ['network', 'connect', '--alias', 'x-6b3c113c-epson2paperless', '--alias', 'epson2paperless', 'mos-app-paperless-ngx', 'mos-app-x-6b3c113c-epson2paperless'],
   ]);
+});
+
+function networkAdapter({ exists = false, interfaces = {}, refuse, routes = '' }) {
+  const creates = [];
+  const adapter = new SystemAppAdapter({
+    dockerBinary: 'docker',
+    networkInterfaces: () => interfaces,
+    readRoutes: () => routes,
+    async execute(file, args) {
+      creates.push(args);
+      const answer = refuse(args, creates.length);
+      if (answer) throw Object.assign(new Error('COMMAND_FAILED'), { output: answer });
+    },
+    async executeCapture() {
+      if (!exists) throw new Error('COMMAND_FAILED');
+      return 'mos-app-memos';
+    },
+  });
+  return { adapter, creates };
+}
+
+test('an app network moves past a subnet another network already holds', async () => {
+  const { adapter, creates } = networkAdapter({ refuse: (_, attempt) => (attempt === 1 ? 'Error response from daemon: Pool overlaps with other one on this address space' : '') });
+
+  await adapter.ensurePackageNetwork('mos-app-memos');
+
+  assert.equal(creates.length, 2);
+  assert.notEqual(creates[0][3], creates[1][3]);
+  assert.match(creates[1][3], /^172\.16\.\d+\.0\/24$/u);
+});
+
+test('an app network Docker cannot create fails the install with Docker\'s reason', async () => {
+  const { adapter, creates } = networkAdapter({ refuse: () => 'Cannot connect to the Docker daemon at unix:///var/run/docker.sock' });
+
+  await assert.rejects(() => adapter.ensurePackageNetwork('mos-app-memos'), (error) => /Cannot connect/u.test(error.output));
+  assert.equal(creates.length, 1);
+});
+
+test('an existing app network is kept as it is', async () => {
+  const { adapter, creates } = networkAdapter({ exists: true, refuse: () => '' });
+
+  await adapter.ensurePackageNetwork('mos-app-memos');
+
+  assert.deepEqual(creates, []);
+});
+
+const ROUTE_HEADER = 'Iface\tDestination\tGateway \tFlags\tRefCnt\tUse\tMetric\tMask\t\tMTU\tWindow\tIRTT';
+
+test('the route table is read from the kernel\'s little-endian hex, without routes wider than /8', () => {
+  const ranges = parseRouteTable([
+    ROUTE_HEADER,
+    'eth0\t00000000\t011EA8C0\t0003\t0\t0\t100\t00000000\t0\t0\t0',
+    'tun0\t00000000\t0100080A\t0003\t0\t0\t0\t00000080\t0\t0\t0',
+    'eth0\t001EA8C0\t00000000\t0001\t0\t0\t100\t00FFFFFF\t0\t0\t0',
+    'eth0\t0014A8C0\t011EA8C0\t0003\t0\t0\t0\t00FFFFFF\t0\t0\t0',
+    'eth0\t0000000A\t011EA8C0\t0003\t0\t0\t0\t000000FF\t0\t0\t0',
+  ].join('\n'));
+
+  const toCidr = ({ end, start }) => `${[24, 16, 8, 0].map((shift) => Math.floor(start / 2 ** shift) % 256).join('.')}/${32 - Math.log2(end - start + 1)}`;
+  assert.deepEqual(ranges.map(toCidr), ['192.168.30.0/24', '192.168.20.0/24', '10.0.0.0/8']);
+});
+
+test('app networks are offered from 172.16/12 first, then 192.168/16, then 10/8', () => {
+  const offered = [];
+  for (const subnet of packageSubnets()) offered.push(subnet);
+
+  assert.equal(offered.length, 4096 + 256 + 65536);
+  assert.deepEqual(offered.slice(0, 2), ['172.16.0.0/24', '172.16.1.0/24']);
+  assert.equal(offered[4095], '172.31.255.0/24');
+  assert.equal(offered[4096], '192.168.0.0/24');
+  assert.equal(offered[4096 + 256], '10.0.0.0/24');
+  assert.equal(offered.at(-1), '10.255.255.0/24');
+});
+
+test('an app network skips the ranges of the server\'s interfaces and of the networks it routes to', async () => {
+  const { adapter, creates } = networkAdapter({
+    interfaces: { eth0: [{ address: '172.16.0.10', cidr: '172.16.0.10/23', family: 'IPv4', internal: false }] },
+    refuse: () => '',
+    routes: [ROUTE_HEADER, 'eth0\t000210AC\t010010AC\t0003\t0\t0\t0\t00FFFFFF\t0\t0\t0'].join('\n'),
+  });
+
+  await adapter.ensurePackageNetwork('mos-app-memos');
+
+  assert.deepEqual(creates.map((args) => args[3]), ['172.16.3.0/24']);
+});
+
+test('an app network moves on to 192.168/16 when the server\'s network covers all of 172.16/12', async () => {
+  const { adapter, creates } = networkAdapter({
+    interfaces: { eth0: [{ address: '172.20.0.5', cidr: '172.20.0.5/12', family: 'IPv4', internal: false }] },
+    refuse: () => '',
+    routes: [ROUTE_HEADER, 'eth0\t0000A8C0\t010010AC\t0003\t0\t0\t0\t00FFFFFF\t0\t0\t0'].join('\n'),
+  });
+
+  await adapter.ensurePackageNetwork('mos-app-memos');
+
+  assert.deepEqual(creates.map((args) => args[3]), ['192.168.1.0/24']);
 });
 
 // Ownership from birth: volumes are created explicitly with MOS labels before
@@ -1207,12 +1488,13 @@ async function realRunnerAdapter(root, { env = {}, waitForReady } = {}) {
   return { adapter, request };
 }
 
-test('a failed docker run reports the command output, bounded, and never the command line', async () => {
+test('a docker run that finds its port taken names the port, and reports the output bounded and never the command line', async () => {
   const { adapter, request } = await realRunnerAdapter(await tempDir());
 
   const error = await adapter.applyAppService(request).then(() => null, (failure) => failure);
 
-  assert.equal(error.code, 'APP_RUN_FAILED');
+  assert.equal(error.code, 'APP_PORT_TAKEN');
+  assert.equal(error.port, 18123);
   assert.equal(error.details[0], 'docker run for service "example-tool" exited with code 125.');
   const report = error.details.join('\n');
   assert.match(report, /port is already allocated/u);
@@ -1305,7 +1587,7 @@ test('an app address is waited for until it opens through Caddy', async () => {
 });
 
 test('an address still without a certificate after five minutes is reported waiting, not failed', async () => {
-  const { adapter } = addressAdapter([{ ok: false, probe: 'EPROTO: ssl/tls alert handshake failure' }]);
+  const { adapter } = addressAdapter([{ awaiting: 'certificate', ok: false, probe: 'EPROTO: ssl/tls alert handshake failure' }]);
   assert.deepEqual(await adapter.waitForAppAddress({ publicUrl: 'https://paperless.example.org/' }), {
     awaiting: 'certificate',
     lastProbe: 'EPROTO: ssl/tls alert handshake failure',
@@ -1315,6 +1597,63 @@ test('an address still without a certificate after five minutes is reported wait
 
   const unanswered = addressAdapter([{ ok: false, probe: 'HTTP 502' }]);
   assert.equal((await unanswered.adapter.waitForAppAddress({ publicUrl: 'https://paperless.example.org/' })).awaiting, 'answer');
+});
+
+test('an app that names its page is waited for until that page loads, not until its address answers', async () => {
+  let clock = 0;
+  const pages = [{ ok: false, probe: 'HTTP 502 from /accounts/login/' }, { ok: true }];
+  const adapter = new SystemAppAdapter({
+    now: () => clock,
+    pause: async (ms) => { clock += ms; },
+    probeAddress: async () => assert.fail('the address alone is not the check'),
+    probePage: async (page) => { assert.equal(page, 'https://seafile.example.org/accounts/login/'); return pages.shift(); },
+  });
+
+  assert.deepEqual(await adapter.waitForAppAddress({ page: 'https://seafile.example.org/accounts/login/', publicUrl: 'https://seafile.example.org/' }), { seconds: 2, status: 'ready' });
+});
+
+test('a page loads on a 2xx reached through redirects on its own host, and nothing else', async () => {
+  const site = (answers) => async (url) => answers[url.href] || assert.fail(`unexpected ${url.href}`);
+  const page = 'https://budget.example.org/';
+
+  assert.deepEqual(await probePage(page, site({ [page]: { location: '/login', status: 302 }, 'https://budget.example.org/login': { status: 200 } })), { ok: true });
+  assert.deepEqual(await probePage(page, site({ [page]: { status: 401 } })), { ok: false, probe: 'HTTP 401 from /' });
+  assert.deepEqual(await probePage(page, site({ [page]: { status: 502 } })), { ok: false, probe: 'HTTP 502 from /' });
+  assert.deepEqual(await probePage(page, site({ [page]: { location: 'https://id.example.org/login', status: 302 } })), { ok: false, probe: 'HTTP 302 to id.example.org' });
+  assert.deepEqual(await probePage(page, site({ [page]: { location: '/', status: 302 } })), { ok: false, probe: 'more than 5 redirects from /' });
+  assert.deepEqual(await probePage(page, site({ [page]: { probe: 'ECONNREFUSED' } })), { ok: false, probe: 'ECONNREFUSED' });
+  assert.deepEqual(await probePage(page, site({ [page]: { awaiting: 'certificate', probe: 'ERR_SSL_TLSV1_ALERT_INTERNAL_ERROR' } })), { awaiting: 'certificate', ok: false, probe: 'ERR_SSL_TLSV1_ALERT_INTERNAL_ERROR' });
+});
+
+test('a refused handshake or certificate is told apart from no answer at all', () => {
+  for (const code of ['ERR_SSL_TLSV1_ALERT_INTERNAL_ERROR', 'EPROTO', 'UNABLE_TO_VERIFY_LEAF_SIGNATURE', 'DEPTH_ZERO_SELF_SIGNED_CERT', 'ERR_TLS_CERT_ALTNAME_INVALID', 'CERT_HAS_EXPIRED']) {
+    assert.equal(isCertificateFailure(Object.assign(new Error('handshake'), { code })), true, code);
+  }
+  for (const code of ['ECONNREFUSED', 'ECONNRESET', 'ETIMEDOUT', undefined]) {
+    assert.equal(isCertificateFailure(Object.assign(new Error('TIMEOUT'), { code })), false, String(code));
+  }
+});
+
+test('a page refused for its certificate fails the health check as waiting for the certificate, not as unhealthy', async () => {
+  const adapter = new SystemAppAdapter({ probePage: async () => ({ awaiting: 'certificate', ok: false, probe: 'ERR_SSL_TLSV1_ALERT_INTERNAL_ERROR' }), waitForReady: async () => {} });
+  const failure = await adapter.checkAppHealth({ healthHost: 'seafile', healthTarget: 'http://127.0.0.1:18123/api2/ping/', page: 'https://seafile.example.org/accounts/login/' }).then(() => null, (error) => error);
+  assert.equal(failure.code, 'APP_CERTIFICATE_PENDING');
+});
+
+test('a health check with a page fails while the page does not load, though the health URL answers', async () => {
+  const pages = [{ ok: false, probe: 'HTTP 502 from /accounts/login/' }, { ok: true }];
+  const adapter = new SystemAppAdapter({ probePage: async () => pages.shift(), waitForReady: async () => {} });
+  const check = { healthHost: 'seafile', healthTarget: 'http://127.0.0.1:18123/api2/ping/', page: 'https://seafile.example.org/accounts/login/' };
+
+  const failure = await adapter.checkAppHealth(check).then(() => null, (error) => error);
+  assert.equal(failure.code, 'APP_HEALTH_FAILED');
+  assert.equal(failure.details[0], 'https://seafile.example.org/accounts/login/ did not load; the probe got: HTTP 502 from /accounts/login/.');
+  assert.deepEqual(await adapter.checkAppHealth(check), { status: 'healthy' });
+});
+
+test('a health check without a page never loads one', async () => {
+  const adapter = new SystemAppAdapter({ probePage: async () => assert.fail('no page was named'), waitForReady: async () => {} });
+  assert.deepEqual(await adapter.checkAppHealth({ healthHost: 'web:3000', healthTarget: 'http://127.0.0.1:18123/health' }), { status: 'healthy' });
 });
 
 test('a stale volume refuses the install under its own code instead of as a start failure', async () => {
@@ -1414,7 +1753,7 @@ test('the health probe asks for the app by the name its manifest gives it, not b
   assert.deepEqual(hosts, ['paperless:8000']);
 });
 
-async function folderApp(storage) {
+async function folderApp(storage, { volumeDir = '' } = {}) {
   const root = await tempDir();
   const appPackageRoot = path.join(root, 'packages');
   const instanceId = '12345678-1234-4123-8123-123456789abc';
@@ -1428,7 +1767,7 @@ async function folderApp(storage) {
     appsRoot: root,
     caddyBinary: 'caddy',
     dockerBinary: 'docker',
-    async execute(file, args) { commands.push({ args, file }); return { stdout: '' }; },
+    async execute(file, args) { commands.push({ args, file }); return { stdout: args.includes('{{.Mountpoint}}') ? volumeDir : '' }; },
     routesPath: path.join(root, 'routes.caddy'),
     storage,
     async waitForReady() {},
@@ -1460,8 +1799,8 @@ async function folderApp(storage) {
 test('folders on a drive reach the container as read-only binds that cannot create their source', async () => {
   const released = [];
   const storage = {
-    prepareFolders: async () => [{ drive: '1A2B-3C4D', source: '/media/mos-storage/1A2B-3C4D/MOS-files/apps/jellyfin/Movies', target: '/media/movies' }],
-    release: (packageId, keptDrives) => released.push([packageId, keptDrives]),
+    prepareFolders: async () => [{ access: 'read', drive: '1A2B-3C4D', source: '/media/mos-storage/1A2B-3C4D/MOS-files/apps/jellyfin/Movies', target: '/media/movies' }],
+    release: (...args) => released.push(args),
   };
   const { adapter, commands, runtime } = await folderApp(storage);
   await adapter.applyAppServices(runtime);
@@ -1470,7 +1809,29 @@ test('folders on a drive reach the container as read-only binds that cannot crea
   assert.ok(run.includes('type=bind,source=/media/mos-storage/1A2B-3C4D/MOS-files/apps/jellyfin/Movies,target=/media/movies,readonly'));
   assert.ok(run.includes('mos.storage-drive.1A2B-3C4D=true'));
   assert.ok(run.includes('mos-app-jellyfin-config:/config'));
-  assert.deepEqual(released, [['jellyfin', ['1A2B-3C4D']]]);
+  assert.deepEqual(released, [['jellyfin', ['1A2B-3C4D'], []]]);
+  assert.equal(run.includes('--user'), false, 'a reader keeps the user its image names');
+});
+
+test('a service that writes to its folder runs as the files identity, with its volumes handed to it before it starts', async () => {
+  const released = [];
+  const storage = {
+    prepareFolders: async () => [{ access: 'write', drive: '1A2B-3C4D', source: '/media/mos-storage/1A2B-3C4D/MOS-files/apps/jellyfin/Movies', target: '/media/movies' }],
+    release: (...args) => released.push(args),
+  };
+  const volumeDir = await tempDir();
+  const { adapter, commands, runtime } = await folderApp(storage, { volumeDir });
+  await adapter.applyAppServices(runtime);
+
+  assert.equal(commands.some((command) => command.args[0] === 'run'), false);
+  const create = commands.find((command) => command.args[0] === 'create').args;
+  assert.ok(create.includes('type=bind,source=/media/mos-storage/1A2B-3C4D/MOS-files/apps/jellyfin/Movies,target=/media/movies'));
+  assert.equal(create[create.indexOf('--user') + 1], '61000:61000');
+  assert.equal(create.includes('--group-add'), false);
+  assert.ok(create.includes('mos.storage-drive.1A2B-3C4D=write'));
+  const order = commands.map((command) => (command.file === 'chown' ? `chown ${command.args.join(' ')}` : command.args[0])).filter((step) => step === 'create' || step === 'start' || step.startsWith('chown'));
+  assert.deepEqual(order, ['create', `chown -R 61000:61000 ${volumeDir}`, 'start']);
+  assert.deepEqual(released, [['jellyfin', ['1A2B-3C4D'], ['1A2B-3C4D']]]);
 });
 
 test('an apply without the folders a rolled-back drive change added lets go of that drive', async () => {
@@ -1495,7 +1856,7 @@ test('a drive that cannot be opened fails the apply before the running app is to
 
 test('every drive that appears is opened, and only the containers reading a remembered one are restarted', async () => {
   const attached = [];
-  const storage = { attach: async (driveId) => { attached.push(driveId); }, isRemembered: (driveId) => driveId === '1A2B-3C4D' };
+  const storage = { attach: async (driveId) => { attached.push(driveId); return { readOnly: false }; }, isRemembered: (driveId) => driveId === '1A2B-3C4D' };
   const commands = [];
   const adapter = new SystemAppAdapter({
     dockerBinary: 'docker',
@@ -1504,7 +1865,7 @@ test('every drive that appears is opened, and only the containers reading a reme
   });
 
   assert.deepEqual(await adapter.reattachDrive('OTHER-DRIVE'), { attached: true, restarted: 0 });
-  assert.deepEqual(await adapter.reattachDrive('1A2B-3C4D'), { attached: true, restarted: 2 });
+  assert.deepEqual(await adapter.reattachDrive('1A2B-3C4D'), { attached: true, held: 0, restarted: 2 });
   assert.deepEqual(attached, ['OTHER-DRIVE', '1A2B-3C4D']);
   assert.deepEqual(commands, [
     ['docker', 'ps', '--all', '--quiet', '--filter', 'label=mos.storage-drive.1A2B-3C4D'],
@@ -1519,13 +1880,15 @@ test('a filesystem that is not a storage drive, like the system disk, is left al
   assert.deepEqual(await adapter.attachOnSight('8725-B90B'), { attached: false, restarted: 0 });
 });
 
-function driveAdapter(storage) {
+// c1 reads the drive and w1 writes to it.
+function driveAdapter(storage, { writers = [] } = {}) {
   const commands = [];
+  const containers = (args) => (String(args.at(-1)).endsWith('=write') ? writers : ['c1', ...writers]);
   const adapter = new SystemAppAdapter({
     dockerBinary: 'docker',
-    async execute(file, args) { commands.push([file, ...args]); return { stdout: args[0] === 'ps' ? 'c1\n' : '' }; },
+    async execute(file, args) { commands.push([file, ...args]); return { stdout: args[0] === 'ps' ? containers(args).join('\n') : '' }; },
     pausedPages: { sync: () => commands.push(['paused-pages']) },
-    storage: { attach: async () => {}, drives: async () => [], isRemembered: () => true, ...storage },
+    storage: { attach: async () => ({ readOnly: false }), drives: async () => [], isRemembered: () => true, sealIdleMountPoints: async () => {}, ...storage },
   });
   return {
     adapter,
@@ -1549,14 +1912,213 @@ test('an eject that cannot close the drive puts its apps back as they were', asy
   assert.match(logged()[0], /eject refused, apps put back: Something on the server is still using this drive\./u);
 });
 
-test('Check drive starts the stopped containers again whether or not the check repaired it', async () => {
-  const repaired = driveAdapter({ check: async () => {} });
-  assert.deepEqual(await repaired.adapter.checkDrive('1A2B-3C4D'), { restarted: 1 });
-  assert.deepEqual(repaired.commands(), ['stop c1', 'start c1']);
-  assert.match(repaired.logged()[0], /drive 1A2B-3C4D checked; open read-write again/u);
+test('after an update, a drive an older MOS opened with other owners is opened again with its apps, and a current one is left alone', async () => {
+  const opened = [];
+  const { adapter, commands } = driveAdapter({
+    attach: async (id) => { opened.push(id); return { readOnly: false }; },
+    drives: async () => [{ id: 'OLD-0001', mountPath: '/m/OLD-0001' }, { id: 'NEW-0001', mountPath: '/m/NEW-0001' }, { id: 'AWAY-0001', mountPath: null }],
+    outdatedMount: async (id) => id === 'OLD-0001',
+  });
+  await adapter.reopenOutdatedMounts();
+  assert.deepEqual(opened, ['OLD-0001']);
+  assert.deepEqual(commands(), ['restart c1']);
+});
 
-  const refused = driveAdapter({ check: async () => { throw new StorageError('The quick check could not repair this drive.'); } });
-  await assert.rejects(refused.adapter.checkDrive('1A2B-3C4D'), /could not repair/u);
-  assert.deepEqual(refused.commands(), ['stop c1', 'start c1']);
-  assert.match(refused.logged()[0], /check did not help: The quick check could not repair this drive\./u);
+test('a share whose NAS refused its password has its apps stopped before it closes, and is not opened again with the old one', async () => {
+  const order = [];
+  const { adapter, commands, logged } = driveAdapter({
+    closeRefusedShare: async (id, detail) => { order.push(`${commands().join('|')} close ${id} ${detail}`); },
+    sharesRefusingSignIn: async () => [{ detail: 'mount error(13)', id: 'share-0123456789ab' }],
+    sharesWaiting: async () => [],
+  });
+  await adapter.closeSharesRefusingSignIn();
+  assert.deepEqual(order, ['stop c1 close share-0123456789ab mount error(13)']);
+  assert.match(logged()[0], /share-0123456789ab: the NAS refused its saved password; closed it and stopped 1 container\(s\)/u);
+});
+
+test('a drive opened again stops its apps before its old mount closes, and starts them on the new one', async () => {
+  const order = [];
+  const { adapter, commands } = driveAdapter({
+    attach: async () => { order.push(commands().join('|')); return { readOnly: false }; },
+    replacesMount: async () => true,
+  });
+  assert.deepEqual(await adapter.reattachDrive('1A2B-3C4D'), { attached: true, held: 0, restarted: 1 });
+  assert.deepEqual(order, ['stop c1']);
+  assert.deepEqual(commands(), ['stop c1', 'start c1']);
+});
+
+test('a drive that cannot be opened again starts its apps only while their old mount is still there', async () => {
+  const refuse = async () => { throw new StorageError('Something on the server is still using this drive.'); };
+  const kept = driveAdapter({ attach: refuse, isOpen: async () => true, replacesMount: async () => true });
+  await assert.rejects(kept.adapter.reattachDrive('1A2B-3C4D'), /still using this drive/u);
+  assert.deepEqual(kept.commands(), ['stop c1', 'start c1']);
+  const gone = driveAdapter({ attach: refuse, isOpen: async () => false, replacesMount: async () => true });
+  await assert.rejects(gone.adapter.reattachDrive('1A2B-3C4D'), /still using this drive/u);
+  assert.deepEqual(gone.commands(), ['stop c1'], 'started on the bare folder, the app would write to the system disk');
+});
+
+test('an apply waits until the drives an older MOS opened are opened again', async () => {
+  const { adapter } = driveAdapter({});
+  let release;
+  adapter.reopening = new Promise((resolve) => { release = resolve; });
+  let applied = false;
+  const apply = adapter.applyAppServices({ instanceId: 'missing', packageId: 'jellyfin', services: [] }).catch(() => {}).then(() => { applied = true; });
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(applied, false);
+  release();
+  await apply;
+  assert.equal(applied, true);
+});
+
+test('a drive that opens read-only keeps the apps writing to it stopped until it opens read-write', async () => {
+  const readOnly = driveAdapter({ attach: async () => ({ readOnly: true }) }, { writers: ['w1'] });
+  assert.deepEqual(await readOnly.adapter.reattachDrive('1A2B-3C4D'), { attached: true, held: 1, restarted: 1 });
+  assert.deepEqual(readOnly.commands(), ['stop w1', 'restart c1']);
+});
+
+test('a drive that turns read-only while open stops its writers, and starts them once it can be written again', async () => {
+  let state = 'read-only';
+  const { adapter, commands, logged } = driveAdapter({ drives: async () => [{ id: '1A2B-3C4D', state }] }, { writers: ['w1'] });
+
+  await adapter.holdReadOnlyWriters();
+  state = 'ready';
+  await adapter.holdReadOnlyWriters();
+  await adapter.holdReadOnlyWriters();
+
+  assert.deepEqual(commands(), ['stop w1', 'start w1']);
+  assert.match(logged()[0], /turned read-only; stopped 1 container\(s\) that save to it/u);
+  assert.match(logged().at(-1), /can be written again; started 1 container\(s\)/u);
+});
+
+test('writers held for a read-only drive stay stopped when the drive goes away instead', async () => {
+  let state = 'read-only';
+  const { adapter, commands } = driveAdapter({ drives: async () => [{ id: '1A2B-3C4D', state }] }, { writers: ['w1'] });
+
+  await adapter.holdReadOnlyWriters();
+  state = 'away';
+  await adapter.holdReadOnlyWriters();
+
+  assert.deepEqual(commands(), ['stop w1']);
+});
+
+test('containers carry no platform-revision label when the agent could not learn its revision', () => {
+  assert.deepEqual(new SystemAppAdapter({ platformRevision: null }).platformRevisionLabelArgs(), []);
+  assert.deepEqual(new SystemAppAdapter({ platformRevision: 'a'.repeat(40) }).platformRevisionLabelArgs(), ['--label', `mos.platform-revision=${'a'.repeat(40)}`]);
+});
+
+test('a health wait stopped by its signal ends as cancelled at the next retry, having reported each probe', async () => {
+  const probes = [];
+  const controller = new AbortController();
+  controller.abort();
+
+  const error = await waitForHttp('http://127.0.0.1:9/', { host: 'example-tool:3000', onProbe: (probe) => probes.push(probe), signal: controller.signal }).then(() => null, (failure) => failure);
+
+  assert.equal(error.message, 'APP_CANCELLED');
+  assert.deepEqual(probes, ['ECONNREFUSED']);
+});
+
+// A start that builds behind `buildGate` and then waits for health until stopped, recording docker commands.
+async function stoppableStart() {
+  const root = await tempDir();
+  const appPackageRoot = path.join(root, 'packages');
+  const instanceId = '12345678-1234-4123-8123-123456789abc';
+  const packageDir = path.join(appPackageRoot, instanceId, 'installed');
+  await fsp.mkdir(packageDir, { recursive: true });
+  await fsp.writeFile(path.join(packageDir, 'manifest.json'), `${JSON.stringify({ id: 'example-tool', packageFiles: [] })}\n`);
+  await fsp.writeFile(path.join(packageDir, 'Dockerfile'), 'FROM scratch\n');
+  const commands = [];
+  let openBuild;
+  const buildGate = new Promise((resolve) => { openBuild = resolve; });
+  let waiting;
+  const healthReached = new Promise((resolve) => { waiting = resolve; });
+  const adapter = new SystemAppAdapter({
+    appPackageRoot,
+    dockerBinary: 'docker',
+    routesPath: path.join(root, 'routes.caddy'),
+    async execute(_file, args) {
+      if (args[0] === 'image' && args[1] === 'inspect') throw new Error('No such image');
+      commands.push(args.slice(0, 2).join(' '));
+      if (args[0] === 'build') await buildGate;
+    },
+    waitForReady(_url, { onProbe, signal }) {
+      onProbe('HTTP 503');
+      waiting();
+      return new Promise((_resolve, reject) => {
+        signal.addEventListener('abort', () => reject(Object.assign(new Error('APP_CANCELLED'), { lastProbe: 'HTTP 503', waitedMs: 125_000 })));
+      });
+    },
+  });
+  const request = {
+    caddyRoutes: 'http://example-tool.mos.home {\n  reverse_proxy http://127.0.0.1:18123\n}\n',
+    dockerfile: 'Dockerfile',
+    healthHost: 'example-tool:3000',
+    healthTarget: 'http://127.0.0.1:18123/health',
+    imageTag: 'mos-app-example-tool:0.1.0',
+    instanceId,
+    internalPort: 3000,
+    loopbackPort: 18123,
+    packageDigest: digestAppPackage(packageDir),
+    packageId: 'example-tool',
+    packageVersion: '0.1.0',
+    sourceRevision: '0123456789abcdef0123456789abcdef01234567',
+    volumes: ['configs:/configs'],
+  };
+  return { adapter, commands, healthReached, openBuild, request };
+}
+
+test('a start says what it is doing, refuses a second start, and can be stopped only while it waits for the app', async () => {
+  const { adapter, commands, healthReached, openBuild, request } = await stoppableStart();
+  await assert.rejects(() => adapter.cancelStart('example-tool'), (error) => error.code === 'APP_NOT_STARTING' && error.statusCode === 409);
+
+  const started = adapter.applyAppService(request).then(() => null, (failure) => failure);
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(adapter.startsInProgress()['example-tool'].phase, 'build');
+  await assert.rejects(() => adapter.cancelStart('example-tool'), (error) => error.code === 'APP_START_NOT_CANCELLABLE');
+  await assert.rejects(() => adapter.applyAppService(request), (error) => error.code === 'APP_OPERATION_IN_PROGRESS' && error.statusCode === 409);
+
+  openBuild();
+  await healthReached;
+  assert.deepEqual(adapter.startsInProgress(), { 'example-tool': { budgetSeconds: HEALTH_TIMEOUT_MS / 1000, cancellable: true, lastProbe: 'HTTP 503', phase: 'health', seconds: 0 } });
+
+  const ranBeforeStop = commands.length;
+  assert.deepEqual(await adapter.cancelStart('example-tool'), { status: 'cancelled' });
+  const error = await started;
+  assert.equal(error.code, 'APP_START_CANCELLED');
+  assert.deepEqual(error.details, ['Stopped after 2 minutes 5 seconds of waiting; the last probe got: HTTP 503.']);
+  assert.deepEqual(commands.slice(ranBeforeStop), ['stop mos-app-example-tool', 'rm -f'], 'its containers are stopped and removed, its volumes kept');
+  assert.deepEqual(adapter.startsInProgress(), {});
+});
+
+test('uninstalling during a build stops the start before it creates any container', async () => {
+  const { adapter, commands, openBuild, request } = await stoppableStart();
+  const started = adapter.applyAppService(request).then(() => null, (failure) => failure);
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(adapter.startsInProgress()['example-tool'].phase, 'build');
+
+  const removed = adapter.removeAppService({ instanceId: request.instanceId, packageId: 'example-tool' }).catch(() => null);
+  openBuild();
+  const error = await started;
+  await removed;
+
+  assert.match(error.details.join(' '), /being uninstalled/u);
+  assert.equal(commands.filter((command) => command.startsWith('run ') || command.startsWith('network create')).length, 0);
+  assert.deepEqual(adapter.startsInProgress(), {});
+});
+
+test('an app is named by its installed snapshot, an external one when a single snapshot fits its id', async () => {
+  const appPackageRoot = await tempDir();
+  const install = async (instanceId, manifest) => {
+    await fsp.mkdir(path.join(appPackageRoot, instanceId, 'installed'), { recursive: true });
+    await fsp.writeFile(path.join(appPackageRoot, instanceId, 'installed', 'manifest.json'), JSON.stringify(manifest));
+  };
+  await install('11111111-1111-4111-8111-111111111111', { id: 'memos', name: 'Memos' });
+  await install('22222222-2222-4222-8222-222222222222', { id: 'qa-writer', name: 'QA Writer' });
+  const adapter = new SystemAppAdapter({ appPackageRoot });
+
+  assert.equal(adapter.installedAppName('memos'), 'Memos');
+  assert.equal(adapter.installedAppName('x-2ad0be2c-qa-writer'), 'QA Writer');
+  assert.equal(adapter.installedAppName('x-2ad0be2c-writer'), null);
+
+  await install('33333333-3333-4333-8333-333333333333', { id: 'qa-writer', name: 'Another Writer' });
+  assert.equal(adapter.installedAppName('x-2ad0be2c-qa-writer'), null);
 });

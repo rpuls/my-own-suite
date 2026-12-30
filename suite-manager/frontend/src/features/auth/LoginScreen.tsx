@@ -2,7 +2,9 @@ import type { FormEvent } from 'react';
 import { useState } from 'react';
 
 import { AuthStage } from '../../components/AuthStage';
+import { Spinner } from '../../components/ui';
 import type { Owner } from '../setup/types';
+import { pendingAppSignIn } from '../setup/useSetupSession';
 
 type LoginScreenProps = {
   error: string | null;
@@ -30,7 +32,7 @@ export function LoginScreen({ error, onLogin, owner }: LoginScreenProps) {
     <AuthStage>
       <div className="suite-auth-copy">
         <h1 className="mos-page-title">Welcome back</h1>
-        <p className="suite-lead mos-body-lg">Sign in as the MOS owner to open Suite Manager.</p>
+        <p className="suite-lead mos-body-lg">Sign in as the MOS owner to {pendingAppSignIn() ? 'continue to your app' : 'open Suite Manager'}.</p>
       </div>
 
       <div className="mos-panel suite-card suite-auth-card">
@@ -65,7 +67,7 @@ export function LoginScreen({ error, onLogin, owner }: LoginScreenProps) {
           {error ? <p className="suite-error">{error}</p> : null}
 
           <button className="mos-btn mos-btn-primary" disabled={submitting} type="submit">
-            {submitting ? 'Signing in...' : 'Sign in'}
+            {submitting ? <><Spinner />Signing in</> : 'Sign in'}
           </button>
         </form>
       </div>

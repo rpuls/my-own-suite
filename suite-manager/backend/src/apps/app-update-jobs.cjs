@@ -6,8 +6,8 @@ const { AppJobs } = require('./app-jobs.cjs');
 const UPDATE_STEPS = Object.freeze(['check', 'build', 'switch', 'finish']);
 
 class AppUpdateJobs extends AppJobs {
-  constructor({ logger = null, stage }) {
-    super({ busyMessage: 'This app is already being updated.', failureCode: 'APP_UPDATE_STAGE_FAILED', failureEvent: 'app-update-failed', logger });
+  constructor({ claimWork, logger = null, stage }) {
+    super({ busyMessage: 'This app is already being updated.', claimWork, failureCode: 'APP_UPDATE_STAGE_FAILED', failureEvent: 'app-update-failed', logger });
     this.stage = stage;
   }
 

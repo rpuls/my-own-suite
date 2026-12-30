@@ -30,10 +30,10 @@ async function replaceDefault(page, state) {
 // The password is the random one the install typed: Stirling PDF cannot take a canary later.
 async function signIn(page, state, setup) {
   await expect(page.locator('body')).toContainText(/Stirling|Login|Tools/iu, { timeout: 90000 });
-  // A kept session can pass through /login on its way to the tools, so wait for whichever settles.
+  // A kept session shows /login for an instant on its way to the tools, so the form counts only once the tools stay away.
   const tools = page.getByRole('textbox', { name: 'Search tools...' });
   await expect(tools.or(page.getByRole('textbox', { name: 'Username' }))).toBeVisible({ timeout: 60000 });
-  if (await tools.isVisible()) {
+  if (await tools.waitFor({ timeout: 10000 }).then(() => true, () => false)) {
     await page.keyboard.press('Escape');
     return;
   }

@@ -8,9 +8,9 @@ class HomepageAgentClient {
   }
 
   async request(method, requestPath, body) {
-    const answer = await requestAgent({ body, method, path: requestPath, socketPath: this.socketPath, timeoutMs: this.timeoutMs }).catch(({ timedOut }) => {
-      throw Object.assign(new Error(timedOut ? 'Homepage apply timed out. The previous dashboard remains active.' : 'Homepage system agent is unavailable.'), {
-        code: timedOut ? 'HOMEPAGE_AGENT_TIMEOUT' : 'HOMEPAGE_AGENT_UNAVAILABLE',
+    const answer = await requestAgent({ body, method, path: requestPath, socketPath: this.socketPath, timeoutMs: this.timeoutMs }).catch((error) => {
+      throw Object.assign(new Error(error.timedOut ? 'Homepage apply timed out. The previous dashboard remains active.' : 'Homepage system agent is unavailable.', { cause: error }), {
+        code: error.timedOut ? 'HOMEPAGE_AGENT_TIMEOUT' : 'HOMEPAGE_AGENT_UNAVAILABLE',
         statusCode: 503,
       });
     });

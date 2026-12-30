@@ -39,7 +39,7 @@ function groupName(value) {
 
 function iconOf(value) {
   const icon = plainText(value, 'An icon');
-  if (!ICON_PATTERN.test(icon)) fail('Use a Homepage icon name, such as jellyfin or mdi-link, or the web address of an image.');
+  if (!ICON_PATTERN.test(icon)) fail('Use an icon name, such as jellyfin, or the path or web address of an image.');
   return icon;
 }
 
@@ -202,7 +202,7 @@ class Dashboard {
       [tileName]: {
         description: plainText(description, 'A description'),
         href: linkOf(link),
-        icon: iconOf(icon ?? 'mdi-link'),
+        ...(icon === undefined ? {} : { icon: iconOf(icon) }),
         mos: { id: crypto.randomUUID(), managedBy: 'user' },
       },
     });

@@ -8,6 +8,15 @@ const SESSION_COOKIE_HTTP = 'mos_session_http';
 const KNOWN_BROWSER_COOKIE = 'mos_known_browser';
 const KNOWN_BROWSER_COOKIE_HTTP = 'mos_known_browser_http';
 
+// A stray cookie from another app on the same site must not take the request down with it.
+function decodedCookieValue(value) {
+  try {
+    return decodeURIComponent(value);
+  } catch {
+    return value;
+  }
+}
+
 function parseCookies(header = '') {
   return Object.fromEntries(
     header
@@ -19,7 +28,7 @@ function parseCookies(header = '') {
         if (separator === -1) {
           return [part, ''];
         }
-        return [part.slice(0, separator), decodeURIComponent(part.slice(separator + 1))];
+        return [part.slice(0, separator), decodedCookieValue(part.slice(separator + 1))];
       }),
   );
 }

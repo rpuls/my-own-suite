@@ -19,13 +19,19 @@ Together, this is what lets a server be replaced. Install MOS on a new server, r
 
 A drive formatted as exFAT, NTFS or FAT32 — the way portable drives come, readable by Windows, macOS and Linux alike. The drive MOS runs from cannot hold app files, and neither can a drive formatted for Linux, though that one can hold backups.
 
-A shared folder on your network works too. In **Settings → Storage**, choose **Add storage**, then **A shared folder on your network**, and give it the folder's address, such as `\\nas\media`, with a user your NAS or Windows PC made for MOS. The folder must be shared over SMB 3, which current NAS systems and Windows use by default; MOS does not connect with older versions. From then on it is a drive like any other: apps keep files there, backups can go there, and **Browse files** opens it. While the NAS is off, an app cannot show what it keeps there; MOS reconnects by itself when the NAS answers again.
+A shared folder on your network works too. In **Settings → Storage**, choose **Add storage**, then **A shared folder on your network**, and give it the folder's address, such as `\\nas\media`, with a user your NAS or Windows PC made for MOS. The folder must be shared over SMB 3, which current NAS systems and Windows use by default; MOS does not connect with older versions. From then on it is a drive like any other: apps keep files there, backups can go there, and **Browse files** opens it. While the NAS is off, an app cannot show what it keeps there; MOS reconnects by itself when the NAS answers again. If the NAS stops accepting MOS's password, MOS stops using the folder within seconds, before the NAS locks the user out, and Storage asks for the new password.
 
 ## Installing an app with a drive
 
 An app that needs a drive, like Jellyfin, says **Requires an extra storage device** until one is plugged in; then its install asks which drive. An app that can use a drive but does not need one, like Immich, offers it in its settings. MOS makes the app's folders on the drive, such as `MOS-files/apps/jellyfin/Movies`, and the app starts with them already set up — no library to configure.
 
 Open **Settings → Storage** to see every drive plugged in and the storage you rent online, how full each is and what is on it. MOS opens a drive the moment it is plugged in, so a drive it was never told about — one from an old server, say — shows its app folders and any backups left on it straight away, before you pick it for anything.
+
+## Apps that save to the drive
+
+Some apps make files rather than read them: a recorder saving its recordings, a download manager saving what it fetched. Such an app can keep them in its own folder on the drive instead of on the server's own disk, and its install form and page say so. Those files are yours like the rest of the drive: they are not in your backups, you can open them from any computer, and they stay on the drive when you uninstall the app.
+
+While the drive can only be read — because it needs a check, or because the NAS lets MOS read but not save — an app that saves there stays stopped and says why, and starts again by itself once it can save. Apps that only read the drive keep running. While the drive is not there at all, the app does not start, so nothing it makes lands on the server's own disk by mistake.
 
 ## Filling the drive
 
@@ -37,7 +43,7 @@ Or add files from your browser. **Browse files** on the drive in Settings → St
 
 **Eject** in Settings → Storage pauses the apps on the drive and says when it is safe to unplug; plugging it back in starts them again.
 
-A drive pulled without ejecting, or cut off by a power failure, opens read-only when it returns, so your apps keep showing its files, and **Check drive** repairs it in seconds without unplugging it. The start page, the app's own page and Settings say when a drive needs a check, could not be opened, is not connected or was ejected.
+A drive pulled without ejecting, or cut off by a power failure, opens as normal when it returns, and its row in Settings → Storage says so until you eject it: a file being saved at that moment may be incomplete, and only a check on a Windows computer is a full one. A drive that cannot be written safely, such as one Windows left half shut down by fast startup, opens read-only, so your apps keep showing its files and nothing on it gets damaged. Apps that save files to it wait until it has been checked on a Windows computer: plug it in there, open the drive's Properties, choose Tools and then Check, and eject it before plugging it back in. **How to fix** on the drive's row in Settings → Storage shows the same steps. The start page, the app's own page and Settings say when a drive needs a check, could not be opened, is not connected or was ejected.
 
 ## Uninstalling an app
 

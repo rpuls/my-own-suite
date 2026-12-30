@@ -1,0 +1,4 @@
+#!/bin/sh
+# Memos applies its configuration directory at every start, so MOS's sign-in is written there first.
+/usr/local/bin/mos-sign-in
+exec /usr/local/memos/entrypoint.sh /usr/local/memos/memos "$@"

@@ -9,9 +9,9 @@ class LabResetAgentClient {
   }
 
   async request(method, requestPath, body) {
-    const answer = await requestAgent({ body, method, path: requestPath, socketPath: this.socketPath, timeoutMs: this.timeoutMs }).catch(({ timedOut }) => {
-      throw Object.assign(new Error(timedOut ? 'Lab reset scheduling timed out.' : 'Lab reset system agent is unavailable.'), {
-        code: timedOut ? 'LAB_RESET_AGENT_TIMEOUT' : 'LAB_RESET_AGENT_UNAVAILABLE',
+    const answer = await requestAgent({ body, method, path: requestPath, socketPath: this.socketPath, timeoutMs: this.timeoutMs }).catch((error) => {
+      throw Object.assign(new Error(error.timedOut ? 'Lab reset scheduling timed out.' : 'Lab reset system agent is unavailable.', { cause: error }), {
+        code: error.timedOut ? 'LAB_RESET_AGENT_TIMEOUT' : 'LAB_RESET_AGENT_UNAVAILABLE',
         statusCode: 503,
       });
     });

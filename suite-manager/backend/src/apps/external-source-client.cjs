@@ -5,7 +5,7 @@ const { digestAppPackage } = require('./package-contracts.cjs');
 const { MANIFEST_FILENAME, validateAppPackageManifest } = require('./package-manifest.cjs');
 const { AppOperationLimiter } = require('./app-operation-limits.cjs');
 const { createCandidateDir, releaseCandidateDir } = require('./candidate-storage.cjs');
-const { COMMIT_PATTERN, DEFAULT_LIMITS, downloadMosPackage, parseGitPackageUrl, resolveCommit } = require('./git-archive-source.cjs');
+const { COMMIT_PATTERN, DEFAULT_LIMITS, downloadMosPackage, parseGitPackageUrl, resolveCommit, resolveDefaultBranch } = require('./git-archive-source.cjs');
 const { ExternalSourceError, instanceNamespaceId, sourceInstallable, validateExternalCandidate, withRevision } = require('./external-source-registry.cjs');
 
 // The catalog path for an external source is fixed by the `.mos/` convention. It
@@ -22,13 +22,12 @@ const EXTERNAL_PACKAGE_DIR = '.mos';
 // resulting candidates are never mos-reviewed and must pass the constrained
 // capability profile and non-impersonation checks to be installable.
 class ExternalSourceClient {
-  constructor({ fetchImpl = globalThis.fetch, limiter = new AppOperationLimiter(), limits = DEFAULT_LIMITS, now = () => new Date(), officialPackageIds = [], platformVersion = '0.0.0', recordSecurityEvent = () => {}, stateDir }) {
+  constructor({ fetchImpl = globalThis.fetch, limiter = new AppOperationLimiter(), limits = DEFAULT_LIMITS, now = () => new Date(), officialPackageIds = [], recordSecurityEvent = () => {}, stateDir }) {
     this.fetch = fetchImpl;
     this.limiter = limiter;
     this.limits = limits;
     this.now = now;
     this.officialPackageIds = officialPackageIds;
-    this.platformVersion = platformVersion;
     this.recordSecurityEvent = recordSecurityEvent;
     this.stateDir = stateDir;
   }
@@ -51,9 +50,13 @@ class ExternalSourceClient {
   // Resolve the source repository's branch/tag (or default branch) to an
   // immutable commit and bind it to the record. Package files are only trusted
   // after the revision is resolved.
+  async defaultBranch(source) {
+    return resolveDefaultBranch(this.fetch, parseGitPackageUrl(source.repository), this.limits);
+  }
+
   async resolveRevision(source, ref = null) {
     const coordinates = parseGitPackageUrl(source.repository);
-    const sha = await resolveCommit(this.fetch, { ...coordinates, ref: ref || coordinates.ref }, this.limits);
+    const sha = await resolveCommit(this.fetch, { ...coordinates, ref: ref || source.ref || coordinates.ref }, this.limits);
     return withRevision(source, sha);
   }
 
@@ -158,7 +161,7 @@ class ExternalSourceClient {
     // The constrained gate and the generic manifest contract are reported
     // together so a publisher sees every problem at once instead of peeling them
     // one error class at a time.
-    const gate = validateExternalCandidate({ manifest, officialPackageIds: this.officialPackageIds, platformVersion: this.platformVersion, source: candidateSource });
+    const gate = validateExternalCandidate({ manifest, officialPackageIds: this.officialPackageIds, source: candidateSource });
     const errors = [...gate.errors, ...validateAppPackageManifest(manifest, { packageDir: dir })];
     // A catalog folder is its package's id. Without this rule a repository could
     // publish two folders whose manifests claim one id, and which of them an

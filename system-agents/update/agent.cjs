@@ -3,15 +3,17 @@
 const crypto = require('node:crypto');
 const fs = require('node:fs');
 const http = require('node:http');
+const os = require('node:os');
 const path = require('node:path');
 const { spawn, spawnSync } = require('node:child_process');
 
 const { readBody, respond, serveOnSocket } = require('../lib/agent-server.cjs');
-const { buildPaths, collectStatus, readJson, readLastStatus, repoRootFrom, resolveTrack, summarizeJob, writeJson, writeUpdateTrack } = require('./lib.cjs');
+const { JOB_RECORD_VERSION, buildPaths, collectStatus, platformUnfinished, readJson, readLastStatus, recordCarriedOverAppliedCommit, repoRootFrom, resolveTrack, summarizeJob, upgradeJobRecord, writeJson, writeUpdateTrack } = require('./lib.cjs');
 const { BackupAgentClient } = require('../../suite-manager/backend/src/backups/backup-agent-client.cjs');
 const { readSigningPublicKey, verifyCatalogSignature } = require('../../suite-manager/backend/src/apps/catalog-signature.cjs');
 const { hostHeldPackages, validateAdvisoryIndex } = require('../../suite-manager/backend/src/apps/package-contracts.cjs');
 const { CANCELLABLE_STAGES, CANCELLED, SKIPPABLE_STAGES } = require('./checkpoint.cjs');
+const { nextResume, resumeDue } = require('./resume.cjs');
 const { HOLDS_CONFIG_PATH, REBOOT_REQUIRED_PATH, readEnablementState, renderHoldsConfig } = require('../../infrastructure/host-patching.cjs');
 
 const repoRoot = process.env.MOS_REPO_DIR || repoRootFrom(process.cwd());
@@ -35,22 +37,44 @@ function systemdUnitActive(unitName) {
   return result.status === 0;
 }
 
+// The grace covers a job whose unit systemd has not started yet. A job last
+// written before this boot needs none: a reboot ends every unit.
 function markLostJobIfNeeded(job) {
   if (!isActive(job) || process.platform !== 'linux') return job;
   const updatedAt = new Date(job.updatedAt || job.createdAt || 0).getTime();
-  if (!Number.isFinite(updatedAt) || Date.now() - updatedAt < 120_000) return job;
+  if (!Number.isFinite(updatedAt)) return job;
+  const writtenBeforeBoot = updatedAt < Date.now() - os.uptime() * 1_000;
+  if (!writtenBeforeBoot && Date.now() - updatedAt < 120_000) return job;
   if (systemdUnitActive(jobUnitName(job.id))) return job;
-  const next = {
-    ...job,
-    completedAt: new Date().toISOString(),
-    error: 'Update job stopped before reporting completion. The updater service may have restarted during reconciliation; start the update again after checking the latest status.',
-    stage: 'failed',
-    status: 'failed',
-    updatedAt: new Date().toISOString(),
-  };
-  writeJson(path.join(paths.jobsDir, `${job.id}.json`), next);
+  const jobFile = path.join(paths.jobsDir, `${job.id}.json`);
+  let full = job;
+  try { full = readJson(jobFile); } catch {}
+  const at = new Date().toISOString();
+  const error = BEFORE_APPLY_STAGES.includes(full.stage) ? CUT_OFF_BEFORE_APPLY : CUT_OFF;
+  const next = { ...full, completedAt: at, cutOff: true, error, stage: 'failed', status: 'failed', updatedAt: at };
+  writeJson(jobFile, next);
   writeJson(paths.currentJobPath, summarizeJob(next));
   return next;
+}
+
+const BEFORE_APPLY_STAGES = Object.freeze([...CANCELLABLE_STAGES, 'checking', 'ready-to-apply']);
+const CUT_OFF = 'A restart cut this update off before it finished. MOS finishes it by itself once the server is back.';
+const CUT_OFF_BEFORE_APPLY = 'A restart cut this update off before it changed anything. Start it again when you are ready.';
+
+function readAllJobs() {
+  return listJobFiles().map((file) => { try { return readJson(file); } catch { return null; } });
+}
+
+function resumeCutOffUpdate() {
+  readCurrentJob();
+  const track = resolveTrack(paths);
+  recordCarriedOverAppliedCommit(paths, track);
+  const resumes = resumeDue(readAllJobs(), { now: new Date(), unfinished: platformUnfinished(paths, track) });
+  if (resumes) startWorker(createJob({ initiator: 'resume' }, { resumes }));
+}
+
+function resumeAt(track = resolveTrack(paths)) {
+  return nextResume(readAllJobs(), { unfinished: platformUnfinished(paths, track) })?.at.toISOString() ?? null;
 }
 
 function readCurrentJob() {
@@ -89,15 +113,17 @@ function backupBusyMessage(job) {
   return `A ${noun} is running. Start the update when it finishes.`;
 }
 
-function createJob(payload) {
+function createJob(payload, extra = {}) {
   const at = new Date().toISOString();
   const job = {
+    ...extra,
     checkpoint: { backupId: null, jobId: null, status: 'pending', target: null, waiting: null },
     createdAt: at,
     id: crypto.randomUUID(),
     initiator: typeof payload?.initiator === 'string' ? payload.initiator.slice(0, 120) : 'owner',
     kind: 'apply',
     logs: [],
+    recordVersion: JOB_RECORD_VERSION,
     stage: 'queued',
     status: 'queued',
     target: 'latest',
@@ -131,7 +157,8 @@ async function currentStatus(currentJob) {
 // The cheap read: files only, never the origin. Suite Manager's start page
 // polls it every minute, so the last written check rides along with the track.
 function summary() {
-  return { currentJob: summarizeJob(readCurrentJob()), lastStatus: readLastStatus(paths), service: 'mos-update-agent', track: resolveTrack(paths) };
+  const track = resolveTrack(paths);
+  return { currentJob: summarizeJob(readCurrentJob()), lastStatus: readLastStatus(paths), resumeAt: resumeAt(track), service: 'mos-update-agent', track, unfinished: platformUnfinished(paths, track) };
 }
 
 function startWorker(job) {
@@ -207,22 +234,29 @@ function verifiedHeldPackages(body) {
   return hostHeldPackages(index);
 }
 
+// /v1/track answers with this too, so a track switch costs one check against the origin, not three.
+function statusPayload(currentJob, updaterStatus) {
+  return {
+    capabilities: { updates: { capabilities: ['apply', 'cancel', 'checkpoint', 'configure-track', 'skip-backup'] } },
+    currentJob: summarizeJob(currentJob),
+    lastJob: summarizeJob(readLatestJob()),
+    repoDir: repoRoot,
+    resumeAt: resumeAt(),
+    service: 'mos-update-agent',
+    socketPath,
+    updaterStatus,
+  };
+}
+
 fs.mkdirSync(paths.jobsDir, { recursive: true });
+upgradeJobRecord(paths);
 
 const server = http.createServer(async (request, response) => {
   const url = new URL(request.url || '/', 'http://localhost');
   try {
     if (request.method === 'GET' && url.pathname === '/v1/status') {
       const currentJob = readCurrentJob();
-      respond(response, 200, {
-        capabilities: { updates: { capabilities: ['apply', 'cancel', 'checkpoint', 'configure-track', 'skip-backup'] } },
-        currentJob: summarizeJob(currentJob),
-        lastJob: summarizeJob(readLatestJob()),
-        repoDir: repoRoot,
-        service: 'mos-update-agent',
-        socketPath,
-        updaterStatus: await currentStatus(currentJob),
-      });
+      respond(response, 200, statusPayload(currentJob, await currentStatus(currentJob)));
       return;
     }
     if (request.method === 'GET' && url.pathname === '/v1/summary') {
@@ -342,7 +376,7 @@ const server = http.createServer(async (request, response) => {
         return;
       }
       const track = writeUpdateTrack(paths, await readBody(request, 32 * 1024));
-      respond(response, 200, { track, updaterStatus: await collectStatus(paths) });
+      respond(response, 200, { ...statusPayload(existing, await currentStatus(existing)), track });
       return;
     }
     respond(response, 404, { code: 'NOT_FOUND', error: 'Not found.' });
@@ -351,6 +385,14 @@ const server = http.createServer(async (request, response) => {
   }
 });
 
-if (require.main === module) serveOnSocket(server, { name: 'mos-update-agent', socketPath });
+const RESUME_CHECK_MS = 30_000;
+
+if (require.main === module) {
+  serveOnSocket(server, { name: 'mos-update-agent', socketPath });
+  if (process.platform === 'linux') {
+    resumeCutOffUpdate();
+    setInterval(resumeCutOffUpdate, RESUME_CHECK_MS);
+  }
+}
 
 module.exports = { summary };

@@ -1,4 +1,5 @@
 const { buildOperationDiagnostics } = require('../diagnostics/operation-diagnostics.cjs');
+const { CodedError } = require('../../../../shared/coded-error.cjs');
 
 // The update agent already trims a failed step's output to its last lines;
 // this is the ceiling on what a status poll carries should that ever change.
@@ -181,7 +182,9 @@ function normalizeStatus(agentPayload, serviceAvailable, summary = null, hostPat
       ref: typeof track.ref === 'string' ? track.ref : null,
       type: track.type === 'branch' || track.type === 'stable' ? track.type : null,
     },
+    resumeAt: typeof agentPayload?.resumeAt === 'string' ? agentPayload.resumeAt : null,
     trackConfigurationAvailable: capabilityAvailable(agentPayload?.capabilities, 'updates', 'configure-track'),
+    unfinished: updaterStatus.unfinished === true,
     updateAvailable: checkFailure ? null : updaterStatus.updateAvailable === true ? true : updaterStatus.updateAvailable === false ? false : null,
   };
 }
@@ -209,8 +212,11 @@ function unavailableStatus(error, hostPatches) {
 const CHECK_MAX_AGE_MS = 6 * 3_600_000;
 
 class UpdateService {
-  constructor({ agent, backupAgent = null, diagnosticsAgent = null, now = () => Date.now() }) {
+  constructor({ agent, appPackages = null, backupAgent = null, busyApps = () => [], diagnosticsAgent = null, now = () => Date.now() }) {
     this.agent = agent;
+    this.busyApps = busyApps;
+    // The apps a platform update brings onto the new version after it restarts.
+    this.appPackages = appPackages;
     this.now = now;
     this.backupAgent = backupAgent;
     // The read-only agent, for the host's own patch state. The Updates screen
@@ -264,7 +270,7 @@ class UpdateService {
     }
     const checkedAt = Date.parse(summary?.lastStatus?.checkedAt || '');
     if (!(this.now() - checkedAt < CHECK_MAX_AGE_MS)) return this.status();
-    return normalizeStatus({ currentJob: summary.currentJob, updaterStatus: summary.lastStatus }, true, null, await this.hostPatches());
+    return normalizeStatus({ currentJob: summary.currentJob, resumeAt: summary.resumeAt, updaterStatus: summary.lastStatus }, true, null, await this.hostPatches());
   }
 
   // What every Suite Manager page polls so an update holds the whole app. The agent's
@@ -275,13 +281,15 @@ class UpdateService {
     try {
       summary = await this.agent.summary();
     } catch {
-      return { available: false, destinationLabel: null, job: null, track: { ref: null, type: null } };
+      // The apps coming back are Suite Manager's own work, so they are reported whether or not the update agent answers.
+      return { apps: this.appPackages?.platformReapplyProgress() ?? null, available: false, destinationLabel: null, job: null, track: { ref: null, type: null } };
     }
     const job = normalizeJob(summary?.currentJob);
     const active = job?.status === 'queued' || job?.status === 'running';
     const primary = active ? (await this.backupSummary())?.primaryDestination : null;
     const track = summary?.track || {};
     return {
+      apps: this.appPackages?.platformReapplyProgress() ?? null,
       available: true,
       destinationLabel: typeof primary?.label === 'string' ? primary.label : null,
       job,
@@ -300,24 +308,22 @@ class UpdateService {
   async start(input = {}) {
     const status = await this.status();
     if (!status.managedApplyAvailable) {
-      const error = new Error('Managed update apply is unavailable on this install.');
-      error.statusCode = 503;
-      throw error;
+      throw new CodedError('UPDATE_APPLY_UNAVAILABLE', 'Managed update apply is unavailable on this install.', { statusCode: 503 });
     }
     if (status.currentJob && (status.currentJob.status === 'queued' || status.currentJob.status === 'running')) {
-      const error = new Error('An update job is already running.');
-      error.statusCode = 409;
-      throw error;
+      throw new CodedError('UPDATE_ALREADY_RUNNING', 'An update job is already running.', { statusCode: 409 });
     }
-    if (status.updateAvailable === null) {
-      const error = new Error(`Could not check for updates: ${status.checkFailure?.reason || 'the last check did not complete.'}`);
-      error.statusCode = 409;
-      throw error;
+    // The update restarts the app service, which would cut an install or app update off mid-build.
+    const busy = this.busyApps();
+    if (busy.length) {
+      throw new CodedError('UPDATE_WAITS_FOR_APPS', `MOS is still installing or changing ${busy.join(', ')}. Update once that has finished.`, { statusCode: 409 });
     }
-    if (!status.updateAvailable) {
-      const error = new Error('This machine is already up to date on its current track.');
-      error.statusCode = 409;
-      throw error;
+    // An unfinished update is already on this machine, so finishing it needs no check of the origin.
+    if (status.updateAvailable === null && !status.unfinished) {
+      throw new CodedError('UPDATE_CHECK_FAILED', `Could not check for updates: ${status.checkFailure?.reason || 'the last check did not complete.'}`, { statusCode: 409 });
+    }
+    if (!status.updateAvailable && !status.unfinished) {
+      throw new CodedError('UPDATE_NOT_AVAILABLE', 'This machine is already up to date on its current track.', { statusCode: 409 });
     }
     // The agent refuses to begin on top of backup work, naming what is
     // running; that sentence reaches the owner as it is.
@@ -337,23 +343,16 @@ class UpdateService {
     return this.status();
   }
 
+  // The agent refuses a switch under a running update and answers with a full status,
+  // so a switch checks the origin once and the owner can flip back straight away.
   async configureTrack(input = {}) {
-    const status = await this.status();
-    if (!status.trackConfigurationAvailable) {
-      const error = new Error('Update track switching is unavailable on this install.');
-      error.statusCode = 503;
-      throw error;
-    }
-    if (status.currentJob && (status.currentJob.status === 'queued' || status.currentJob.status === 'running')) {
-      const error = new Error('Wait for the current update job to finish before switching tracks.');
-      error.statusCode = 409;
-      throw error;
-    }
     const trackId = input.track === 'stable' ? 'stable' : input.track === 'staging' ? 'staging' : 'main';
-    await this.agent.configureTrack(trackId === 'stable'
-      ? { ref: 'main', track: 'stable' }
-      : { ref: trackId, track: 'branch' });
-    return this.status();
+    const [agentPayload, summary, hostPatches] = await Promise.all([
+      this.agent.configureTrack(trackId === 'stable' ? { ref: 'main', track: 'stable' } : { ref: trackId, track: 'branch' }),
+      this.backupSummary(),
+      this.hostPatches(),
+    ]);
+    return normalizeStatus(agentPayload, true, summary, hostPatches);
   }
 }
 

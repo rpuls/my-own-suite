@@ -1,7 +1,8 @@
 import { useEffect, useMemo, useState } from 'react';
 import { parseDocument } from 'yaml';
 import { CustomizeYamlNotice } from '../../components/disclaimers';
-import { AdvancedPanel, Notice } from '../../components/ui';
+import { AdvancedPanel, Notice, Spinner } from '../../components/ui';
+import type { IconOption } from '../../components/IconPicker';
 import { AddHomepageItemDialog } from './AddHomepageItemDialog';
 import { CodeEditor } from './CodeEditor';
 import { HomepageHistory } from './HomepageHistory';
@@ -97,7 +98,9 @@ export function CustomizeScreen() {
     setBusy(true); setError(null); setSteps([]);
     try {
       const value = await api<ApplyResult>('/file/apply', { content, expectedRevision: revision, file });
-      setRevision(value.revision); setSavedContent(content); setSteps(value.steps || ['written']); setHistoryKey((key) => key + 1);
+      // Read back, because MOS serves icons from the suite: what it wrote can differ from what was typed.
+      const written = await api<FileResult>('/file/read', { file });
+      setContent(written.content); setSavedContent(written.content); setRevision(written.revision); setSteps(value.steps || ['written']); setHistoryKey((key) => key + 1);
     } catch (caught) { setError(caught as ApiError); }
     finally { setBusy(false); }
   }
@@ -139,12 +142,12 @@ export function CustomizeScreen() {
               : null}
           </Notice> : null}
           {steps.length ? <><Notice title="Homepage updated" variant="success"><p>The saved dashboard configuration is active.</p></Notice><AdvancedPanel output={steps.join('\n')} reveal="technical-mode" /></> : null}
-          <div className="suite-editor-actions"><button className="mos-btn mos-btn-primary" disabled={busy || !dirty || !agentAvailable} onClick={() => void save()} type="button">{busy ? 'Saving...' : 'Save and apply'}</button></div>
-          {busy && !content ? <p className="suite-meta">Loading Homepage configuration...</p> : <CodeEditor key={file} value={content} onChange={(value) => { setContent(value); setError(null); setSteps([]); }} />}
+          <div className="suite-editor-actions"><button className="mos-btn mos-btn-primary" disabled={busy || !dirty || !agentAvailable} onClick={() => void save()} type="button">{busy ? <><Spinner reason="network" />Saving</> : 'Save and apply'}</button></div>
+          {busy && !content ? <p className="suite-meta suite-storage-flow-working"><Spinner />Loading the Homepage configuration…</p> : <CodeEditor key={file} value={content} onChange={(value) => { setContent(value); setError(null); setSteps([]); }} />}
         </div>
       </div>
     </section>
     <HomepageHistory onRestored={() => { void load(); setHistoryKey((key) => key + 1); }} refreshKey={historyKey} />
-    {addOpen ? <AddHomepageItemDialog groups={groups} onAdd={add} onClose={() => setAddOpen(false)} previewHomeService={(input) => api('/home-service-preview', input)} /> : null}
+    {addOpen ? <AddHomepageItemDialog groups={groups} onAdd={add} onClose={() => setAddOpen(false)} previewHomeService={(input) => api('/home-service-preview', input)} searchIcons={(query) => api<{ icons: IconOption[] }>(`/icons?q=${encodeURIComponent(query)}`).then((result) => result.icons)} /> : null}
   </section>;
 }

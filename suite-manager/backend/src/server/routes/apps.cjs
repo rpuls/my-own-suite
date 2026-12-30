@@ -1,6 +1,6 @@
 const { CodedError } = require('../../../../../shared/coded-error.cjs');
 const { OfficialCatalogError } = require('../../apps/official-catalog-service.cjs');
-const { fileResponse, jsonResponse } = require('../responses.cjs');
+const { UNTRUSTED_IMAGE_HEADERS, fileResponse, jsonResponse } = require('../responses.cjs');
 
 const REVIEW = 'Sign in to review app packages.';
 const INSTALL = 'Sign in to install app packages.';
@@ -10,10 +10,15 @@ function packageRoute(action) {
   return new RegExp(`^/apps/packages/([^/]+)/${action}$`, 'u');
 }
 
-function catalogRoutes({ appPackages, appUrls, catalogService, externalSourceService, installJobs, updateJobs }) {
+function appNameOf(appPackages, packageId) {
+  return appPackages.appNames().get(packageId)?.name || packageId;
+}
+
+function catalogRoutes({ appPackages, appUrls, catalogService, externalSourceService, installJobs, oidcClients, updateJobs }) {
   // The UI follows this URL rather than rebuilding it from a manifest host, which
   // for an external app would drop the `ext-` prefix it is really served under.
   const withPublicUrl = (app) => ({ ...app, publicUrl: appUrls.hostFor(app.id) ? appUrls.publicUrlOf(app.id).publicUrl : '' });
+  const withSuiteSignIn = ({ signsInWithSuite, ...app }) => (signsInWithSuite ? { ...app, suiteSignIn: oidcClients.secureOrigin() ? 'on' : 'needs-https' } : app);
 
   return [
     {
@@ -21,15 +26,21 @@ function catalogRoutes({ appPackages, appUrls, catalogService, externalSourceSer
       path: '/apps/packages',
       signIn: REVIEW,
       handler: async ({ response }) => {
-        const [host, down] = await Promise.all([appPackages.hostFacts(), appPackages.containersDown()]);
+        const [host, runtime, starts] = await Promise.all([appPackages.hostFacts(), appPackages.runtimeStates(), appPackages.startsInProgress()]);
         jsonResponse(response, 200, {
           catalog: catalogService.status(),
-          packages: appPackages.listPackages(host).map((app) => ({
-            ...withPublicUrl(app),
-            containersDown: Boolean(down && app.instance?.status === 'installed' && down(app.id)),
-            installJob: installJobs.get(app.id),
-            updateJob: updateJobs.get(app.id),
-          })),
+          packages: appPackages.listPackages(host).map((app) => {
+            const state = runtime && app.instance?.status === 'installed' ? runtime(app.id) : null;
+            const start = app.instance?.status === 'installed' ? starts[app.id] || null : null;
+            return {
+              ...withPublicUrl(withSuiteSignIn(app)),
+              containersDown: state === 'down',
+              starting: state === 'starting' || state === 'certificate',
+              ...(state === 'certificate' ? { awaiting: 'certificate' } : {}),
+              installJob: installJobs.view(app.id, { adoptable: Boolean(start) && appPackages.startIsUnclaimed(app.id), start }),
+              updateJob: updateJobs.get(app.id),
+            };
+          }),
           sources: externalSourceService.listSources(),
         });
         // After the answer, on purpose: the Apps page never waits on a git host,
@@ -60,7 +71,7 @@ function catalogRoutes({ appPackages, appUrls, catalogService, externalSourceSer
       pattern: packageRoute('icon'),
       signIn: REVIEW,
       handler: async ({ params: [packageId], response }) => {
-        fileResponse(response, appPackages.iconPath(packageId));
+        fileResponse(response, appPackages.iconPath(packageId), UNTRUSTED_IMAGE_HEADERS);
       },
     },
     {
@@ -68,19 +79,26 @@ function catalogRoutes({ appPackages, appUrls, catalogService, externalSourceSer
       pattern: packageRoute('screenshots/(\\d{1,3})'),
       signIn: REVIEW,
       handler: async ({ params: [packageId, index], response }) => {
-        fileResponse(response, appPackages.screenshotPath(packageId, Number(index)));
+        fileResponse(response, appPackages.screenshotPath(packageId, Number(index)), UNTRUSTED_IMAGE_HEADERS);
       },
     },
   ];
 }
 
-function appUpdateRoutes({ appPackages, appUrls, homepageConfig, updateJobs }) {
+// An update replaces the containers, which a paused drive keeps from starting again.
+async function refuseWhileDrivePaused(appPackages, packageId) {
+  const paused = await appPackages.pausedDriveReason(packageId);
+  if (paused) throw new CodedError('APP_DRIVE_PAUSED', `Update this app once its drive is back. ${paused}`, { statusCode: 409 });
+}
+
+function appUpdateRoutes({ appPackages, appUrls, appWork, homepageConfig, updateJobs }) {
   return [
     {
       method: 'POST',
       pattern: packageRoute('prepare-update'),
       signIn: 'Sign in to review app updates.',
       handler: async ({ params: [packageId], response }) => {
+        await refuseWhileDrivePaused(appPackages, packageId);
         jsonResponse(response, 200, { comparison: await appPackages.preparePackageUpdate(packageId) });
       },
     },
@@ -91,7 +109,8 @@ function appUpdateRoutes({ appPackages, appUrls, homepageConfig, updateJobs }) {
       bodyLimit: 4 * 1024,
       handler: async ({ body, params: [packageId], response }) => {
         const input = await body();
-        jsonResponse(response, 202, { updateJob: updateJobs.begin(packageId, input) });
+        await refuseWhileDrivePaused(appPackages, packageId);
+        jsonResponse(response, 202, { updateJob: await updateJobs.begin(packageId, input) });
       },
     },
     {
@@ -99,17 +118,17 @@ function appUpdateRoutes({ appPackages, appUrls, homepageConfig, updateJobs }) {
       pattern: packageRoute('recover-update'),
       signIn: 'Sign in to recover app updates.',
       handler: async ({ params: [packageId], response }) => {
-        jsonResponse(response, 200, await appPackages.recoverPackageUpdate(packageId, {
+        jsonResponse(response, 200, await appWork.during(appNameOf(appPackages, packageId), () => appPackages.recoverPackageUpdate(packageId, {
           ...appUrls.publicUrlOf(packageId),
           homepageService: homepageConfig,
           publicUrlFor: appUrls.publicUrls(),
-        }));
+        })));
       },
     },
   ];
 }
 
-function packageRoutes({ aiConnections, appPackages, appUrls, homepageConfig, installJobs, setup, updateJobs }) {
+function packageRoutes({ aiConnections, appPackages, appUrls, appWork, homepageConfig, installJobs, oidcClients, setup, updateJobs }) {
   const runtimeUrls = (packageId) => ({ ...appUrls.publicUrlOf(packageId), publicUrlFor: appUrls.publicUrls() });
 
   return [
@@ -120,7 +139,7 @@ function packageRoutes({ aiConnections, appPackages, appUrls, homepageConfig, in
       bodyLimit: 64 * 1024,
       handler: async ({ body, params: [packageId], response }) => {
         const input = await body();
-        jsonResponse(response, 200, { instance: await appPackages.installPackage(packageId, input) });
+        jsonResponse(response, 200, { instance: await appWork.during(appNameOf(appPackages, packageId), () => appPackages.installPackage(packageId, input)) });
       },
     },
     {
@@ -133,7 +152,15 @@ function packageRoutes({ aiConnections, appPackages, appUrls, homepageConfig, in
         const config = input.config || {};
         const password = typeof input.account?.password === 'string' ? input.account.password : undefined;
         const account = appPackages.checkInstallAccount(packageId, { config, password }) ? { password } : null;
-        jsonResponse(response, 202, { installJob: installJobs.begin(packageId, { account, config, drive: typeof input.drive === 'string' ? input.drive : null, showOnHomepage: input.showOnHomepage === true }) });
+        jsonResponse(response, 202, { installJob: await installJobs.begin(packageId, { account, config, drive: typeof input.drive === 'string' ? input.drive : null, showOnHomepage: input.showOnHomepage === true }) });
+      },
+    },
+    {
+      method: 'POST',
+      pattern: packageRoute('install-job/cancel'),
+      signIn: INSTALL,
+      handler: async ({ params: [packageId], response }) => {
+        jsonResponse(response, 200, { installJob: await installJobs.cancel(packageId) });
       },
     },
     {
@@ -202,7 +229,9 @@ function packageRoutes({ aiConnections, appPackages, appUrls, homepageConfig, in
       pattern: packageRoute('stop'),
       signIn: 'Sign in to stop app packages.',
       handler: async ({ params: [packageId], response }) => {
-        jsonResponse(response, 200, await appPackages.disablePackage(packageId));
+        const stopped = await appPackages.disablePackage(packageId);
+        oidcClients.revoke(packageId);
+        jsonResponse(response, 200, stopped);
       },
     },
     {
@@ -236,7 +265,8 @@ function packageRoutes({ aiConnections, appPackages, appUrls, homepageConfig, in
       pattern: packageRoute('uninstall'),
       signIn: 'Sign in to uninstall app packages.',
       handler: async ({ params: [packageId], response }) => {
-        const uninstalled = await appPackages.uninstallPackage(packageId, homepageConfig);
+        const uninstalled = await appPackages.uninstallPackage(packageId, homepageConfig, { publicUrlFor: appUrls.publicUrls() });
+        oidcClients.revoke(packageId);
         installJobs.forget(packageId);
         updateJobs.forget(packageId);
         // So a reinstall starts at each assistant's default level, not at what the removed app had.

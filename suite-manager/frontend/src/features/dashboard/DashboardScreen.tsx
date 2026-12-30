@@ -1,13 +1,14 @@
 import { useEffect, useState, type ReactNode } from 'react';
 
 import { BetaNotice } from '../../components/disclaimers';
-import { Avatar, Icon, PendingLine, type IconName } from '../../components/ui';
+import { Icon, PendingLine, type IconName } from '../../components/ui';
 import { formatBytes } from '../../lib/bytes';
 import { lowerFirst, whenWords } from '../../lib/dates';
 import { CONTRIBUTING_URL, DISCORD_INVITE_URL, GITHUB_REPO_URL } from '../../lib/links';
 import { BACKUPS_PATH, navigateOnClick, STORAGE_SETTINGS_PATH } from '../../lib/navigation';
 import { issuesOf, useOverview, type AttentionIssue, type Overview, type OverviewTile as TileKey } from '../../lib/overview';
-import { avatarOf, sourceIconUrl } from '../ai-activity/timeline';
+import { SourceIcon } from '../ai-activity/SourceIcon';
+import { AssistantAvatar } from '../ai-activity/AssistantAvatar';
 import { formatInZone } from '../backups/model';
 import type { Owner } from '../setup/types';
 
@@ -73,10 +74,10 @@ function FirstSteps({ onNavigate }: Pick<DashboardScreenProps, 'onNavigate'>) {
 // The picture beside a problem: the app's own icon with a status dot, the
 // assistant's avatar, or a warning sign for anything that is neither.
 function IssueLead({ issue }: { issue: AttentionIssue }) {
-  if (issue.assistant) return <Avatar {...avatarOf(issue.assistant)} small />;
+  if (issue.assistant) return <AssistantAvatar assistant={{ name: issue.assistant }} small />;
   if (issue.app) {
     return <span className="suite-overview-issue-app">
-      <img alt="" height="24" src={sourceIconUrl(issue.app)} width="24" />
+      <SourceIcon id={issue.app} size={24} />
       <span aria-hidden="true" className="suite-overview-dot" />
     </span>;
   }
@@ -206,7 +207,7 @@ export function DashboardScreen({ onNavigate, owner }: DashboardScreenProps) {
         </OverviewTile> : null}
 
         {overview.updates ? <OverviewTile issues={overview.updates.issues} tile="updates">
-          <p><strong>{overview.updates.available ? `${overview.updates.available} is available` : overview.updates.available === false ? 'Up to date' : 'Could not check for updates'}</strong></p>
+          <p><strong>{overview.updates.unfinished ? 'An update is waiting to finish' : overview.updates.available ? `${overview.updates.available} is available` : overview.updates.available === false ? 'Up to date' : 'Could not check for updates'}</strong></p>
           {overview.updates.checkedAt && overview.updates.available !== null ? <p>Checked {lowerFirst(whenWords(overview.updates.checkedAt))}.</p> : null}
         </OverviewTile> : null}
 

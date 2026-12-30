@@ -1,4 +1,4 @@
-import { Dialog, DestinationLine } from '../../../components/ui';
+import { Dialog, DestinationLine, Spinner } from '../../../components/ui';
 import type { AiService, AiServiceApp } from './model';
 import { consentAfter, consentButton, consentFlow, consentTitle, PLACE_CLAUSE, removeBody, type SwitchKind } from './service-words';
 
@@ -34,7 +34,7 @@ export function RemoveServiceDialog({ busy, onClose, onRemove, service, users }:
   return <Dialog
     footer={<>
       <button className="mos-btn mos-btn-secondary" disabled={busy} onClick={onClose} type="button">Cancel</button>
-      <button className="mos-btn mos-btn-danger" disabled={busy} onClick={onRemove} type="button">{busy ? 'Removing…' : 'Remove'}</button>
+      <button className="mos-btn mos-btn-danger" disabled={busy} onClick={onRemove} type="button">{busy ? <><Spinner />Removing</> : 'Remove'}</button>
     </>}
     onClose={() => { if (!busy) onClose(); }}
     title={`Remove ${service.name}?`}

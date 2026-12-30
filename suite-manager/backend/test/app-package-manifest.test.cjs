@@ -11,7 +11,7 @@ const {
   readAppPackageManifest,
   validateAppPackageManifest,
 } = require('../src/apps/package-manifest.cjs');
-const { networkConnectRequest } = require('../src/apps/app-package-internals.cjs');
+const { networkConnectRequest, renderDryRunProjections } = require('../src/apps/app-package-internals.cjs');
 
 const repoRoot = path.resolve(__dirname, '..', '..', '..');
 const v2AppsDir = path.join(repoRoot, 'apps');
@@ -582,7 +582,7 @@ test('manifest validation enforces the template grammar', () => {
     'resources.services.example-app.env.SECRET_AS_CONFIG references ${config.adminToken}, which is not a declared non-secret setup field.',
   ]);
   assert.deepEqual(validateAppPackageManifest(withField({ UNKNOWN: '${mailer.host}' })), [
-    'resources.services.example-app.env.UNKNOWN references unknown template namespace "mailer" in ${mailer.host}. Known namespaces: ai, app, config, export, import, owner, secret, smtp.',
+    'resources.services.example-app.env.UNKNOWN references unknown template namespace "mailer" in ${mailer.host}. Known namespaces: ai, app, config, export, import, mcp, oidc, owner, secret, smtp.',
   ]);
   // The shared SMTP relay resolves at runtime, so it is valid in service env.
   assert.deepEqual(validateAppPackageManifest(withField({
@@ -629,6 +629,33 @@ test('manifest validation requires the health probe to target a declared service
   ]);
 });
 
+test('a package runs more than eight services from MOS 0.25.0, and at most 32', () => {
+  const withWorkers = (count, minimumMosVersion) => {
+    const base = validManifest();
+    const workers = Object.fromEntries(Array.from({ length: count }, (_, index) => [`worker-${index}`, { dockerfile: 'Dockerfile', internalPort: 9000 }]));
+    return { ...base, minimumMosVersion, resources: { services: { ...base.resources.services, ...workers } } };
+  };
+  assert.deepEqual(validateAppPackageManifest(withWorkers(7, '0.1.0')), []);
+  assert.deepEqual(validateAppPackageManifest(withWorkers(8, '0.1.0')), ['more than 8 services or routes requires minimumMosVersion 0.25.0 or later.']);
+  assert.deepEqual(validateAppPackageManifest(withWorkers(31, '0.25.0')), []);
+  assert.deepEqual(validateAppPackageManifest(withWorkers(32, '0.25.0')), ['resources.services must declare at most 32 entries.']);
+});
+
+test('health.page names a path on a web route, from MOS 0.25.0', () => {
+  const health = (page) => ({ page, type: 'http', url: 'http://example-app:8080/healthz' });
+  assert.deepEqual(validateAppPackageManifest(validManifest({ health: health('/accounts/login/'), minimumMosVersion: '0.25.0' })), []);
+  assert.deepEqual(validateAppPackageManifest(validManifest({ health: health('/accounts/login/') })), ['health.page requires minimumMosVersion 0.25.0 or later.']);
+  assert.deepEqual(validateAppPackageManifest(validManifest({
+    health: health('/'),
+    homepage: undefined,
+    minimumMosVersion: '0.25.0',
+    routes: [{ host: 'example-app', kind: 'api', service: 'example-app' }],
+  })), ['health.page needs a first route that is a web route; an app with no web page keeps just health.url.']);
+  for (const page of ['accounts/login/', '//elsewhere.example/', 'https://example-app/', '/a b']) {
+    assert.ok(validateAppPackageManifest(validManifest({ health: health(page), minimumMosVersion: '0.25.0' })).length > 0, page);
+  }
+});
+
 test('manifest validation requires named package volumes, never host paths', () => {
   const withVolumes = (volumes) => validManifest({
     resources: { services: { 'example-app': { dockerfile: 'Dockerfile', internalPort: 8080, volumes } } },
@@ -645,7 +672,7 @@ test('storage folders are checked against their service and reach the summary wi
   assert.deepEqual(validateAppPackageManifest(withStorage({ folders: [movies], required: true })), []);
   assert.deepEqual(publicPackageSummary(withStorage({ folders: [movies], label: 'Drive for your films', required: true })).storage, {
     description: null,
-    folders: [{ name: 'Movies', service: 'example-app' }],
+    folders: [{ access: 'read', name: 'Movies', service: 'example-app' }],
     label: 'Drive for your films',
     required: true,
   });
@@ -666,6 +693,51 @@ test('storage folders are checked against their service and reach the summary wi
   assert.ok(validateAppPackageManifest(withStorage({ folders: [{ ...movies, path: '/media/../etc' }] })).length);
   assert.ok(validateAppPackageManifest(withStorage({ folders: [{ ...movies, name: '../escape' }] })).length);
   assert.ok(validateAppPackageManifest(withStorage({ folders: [] })).length);
+});
+
+test('a written folder needs the MOS that mounts it read-write, and reaches the summary as written', () => {
+  const footage = { access: 'write', name: 'Footage', path: '/footage', service: 'example-app' };
+  const withFolder = (folder, minimumMosVersion) => validManifest({ minimumMosVersion, storage: { folders: [folder] } });
+  assert.deepEqual(validateAppPackageManifest(withFolder(footage, '0.25.0')), []);
+  assert.deepEqual(validateAppPackageManifest(withFolder(footage, '0.24.0')), [
+    'a storage folder with access "write" or additionalMounts requires minimumMosVersion 0.25.0 or later.',
+  ]);
+  assert.deepEqual(validateAppPackageManifest(withFolder({ ...footage, access: 'read' }, '0.23.0')), []);
+  assert.ok(validateAppPackageManifest(withFolder({ ...footage, access: 'append' }, '0.25.0')).length);
+  assert.deepEqual(publicPackageSummary(withFolder(footage, '0.25.0')).storage.folders, [{ access: 'write', name: 'Footage', service: 'example-app' }]);
+});
+
+test('a folder shared with more services of the package reaches each at its own path and access', () => {
+  const services = {
+    downloader: { dockerfile: 'Dockerfile', internalPort: 8081 },
+    'example-app': { dockerfile: 'Dockerfile', internalPort: 8080, volumes: ['data:/data'] },
+    player: { dockerfile: 'Dockerfile', internalPort: 8082 },
+  };
+  const media = {
+    additionalMounts: [{ access: 'write', path: '/data', service: 'downloader' }, { path: '/media', service: 'player' }],
+    name: 'Media',
+    path: '/library',
+    service: 'example-app',
+  };
+  const shared = (folder, minimumMosVersion = '0.25.0') => validManifest({ minimumMosVersion, resources: { services }, storage: { folders: [folder] } });
+  assert.deepEqual(validateAppPackageManifest(shared(media)), []);
+  assert.deepEqual(validateAppPackageManifest(shared(media, '0.24.0')), ['a storage folder with access "write" or additionalMounts requires minimumMosVersion 0.25.0 or later.']);
+  assert.deepEqual(validateAppPackageManifest(shared({ ...media, additionalMounts: [{ path: '/again', service: 'example-app' }] })), [
+    'storage.folders[0].additionalMounts[0].service already has this folder; a service gets each folder once.',
+  ]);
+  assert.deepEqual(validateAppPackageManifest(shared({ ...media, additionalMounts: [{ path: '/x', service: 'missing' }] })), [
+    'storage.folders[0].additionalMounts[0].service must name a service in resources.services.',
+  ]);
+  assert.ok(validateAppPackageManifest(shared({ ...media, additionalMounts: [{ path: 'relative', service: 'player' }] })).length);
+  assert.deepEqual(publicPackageSummary(shared(media)).storage.folders, [{ access: 'write', name: 'Media', service: 'example-app' }]);
+
+  const [projection] = renderDryRunProjections(shared(media), [], { folders: [{ driveId: '1A2B-3C4D', name: 'Media' }] });
+  const folders = Object.fromEntries(projection.content.services.map((service) => [service.id, service.folders]));
+  assert.deepEqual(folders, {
+    downloader: [{ access: 'write', drive: '1A2B-3C4D', name: 'Media', path: '/data' }],
+    'example-app': [{ access: 'read', drive: '1A2B-3C4D', name: 'Media', path: '/library' }],
+    player: [{ access: 'read', drive: '1A2B-3C4D', name: 'Media', path: '/media' }],
+  });
 });
 
 test('manifest validation rejects package paths that escape the app folder', () => {
@@ -772,4 +844,31 @@ test('readAppPackageManifest reports all validation details', async () => {
   );
 
   fs.rmSync(packageDir, { recursive: true, force: true });
+});
+
+test('an app is an assistant only by declaring assistant and reading ${mcp.*} in a service environment, from MOS 0.25.0', () => {
+  const assistantManifest = ({ assistant = {}, env = { MCP_URL: '${mcp.url}', MCP_TOKEN: '${mcp.token}' }, minimumMosVersion = '0.25.0', ...rest } = {}) => validManifest({
+    ...(assistant === null ? {} : { assistant }),
+    minimumMosVersion,
+    resources: { services: { 'example-app': { dockerfile: 'Dockerfile', env, internalPort: 8080 } } },
+    ...rest,
+  });
+
+  assert.deepEqual(validateAppPackageManifest(assistantManifest()), []);
+  assert.deepEqual(validateAppPackageManifest(assistantManifest({ assistant: null })), [
+    'resources.services.example-app.env.MCP_URL references ${mcp.url} but the manifest does not declare assistant.',
+    'resources.services.example-app.env.MCP_TOKEN references ${mcp.token} but the manifest does not declare assistant.',
+  ]);
+  assert.deepEqual(validateAppPackageManifest(assistantManifest({ env: { MCP_HOST: '${mcp.host}', MCP_URL: '${mcp.url}' } })), [
+    'resources.services.example-app.env.MCP_HOST references ${mcp.host}; supported mcp keys are enabled, token, url.',
+  ]);
+  assert.deepEqual(validateAppPackageManifest(assistantManifest({ env: { PLAIN: 'yes' } })), [
+    'assistant is declared but no service reads ${mcp.*}, so the app could never reach the suite\'s tools.',
+  ]);
+  assert.deepEqual(validateAppPackageManifest(assistantManifest({ minimumMosVersion: '0.24.0' })), [
+    'assistant requires minimumMosVersion 0.25.0 or later.',
+  ]);
+  assert.ok(validateAppPackageManifest(assistantManifest({ assistant: [] })).includes('assistant must be an object.'));
+  const inWidget = validateAppPackageManifest(assistantManifest({ homepage: { ...validManifest().homepage, widget: { type: 'custom', url: '${mcp.url}' } } }));
+  assert.ok(inWidget.some((error) => error.startsWith('homepage.widget.url must not reference ${mcp.*}')), inWidget.join('\n'));
 });

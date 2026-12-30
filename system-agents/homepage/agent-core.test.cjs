@@ -78,6 +78,8 @@ test('guided package links can include a constrained calendar widget', () => {
 test('a guided link takes only an icon Homepage can draw', () => {
   for (const icon of ['mdi-link', 'firefox.png', '/images/github.svg', 'https://example.com/icon.png']) addEntry(seed, { ...link, icon }, { id });
   assert.throws(() => addEntry(seed, { ...link, icon: 'mdi:link' }, { id }), { code: 'INVALID_GUIDED_FIELD' });
+  assert.throws(() => addEntry(seed, { ...link, name: 'x'.repeat(161) }, { id }), /name can be at most 160 characters/u);
+  assert.throws(() => addEntry(seed, { ...link, description: 'one\ntwo' }, { id }), /description must fit on one line/u);
 });
 
 test('guided link removal uses stable MOS IDs and leaves other entries alone', () => {
@@ -183,6 +185,17 @@ test('managed URL reconciliation updates only MOS-owned app IDs and keeps random
   assert.doesNotMatch(reconciled.content, /stirling-pdf\.mos\.home/u);
   assert.match(reconciled.content, /href: https:\/\/example\.com\/docs/u);
   assert.throws(() => reconcileManagedUrls(withRandom, [{ id: 'not-a-uuid' }]), (error) => error.code === 'INVALID_HOMEPAGE_ID');
+});
+
+test('a guided tile may come without an icon, and reconciling never touches the icon a tile has', () => {
+  const appId = '32345678-1234-4123-8123-123456789abc';
+  const { icon: _icon, ...withoutIcon } = link;
+  const placed = addEntry(seed, { ...withoutIcon, name: 'Stirling' }, { id: appId, managed: true }).content;
+  assert.doesNotMatch(placed.split('Stirling')[1], /icon:/u);
+
+  const chosen = addEntry(seed, { ...link, icon: 'pdf', name: 'Stirling' }, { id: appId, managed: true }).content;
+  const reconciled = reconcileManagedUrls(chosen, [{ icon: { from: 'pdf', to: '/elsewhere.png' }, id: appId }]);
+  assert.match(reconciled.content, /icon: pdf/u);
 });
 
 test('agent reconciles app URLs while regenerating separate home-service routes', async () => {

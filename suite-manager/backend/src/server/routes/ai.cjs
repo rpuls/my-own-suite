@@ -11,7 +11,7 @@ async function ownerConfirmed(setup, input, response) {
   return false;
 }
 
-function aiRoutes({ aiConnections, chatGptTunnel, setup }) {
+function aiRoutes({ aiConnections, chatGptTunnel, setup, terminalAccess }) {
   const fullStatus = async () => ({ ...await aiConnections.status(), tunnel: await chatGptTunnel.status() });
   const answerStatus = async (response) => jsonResponse(response, 200, await fullStatus());
   return [
@@ -60,7 +60,10 @@ function aiRoutes({ aiConnections, chatGptTunnel, setup }) {
       signIn: SIGN_IN,
       bodyLimit: 4 * 1024,
       handler: async ({ body, params: [clientId], response }) => {
-        aiConnections.updateClient(clientId, await body());
+        const input = await body();
+        await aiConnections.updateClient(clientId, input);
+        // An assistant turned off loses terminal access, so turning it on again never restores root without the password.
+        if (input?.enabled === false) await terminalAccess.clientGone(clientId);
         await answerStatus(response);
       },
     },
@@ -71,6 +74,7 @@ function aiRoutes({ aiConnections, chatGptTunnel, setup }) {
       handler: async ({ params: [clientId], response }) => {
         aiConnections.deleteClient(clientId);
         await chatGptTunnel.clientRemoved(clientId);
+        await terminalAccess.clientGone(clientId);
         await answerStatus(response);
       },
     },
@@ -81,8 +85,33 @@ function aiRoutes({ aiConnections, chatGptTunnel, setup }) {
       bodyLimit: 4 * 1024,
       handler: async ({ body, params: [clientId], response }) => {
         if (!await ownerConfirmed(setup, await body(), response)) return;
-        const { token } = aiConnections.rotateClientToken(clientId);
+        const { token } = await aiConnections.rotateClientToken(clientId);
         jsonResponse(response, 200, { status: await fullStatus(), token });
+      },
+    },
+    {
+      method: 'POST',
+      pattern: new RegExp(`^${CLIENT}\\/terminal$`, 'u'),
+      signIn: SIGN_IN,
+      bodyLimit: 4 * 1024,
+      handler: async ({ body, params: [clientId], response }) => {
+        const input = await body();
+        if (!setup.preferences().technicalControls) {
+          jsonResponse(response, 409, { code: 'TERMINAL_NEEDS_DEVELOPER_MODE', error: 'Turn on Developer mode in Settings to give an assistant terminal access.' });
+          return;
+        }
+        if (!await ownerConfirmed(setup, input, response)) return;
+        await terminalAccess.grant(clientId, input?.duration);
+        await answerStatus(response);
+      },
+    },
+    {
+      method: 'DELETE',
+      path: '/settings/ai/terminal',
+      signIn: SIGN_IN,
+      handler: async ({ response }) => {
+        await terminalAccess.end();
+        await answerStatus(response);
       },
     },
     {

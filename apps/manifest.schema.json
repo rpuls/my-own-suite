@@ -221,6 +221,10 @@
                   "encoding": { "enum": ["base64url", "hex"] }
                 },
                 "description": "MOS generates the value at install instead of asking the owner."
+              },
+              "ownerKey": {
+                "type": "boolean",
+                "description": "A generated secret that is the owner's to hold, such as an API key. MOS makes it only when the owner asks, at install or in the app's settings, shows it once, and lets the owner replace or remove it; until then the app runs without it, so the variable that reads it is unset. Only for a value the app reads on every start, never one it stores on first start. Requires secret and generated. Added in MOS 0.25.0."
               }
             }
           }
@@ -269,6 +273,31 @@
       },
       "description": "Present when MOS creates the app's first administrator. The installer asks for the sign-in, the app's address stays on a holding page until the command succeeds, and the password is never stored."
     },
+    "oidc": {
+      "type": "object",
+      "properties": {
+        "redirectPaths": {
+          "type": "array",
+          "minItems": 1,
+          "items": { "type": "string", "pattern": "^/[A-Za-z0-9._~!$&'()*+,;=:@%/-]*$" },
+          "description": "Paths on the app's own address that MOS's sign-in may return to, such as /auth/login. MOS registers each under every name the app answers on. Custom schemes are not accepted, and no path may relay the code to a phone app."
+        },
+        "tokenEndpointAuthMethod": {
+          "enum": ["client_secret_basic", "client_secret_post"],
+          "description": "How the app sends its client secret. Defaults to client_secret_basic."
+        },
+        "pkce": {
+          "type": "boolean",
+          "description": "MOS requires PKCE (S256) unless this is false, for an app that cannot send it."
+        }
+      },
+      "required": ["redirectPaths"],
+      "description": "Present when the app can sign the owner in with their My Own Suite account over OpenID Connect. MOS registers the app as a client and fills ${oidc.*} in its service environment while the app is installed and running and the suite uses HTTPS, whatever the app's source; there is no switch."
+    },
+    "assistant": {
+      "type": "object",
+      "description": "Present when the app acts as an AI assistant toward the suite: MOS lists it under Settings → AI assistants, at Off for every app, and fills ${mcp.*} in its service environment while it is installed. Added in 0.25.0."
+    },
     "resources": {
       "type": "object",
       "required": ["services"],
@@ -276,6 +305,7 @@
         "services": {
           "type": "object",
           "minProperties": 1,
+          "maxProperties": 32,
           "patternProperties": {
             "^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$": {
               "type": "object",
@@ -381,16 +411,46 @@
                 "type": "string",
                 "pattern": "^/[^:,\\u0000]+$",
                 "description": "Absolute path inside the container where the folder appears. No colon or comma."
+              },
+              "access": {
+                "enum": ["read", "write"],
+                "description": "read (the default): mounted read-only, and the owner fills the folder. write: mounted read-write, and the service may create, change and delete files in it. MOS runs a service that writes to any folder as user and group 61000, whatever its image names, and every file on the drive shows as owned by them. A package with a write folder requires minimumMosVersion 0.25.0, and the app stays stopped while its drive can only be read."
+              },
+              "additionalMounts": {
+                "type": "array",
+                "minItems": 1,
+                "maxItems": 16,
+                "items": {
+                  "type": "object",
+                  "required": ["service", "path"],
+                  "properties": {
+                    "service": {
+                      "$ref": "#/$defs/appId",
+                      "description": "Another service of this package that gets the same folder."
+                    },
+                    "path": {
+                      "type": "string",
+                      "pattern": "^/[^:,\\u0000]+$",
+                      "description": "Absolute path inside that container where the folder appears. No colon or comma."
+                    },
+                    "access": {
+                      "enum": ["read", "write"],
+                      "description": "As the folder's own access, for this service alone. Defaults to read."
+                    }
+                  }
+                },
+                "description": "The same folder mounted into more services of this package, such as a downloader and a library manager that share one folder so a file can be moved or hard-linked between them. Each service appears once per folder. Requires minimumMosVersion 0.25.0."
               }
             }
           },
           "description": "The folders, all kept together on one drive."
         }
       },
-      "description": "Folders the app reads from a drive the owner picks at install. MOS creates them as MOS-files/apps/<id>/<name> on that drive and mounts them read-only into the named service; the owner fills the drive from any computer. They are not app volumes: they are not backed up, and uninstalling the app leaves them on the drive. The app never learns where they live. Requires minimumMosVersion 0.23.0."
+      "description": "Folders the app reads, or writes, on a drive or shared folder the owner picks at install. MOS creates them as MOS-files/apps/<id>/<name> there and mounts each into the named service, read-only unless the folder's access is write; the owner reads and fills them from any computer. They are not app volumes: they are not backed up, and uninstalling the app leaves them where they are. The app never learns where they live. Requires minimumMosVersion 0.23.0."
     },
     "routes": {
       "type": "array",
+      "maxItems": 32,
       "items": {
         "type": "object",
         "required": ["host", "service"],
@@ -461,6 +521,11 @@
         "url": {
           "$ref": "#/$defs/httpUrl",
           "description": "Internal health probe URL. Its hostname must be a declared service id; the probe runs on the package network."
+        },
+        "page": {
+          "type": "string",
+          "pattern": "^/(?:[A-Za-z0-9._~!$&'()*+,;=:@%?-][A-Za-z0-9._~!$&'()*+,;=:@%/?-]{0,219})?$",
+          "description": "The path, on the app's first web route, of the page an owner lands on, such as /accounts/login/, at most 221 characters. When set, the app counts as ready only once this page loads with a 2xx status, so Running and Open wait for it. Only for a package whose first route is a web route. Introduced in MOS 0.25.0."
         }
       },
       "description": "How MOS decides the app is up."

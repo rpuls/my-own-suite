@@ -35,6 +35,9 @@ export type LiveProgress = {
 
 export type AddressChange = {
   at: string | null;
+  // The page asking is on a name this move stops serving: it loses its server
+  // partway through, and the rest of the move is followed at the target.
+  closesThisAddress: boolean;
   diagnostics: string | null;
   errorCode: string | null;
   live: LiveProgress;
@@ -87,6 +90,8 @@ export function useSuiteAddress() {
   // history of an earlier one is not mistaken for it.
   const [startedAt, setStartedAt] = useState<string | null>(null);
   const [startedTarget, setStartedTarget] = useState<AddressChange['target']>(null);
+  // Kept from the last answer, because once this page's name closes nothing answers to say so.
+  const [leaving, setLeaving] = useState(false);
 
   // One read of the address status, and the screen is told where it ended:
   // signed out, refused at this address, unreachable, or answered. A domain
@@ -110,6 +115,7 @@ export function useSuiteAddress() {
     const next = await jsonResponse<AddressStatus>(response, 'Unable to load the suite address.');
     setContact('ok');
     setLoadError('');
+    setLeaving(next.lastChange.status === 'applying' && next.lastChange.closesThisAddress);
     setStatus(next);
     return next;
   }
@@ -131,9 +137,10 @@ export function useSuiteAddress() {
     setError('');
     setBusy('change');
     try {
-      const started = await postJson<{ startedAt: string; target: AddressChange['target'] }>('/suite-manager/api/settings/address/change', body, 'The address could not be changed.');
+      const started = await postJson<{ closesThisAddress: boolean; startedAt: string; target: AddressChange['target'] }>('/suite-manager/api/settings/address/change', body, 'The address could not be changed.');
       setStartedAt(started.startedAt);
       setStartedTarget(started.target);
+      setLeaving(started.closesThisAddress);
       await load();
       return true;
     } catch (caught) {
@@ -168,7 +175,10 @@ export function useSuiteAddress() {
   // A finished earlier change names where the suite already is, so it is never this.
   const movingTo = startedTarget || (change?.status === 'applying' ? change.target : null);
 
-  return { applying, busy, cancelChange, contact, dismissOffer, error, loadError, movingTo, outcome, setError, startChange, status };
+  // This page's name closed under the move: what it last showed is stale, and the move goes on elsewhere.
+  const leftBehind = leaving && contact !== 'ok';
+
+  return { applying, busy, cancelChange, contact, dismissOffer, error, leaving, leftBehind, loadError, movingTo, outcome, setError, startChange, status };
 }
 
 export type SuiteAddressController = ReturnType<typeof useSuiteAddress>;

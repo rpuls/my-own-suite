@@ -3,6 +3,7 @@ const fs = require('node:fs');
 const fsp = require('node:fs/promises');
 const http = require('node:http');
 const https = require('node:https');
+const os = require('node:os');
 const path = require('node:path');
 const { packageImageTag } = require('./agent-core.cjs');
 const { appVolumeLabels, appVolumeName, OWNERSHIP_LABELS } = require('../../infrastructure/persistent-state.cjs');
@@ -10,9 +11,10 @@ const { collectPackageFiles, digestAppPackage, parseNamespacedPackageId, verifyS
 const { describeDuration, describeFailure, indent, maskValues, runCommand, tailOutput } = require('../lib/command-output.cjs');
 const { BUILD_TIMINGS_FILENAME, recordBuildTiming } = require('../lib/app-build-timings.cjs');
 const { STORAGE_ATTACH_IDENTIFIER } = require('../../infrastructure/control-plane-runtime.cjs');
-const { STORAGE_REGISTRY_FILENAME } = require('../../shared/storage-contract.cjs');
+const { FILES_ID, STORAGE_REGISTRY_FILENAME } = require('../../shared/storage-contract.cjs');
 const { COMMAND_TIMEOUT_MS, accountOf, aiTokenCommandsOf, parseAccountAnswer, parseAiTokenAnswer } = require('../../shared/app-account-contract.cjs');
 const { CodedError } = require('../../shared/coded-error.cjs');
+const { readPlatformRevision } = require('../../shared/platform-revision.cjs');
 const { PausedPages, pausedByDrives } = require('./paused-pages.cjs');
 const { AppStorage, STORAGE_DRIVE_LABEL, StorageError } = require('./storage.cjs');
 
@@ -32,12 +34,30 @@ const DOCKER_BINARY = process.env.MOS_DOCKER_BINARY || '/usr/bin/docker';
 // diagnose a crash loop and small enough that fifty containers cannot fill a
 // modest disk.
 const CONTAINER_LOG_ARGS = ['--log-opt', 'max-size=10m', '--log-opt', 'max-file=3'];
+// Each container keeps its own grace, so every stop honours it: an apply, a drive
+// eject and a server shutdown. Docker's 10 s killed apps still saving their state.
+const STOP_GRACE_SECONDS = 30;
+const CONTAINER_STOP_ARGS = ['--stop-timeout', String(STOP_GRACE_SECONDS)];
+const STOP_TIMEOUT_MS = (STOP_GRACE_SECONDS + 90) * 1000;
+
+// The suite's own names resolve to this host, where Caddy answers with the real
+// certificate, so an app never depends on the router sending a request back in.
+function hostAliasArgs(service) {
+  return (service.hostAliases || []).flatMap((name) => ['--add-host', `${name}:host-gateway`]);
+}
+// Left to choose, Docker gives each network a /16 or /20 from a list of about 31,
+// so a server ran out at roughly thirty apps. A /24 from private space fits
+// thousands; 172.16/12 comes first because home routers use it least.
+const PACKAGE_SUBNET_BLOCKS = ['172.16.0.0/12', '192.168.0.0/16', '10.0.0.0/8'];
 // A running app is waited for, because a first start or an update can run every database
 // migration it has (Paperless-ngx needed 99 s on a CI runner); only one that hangs waits it out.
 const HEALTH_TIMEOUT_MS = 15 * 60_000;
 // Base images are fetched before the build, on a clock of their own: a multi-GB
 // first download on a fresh or restored machine is not a build that hung.
 const BASE_IMAGE_PULL_TIMEOUT_MS = 40 * 60_000;
+// A registry that answers "busy" is asked again, on the update agent's fetch policy;
+// a download that ran out its clock is not.
+const BASE_IMAGE_PULL_RETRY_DELAYS_MS = [1_000, 3_000];
 // Each layer on a multi-GB base is committed in full: ONLYOFFICE's eleven steps took over five
 // minutes on a 4-CPU cloud server (2026-11-27).
 const BUILD_TIMEOUT_MS = 15 * 60_000;
@@ -50,6 +70,7 @@ const CRASH_CHECK_INTERVAL_MS = 5_000;
 const ADDRESS_TIMEOUT_MS = 5 * 60_000;
 const ADDRESS_RETRY_MS = 2_000;
 const HEALTH_REFRESH_TIMEOUT_MS = 5_000;
+const PAGE_REDIRECT_LIMIT = 5;
 // What a failure report quotes from each container's own log. A crash loop
 // prints its reason in its last few lines; the full log stays in the
 // diagnostics bundle.
@@ -80,10 +101,13 @@ function expectedManifestId(packageId) {
 
 const FAILURE_MESSAGES = {
   build: ['APP_BUILD_FAILED', 'The app image could not be built.'],
+  cancelled: ['APP_START_CANCELLED', 'The app was stopped while MOS waited for it to answer.'],
   'caddy-reload': ['APP_CADDY_RELOAD_FAILED', 'Caddy could not reload the app route.'],
   'caddy-validation': ['APP_CADDY_VALIDATION_FAILED', 'The generated app route did not pass Caddy validation.'],
+  certificate: ['APP_CERTIFICATE_PENDING', 'The app is running, but its address has no certificate a browser would trust yet.'],
   health: ['APP_HEALTH_FAILED', 'The app container started but did not become healthy in time.'],
   network: ['APP_NETWORK_CONNECT_FAILED', 'The app integration network could not be connected.'],
+  'port-taken': ['APP_PORT_TAKEN', 'Another program on this server uses the port MOS gave this app. Try again and MOS gives it another one.'],
   remove: ['APP_RUNTIME_REMOVE_FAILED', 'The app runtime could not be removed.'],
   run: ['APP_RUN_FAILED', 'The app container could not be started.'],
   snapshot: ['APP_PACKAGE_SNAPSHOT_FAILED', 'The validated app package could not be snapshotted.'],
@@ -120,6 +144,19 @@ class AppApplyError extends Error {
     this.details = details;
     this.statusCode = 502;
   }
+}
+
+// Carries the port, so Suite Manager can give that service another before the retry.
+function portTakenFailure(service, details) {
+  const failure = new AppApplyError('port-taken', details);
+  failure.port = service.loopbackPort;
+  failure.statusCode = 409;
+  return failure;
+}
+
+function loopbackPortTaken(error, port) {
+  const output = String(error?.output || '');
+  return Number.isInteger(port) && /address already in use|port is already allocated/iu.test(output) && output.includes(`127.0.0.1:${port}`);
 }
 
 const OPEN_ROUTES_FILENAME = 'open-routes.caddy';
@@ -189,6 +226,57 @@ function exec(file, args, options = {}) {
   return runCommand(file, args, options);
 }
 
+function parseCidr(cidr) {
+  const [address, bits] = cidr.split('/');
+  const size = 2 ** (32 - Number(bits));
+  const value = address.split('.').reduce((total, octet) => total * 256 + Number(octet), 0);
+  const start = value - (value % size);
+  return { end: start + size - 1, start };
+}
+
+function rangesOverlap(left, right) {
+  return left.start <= right.end && right.start <= left.end;
+}
+
+function formatIpv4(value) {
+  return [24, 16, 8, 0].map((shift) => Math.floor(value / 2 ** shift) % 256).join('.');
+}
+
+function* packageSubnets() {
+  for (const block of PACKAGE_SUBNET_BLOCKS) {
+    const { end, start } = parseCidr(block);
+    for (let value = start; value < end; value += 256) yield `${formatIpv4(value)}/24`;
+  }
+}
+
+function interfaceIpv4Ranges(interfaces) {
+  return Object.values(interfaces).flat()
+    .filter((entry) => entry && entry.family === 'IPv4' && !entry.internal && entry.cidr)
+    .map((entry) => parseCidr(entry.cidr));
+}
+
+const WIDEST_LOCAL_ROUTE_MASK = 0xff000000;
+
+// /proc/net/route writes addresses as little-endian hex. A route wider than /8, such as
+// the default or a VPN's 0.0.0.0/1 pair, stands for the internet and rules out no range.
+function parseRouteTable(text) {
+  const littleEndian = (hex) => Buffer.from(hex.padStart(8, '0'), 'hex').readUInt32LE(0);
+  return String(text || '').split('\n').slice(1)
+    .map((line) => line.trim().split(/\s+/u))
+    .filter((fields) => fields.length >= 8 && /^[0-9a-f]{8}$/iu.test(fields[1]) && /^[0-9a-f]{8}$/iu.test(fields[7]))
+    .map((fields) => ({ destination: littleEndian(fields[1]), mask: littleEndian(fields[7]) }))
+    .filter(({ mask }) => mask >= WIDEST_LOCAL_ROUTE_MASK)
+    .map(({ destination, mask }) => ({ end: destination + (2 ** 32 - mask) - 1, start: destination }));
+}
+
+function readRouteTable() {
+  try {
+    return fs.readFileSync('/proc/net/route', 'utf8');
+  } catch {
+    return '';
+  }
+}
+
 async function atomicWrite(target, content, mode = 0o644) {
   await fsp.mkdir(path.dirname(target), { recursive: true });
   const temporary = `${target}.tmp-${process.pid}`;
@@ -212,6 +300,7 @@ async function restore(source, target) {
 // tampered sidecar or an odd manifest version cannot widen a reclamation into
 // some unrelated image on the host.
 const RECLAIMABLE_IMAGE_PATTERN = /^mos-app-[a-z0-9][a-z0-9-]{0,130}:[0-9A-Za-z.-]{1,48}-pkg-[a-f0-9]{12}-src-[a-f0-9]{12}$/u;
+const PACKAGE_NETWORK_PATTERN = /^mos-app-[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/u;
 
 // Name every image built for a package snapshot. The manifest must be one this
 // caller has already verified against its digest, because it is what decides
@@ -294,12 +383,18 @@ function removeAppRouteBlock(currentRoutes, packageId) {
 // Rejects with what the last probe saw on `lastProbe`: a connection refused
 // and an HTTP 503 are different failures with different fixes. `crashed` names
 // a crash loop, which no amount of waiting turns into an answer.
-function waitForHttp(url, { crashCheckMs = CRASH_CHECK_INTERVAL_MS, crashed = async () => null, deadlineMs = HEALTH_TIMEOUT_MS, host } = {}) {
+// `signal` ends the wait as APP_CANCELLED at the next retry; `onProbe` hears each failed probe.
+function waitForHttp(url, { crashCheckMs = CRASH_CHECK_INTERVAL_MS, crashed = async () => null, deadlineMs = HEALTH_TIMEOUT_MS, host, onProbe = () => {}, signal = null } = {}) {
   const started = Date.now();
   let checkedAt = started;
   let lastProbe = 'no answer';
   return new Promise((resolve, reject) => {
     const fail = (message, details = {}) => reject(Object.assign(new Error(message), { lastProbe, waitedMs: Date.now() - started, ...details }));
+    const missed = (probe) => {
+      lastProbe = probe;
+      onProbe(probe);
+      retry();
+    };
     const attempt = () => {
       const request = http.get(url, { headers: { Host: host }, timeout: 3000 }, (response) => {
         response.resume();
@@ -307,16 +402,16 @@ function waitForHttp(url, { crashCheckMs = CRASH_CHECK_INTERVAL_MS, crashed = as
           resolve();
           return;
         }
-        lastProbe = `HTTP ${response.statusCode}`;
-        retry();
+        missed(`HTTP ${response.statusCode}`);
       });
       request.on('timeout', () => request.destroy(new Error('TIMEOUT')));
-      request.on('error', (error) => {
-        lastProbe = error?.message === 'TIMEOUT' ? 'no reply within 3s' : String(error?.code || error?.message || 'connection failed');
-        retry();
-      });
+      request.on('error', (error) => missed(error?.message === 'TIMEOUT' ? 'no reply within 3s' : String(error?.code || error?.message || 'connection failed')));
     };
     const retry = async () => {
+      if (signal?.aborted) {
+        fail('APP_CANCELLED');
+        return;
+      }
       if (Date.now() - started >= deadlineMs) {
         fail('HEALTH_TIMEOUT');
         return;
@@ -336,26 +431,52 @@ function waitForHttp(url, { crashCheckMs = CRASH_CHECK_INTERVAL_MS, crashed = as
 }
 
 // One request through this machine's Caddy, checking the certificate as a browser would.
-function probeAddress(publicUrl) {
-  const url = new URL(publicUrl);
+function requestThroughCaddy(url) {
   const secure = url.protocol === 'https:';
   return new Promise((resolve) => {
     const request = (secure ? https : http).request({
       agent: false,
       headers: { Host: url.host },
       host: '127.0.0.1',
-      path: url.pathname,
+      path: `${url.pathname}${url.search}`,
       port: secure ? 443 : 80,
       ...(secure ? { servername: url.hostname } : {}),
       timeout: 5000,
     }, (response) => {
       response.resume();
-      resolve(response.statusCode < 500 ? { ok: true } : { ok: false, probe: `HTTP ${response.statusCode}` });
+      resolve({ location: response.headers.location, status: response.statusCode });
     });
     request.on('timeout', () => request.destroy(new Error('TIMEOUT')));
-    request.on('error', (error) => resolve({ ok: false, probe: describeConnectionError(error) }));
+    request.on('error', (error) => resolve({ ...(secure && isCertificateFailure(error) ? { awaiting: 'certificate' } : {}), probe: describeConnectionError(error) }));
     request.end();
   });
+}
+
+async function probeAddress(publicUrl) {
+  const { awaiting, probe, status } = await requestThroughCaddy(new URL(publicUrl));
+  if (probe) return { ...(awaiting ? { awaiting } : {}), ok: false, probe };
+  return status < 500 ? { ok: true } : { ok: false, probe: `HTTP ${status}` };
+}
+
+// The page an owner lands on loads: a 2xx, reached only through redirects on its own host.
+async function probePage(pageUrl, request = requestThroughCaddy) {
+  let url = new URL(pageUrl);
+  for (let redirects = 0; ; redirects += 1) {
+    const { awaiting, location, probe, status } = await request(url);
+    if (probe) return { ...(awaiting ? { awaiting } : {}), ok: false, probe };
+    if (status >= 200 && status < 300) return { ok: true };
+    if (status < 300 || status >= 400 || !location) return { ok: false, probe: `HTTP ${status} from ${url.pathname}` };
+    const next = new URL(location, url);
+    if (next.hostname !== url.hostname) return { ok: false, probe: `HTTP ${status} to ${next.host}` };
+    if (redirects >= PAGE_REDIRECT_LIMIT) return { ok: false, probe: `more than ${PAGE_REDIRECT_LIMIT} redirects from ${new URL(pageUrl).pathname}` };
+    url = next;
+  }
+}
+
+// The handshake failed or the certificate was refused, as against no answer at all:
+// Caddy answers with a TLS alert while it holds no certificate for the name.
+function isCertificateFailure(error) {
+  return /^(?:ERR_SSL_|ERR_TLS_|EPROTO$)|CERT|UNABLE_TO_|SELF_SIGNED/u.test(String(error?.code || ''));
 }
 
 // A refused handshake arrives as a bare EPROTO; OpenSSL's reason is inside the message.
@@ -363,6 +484,37 @@ function describeConnectionError(error) {
   if (error?.message === 'TIMEOUT') return 'no reply within 5s';
   const tlsReason = /SSL routines:[^:]*:([^:\n]+)/u.exec(String(error?.message))?.[1];
   return [error?.code, tlsReason].filter(Boolean).join(': ') || 'connection failed';
+}
+
+function serviceVolumeNames(packageId, service) {
+  return (service.volumes || []).map(String).filter((volume) => volume.indexOf(':') > 0).map((volume) => appVolumeName(packageId, volume.slice(0, volume.indexOf(':'))));
+}
+
+// What one app's start is doing, for the screen waiting on it, and the switch that ends its health wait.
+class StartProgress {
+  constructor(now) {
+    this.now = now;
+    this.controller = new AbortController();
+    this.lastProbe = null;
+    this.settled = new Promise((resolve) => { this.settle = resolve; });
+    this.enter('build');
+  }
+
+  enter(phase) {
+    this.phase = phase;
+    this.phaseStartedAt = this.now();
+  }
+
+  view() {
+    const waiting = this.phase === 'health';
+    return {
+      cancellable: waiting && !this.controller.signal.aborted,
+      lastProbe: this.lastProbe,
+      phase: this.phase,
+      seconds: Math.max(0, Math.floor((this.now() - this.phaseStartedAt) / 1000)),
+      ...(waiting ? { budgetSeconds: HEALTH_TIMEOUT_MS / 1000 } : {}),
+    };
+  }
 }
 
 class SystemAppAdapter {
@@ -380,9 +532,13 @@ class SystemAppAdapter {
     execute = exec,
     executeCapture = undefined,
     now = () => Date.now(),
+    platformRevision = readPlatformRevision(),
     pause = (ms) => new Promise((resolve) => { setTimeout(resolve, ms); }),
     pausedPages,
     probeAddress: probe = probeAddress,
+    probePage: pageProbe = probePage,
+    networkInterfaces = os.networkInterfaces,
+    readRoutes = readRouteTable,
     routesPath = APP_ROUTES_PATH,
     runtimeDir,
     storage,
@@ -395,7 +551,9 @@ class SystemAppAdapter {
     this.caddyBinary = caddyBinary;
     this.dockerBinary = dockerBinary;
     this.execute = execute;
+    this.networkInterfaces = networkInterfaces;
     this.now = now;
+    this.platformRevision = platformRevision;
     // Derived from the plain runner rather than defaulted to the real system,
     // so a harness that stubs only `execute` sees the explicit labeled
     // `volume create` instead of this adapter reaching around the stub to the
@@ -407,8 +565,13 @@ class SystemAppAdapter {
     });
     this.pause = pause;
     this.probeAddress = probe;
+    this.probePage = pageProbe;
+    this.readRoutes = readRoutes;
     this.routesPath = routesPath;
     this.pausedPages = pausedPages || new PausedPages({ appNameOf: (packageId) => this.installedAppName(packageId), routesPath });
+    this.reopening = Promise.resolve();
+    this.starting = new Map();
+    this.readOnlyHeld = new Map();
     this.storage = storage || new AppStorage({
       registryPath: path.join(path.dirname(appPackageRoot), STORAGE_REGISTRY_FILENAME),
       execute: this.execute,
@@ -429,13 +592,45 @@ class SystemAppAdapter {
     return this.reattachDrive(driveId);
   }
 
+  // A managed update restarts this agent, and every drive or share an older MOS
+  // opened with other owners or another driver is opened again, its apps with it.
+  // Applies wait for this, so none starts an app on a mount about to close.
+  reopenOutdatedMounts() {
+    this.reopening = (async () => {
+      await this.storage.sealIdleMountPoints();
+      for (const drive of await this.storage.drives()) {
+        if (!drive.mountPath || !await this.storage.outdatedMount(drive.id)) continue;
+        await this.reattachDrive(drive.id).then(
+          ({ restarted }) => this.logDriveEvent(`${drive.id} opened again with this release's options; restarted ${restarted} container(s)`),
+          (error) => this.logDriveEvent(`${drive.id}: not opened again: ${describeFailure(error, 'Opening the drive').join('\n')}`),
+        );
+      }
+    })();
+    return this.reopening;
+  }
+
+  // A drive that opened read-only keeps its writers stopped; they start on the
+  // next attach that opens it read-write, from a replug or Use it again.
   async reattachDrive(driveId) {
-    await this.storage.attach(driveId);
+    const stopped = await this.storage.replacesMount?.(driveId) ? await this.driveContainers(driveId) : [];
+    if (stopped.length) await this.execute(this.dockerBinary, ['stop', ...stopped], { timeoutMs: 180_000 });
+    let readOnly;
+    try {
+      ({ readOnly } = await this.storage.attach(driveId));
+    } catch (error) {
+      // Started again only on the mount they had; never on the bare folder under it, which is the system disk.
+      if (stopped.length && await this.storage.isOpen(driveId)) await this.execute(this.dockerBinary, ['start', ...stopped], { timeoutMs: 180_000 }).catch(() => {});
+      await this.syncPausedPages();
+      throw error;
+    }
+    this.readOnlyHeld.delete(driveId);
     if (!this.storage.isRemembered(driveId)) return { attached: true, restarted: 0 };
-    const containers = await this.driveContainers(driveId);
-    if (containers.length) await this.execute(this.dockerBinary, ['restart', ...containers], { timeoutMs: 180_000 });
+    const held = readOnly ? await this.driveContainers(driveId, { writers: true }) : [];
+    const containers = (await this.driveContainers(driveId)).filter((id) => !held.includes(id));
+    if (held.length) await this.execute(this.dockerBinary, ['stop', ...held], { timeoutMs: 180_000 });
+    if (containers.length) await this.execute(this.dockerBinary, [stopped.length ? 'start' : 'restart', ...containers], { timeoutMs: 180_000 });
     await this.syncPausedPages();
-    return { attached: true, restarted: containers.length };
+    return { attached: true, held: held.length, restarted: containers.length };
   }
 
   // What each paused app's own address says. Never fatal: the page is a courtesy,
@@ -449,20 +644,26 @@ class SystemAppAdapter {
     }
   }
 
+  // An external package is installed as `x-<source>-<manifest id>`, which no
+  // snapshot records, so it is named only when a single snapshot fits.
   installedAppName(packageId) {
+    const sourced = [];
     for (const instance of fs.readdirSync(this.appPackageRoot, { withFileTypes: true }).filter((entry) => entry.isDirectory())) {
       try {
         const manifest = JSON.parse(fs.readFileSync(path.join(this.appPackageRoot, instance.name, 'installed', 'manifest.json'), 'utf8'));
         if (manifest.id === packageId || instance.name === packageId) return manifest.name;
+        if (new RegExp(`^x-[a-z0-9]+-${manifest.id}$`, 'u').test(packageId)) sourced.push(manifest.name);
       } catch {}
     }
-    return null;
+    return sourced.length === 1 ? sourced[0] : null;
   }
 
   // Only the services given folders carry the drive's label, so an app's other
-  // containers keep running while its drive is away.
-  async driveContainers(driveId) {
-    const output = await this.executeCapture(this.dockerBinary, ['ps', '--all', '--quiet', '--filter', `label=${STORAGE_DRIVE_LABEL}.${driveId}`], { timeoutMs: 30_000 });
+  // containers keep running while its drive is away. A writer's label says `write`.
+  async driveContainers(driveId, { running = false, writers = false } = {}) {
+    const label = `${STORAGE_DRIVE_LABEL}.${driveId}${writers ? '=write' : ''}`;
+    const filters = running ? ['--filter', 'status=running'] : ['--all'];
+    const output = await this.executeCapture(this.dockerBinary, ['ps', ...filters, '--quiet', '--filter', `label=${label}`], { timeoutMs: 30_000 });
     return String(output || '').split(/\s+/u).filter(Boolean);
   }
 
@@ -516,26 +717,52 @@ class SystemAppAdapter {
     }
   }
 
+  // Checked every few seconds, since the kernel's sign-ins with an old password count toward a NAS's lockout.
+  async closeSharesRefusingSignIn() {
+    if (this.checkingSignIns) return;
+    this.checkingSignIns = true;
+    try {
+      for (const { detail, id } of await this.storage.sharesRefusingSignIn()) await this.closeRefusedShare(id, detail);
+    } finally {
+      this.checkingSignIns = false;
+    }
+  }
+
+  // The kernel signs in with the old password for as long as any container holds the mount,
+  // so its apps stop as on Disconnect; saving the new password starts them again.
+  async closeRefusedShare(id, detail) {
+    const containers = await this.driveContainers(id, { running: true });
+    if (containers.length) await this.execute(this.dockerBinary, ['stop', ...containers], { timeoutMs: 180_000 });
+    await this.storage.closeRefusedShare(id, detail);
+    await this.logDriveEvent(`shared folder ${id}: the NAS refused its saved password; closed it and stopped ${containers.length} container(s)`);
+    await this.syncPausedPages();
+  }
+
+  // The kernel turns a drive read-only after an I/O error without any event, so a
+  // minute check stops the apps saving to it and starts them once it is writable.
+  async holdReadOnlyWriters() {
+    for (const drive of await this.storage.drives()) {
+      const held = this.readOnlyHeld.get(drive.id) || [];
+      if (drive.state === 'read-only') {
+        const running = await this.driveContainers(drive.id, { running: true, writers: true });
+        if (!running.length) continue;
+        await this.execute(this.dockerBinary, ['stop', ...running], { timeoutMs: 180_000 });
+        this.readOnlyHeld.set(drive.id, [...new Set([...held, ...running])]);
+        await this.logDriveEvent(`drive ${drive.id} turned read-only; stopped ${running.length} container(s) that save to it`);
+      } else if (held.length) {
+        this.readOnlyHeld.delete(drive.id);
+        if (drive.state !== 'ready') continue;
+        await this.execute(this.dockerBinary, ['start', ...held], { timeoutMs: 180_000 }).then(
+          () => this.logDriveEvent(`drive ${drive.id} can be written again; started ${held.length} container(s)`),
+          (error) => this.logDriveEvent(`drive ${drive.id} can be written again; not every app started: ${error.message}`),
+        );
+      }
+    }
+  }
+
   async formatInstallerStick(devicePath) {
     await this.storage.formatInstallerStick(devicePath);
     await this.logDriveEvent(`install stick ${devicePath} formatted for storage`);
-  }
-
-  async checkDrive(driveId) {
-    const containers = await this.driveContainers(driveId);
-    if (containers.length) await this.execute(this.dockerBinary, ['stop', ...containers], { timeoutMs: 180_000 });
-    try {
-      await this.storage.check(driveId);
-      await this.logDriveEvent(`drive ${driveId} checked; open read-write again`);
-    } catch (error) {
-      await this.logDriveEvent(`drive ${driveId}: check did not help: ${error.message}`);
-      throw error;
-    } finally {
-      // Without a mounted drive their binds have no source and they refuse to start.
-      if (containers.length) await this.execute(this.dockerBinary, ['start', ...containers], { timeoutMs: 180_000 }).catch(() => {});
-      await this.syncPausedPages();
-    }
-    return { restarted: containers.length };
   }
 
   // Into the plug-in unit's journal, so diagnostics show what the owner pressed
@@ -549,9 +776,12 @@ class SystemAppAdapter {
   // A bind made with --mount refuses a missing source instead of creating it, so
   // a folder can never silently land on the system disk. The drive claims follow
   // what this apply mounts, so a rolled-back drive change lets go of its drive.
+  // Only a folder the package declares written is bound read-write, and only its
+  // service runs as the files identity, whatever user its image names.
   async containerMountArgs(packageId, services) {
     const byService = new Map();
     const mountedDrives = new Set();
+    const writtenDrives = new Set();
     for (const service of services) {
       const args = [];
       for (const volume of service.volumes || []) {
@@ -565,32 +795,106 @@ class SystemAppAdapter {
           if (error instanceof StorageError) failure.message = error.message;
           throw failure;
         });
-        for (const bind of binds) args.push('--mount', `type=bind,source=${bind.source},target=${bind.target},readonly`);
-        const drives = new Set(binds.map((bind) => bind.drive));
-        for (const drive of drives) {
-          args.push('--label', `${STORAGE_DRIVE_LABEL}.${drive}=true`);
+        for (const bind of binds) args.push('--mount', `type=bind,source=${bind.source},target=${bind.target}${bind.access === 'write' ? '' : ',readonly'}`);
+        const written = new Set(binds.filter((bind) => bind.access === 'write').map((bind) => bind.drive));
+        if (written.size) args.push('--user', `${FILES_ID}:${FILES_ID}`);
+        for (const drive of new Set(binds.map((bind) => bind.drive))) {
+          args.push('--label', `${STORAGE_DRIVE_LABEL}.${drive}=${written.has(drive) ? 'write' : 'true'}`);
           mountedDrives.add(drive);
+          if (written.has(drive)) writtenDrives.add(drive);
         }
       }
       byService.set(service.id, args);
     }
-    this.storage.release(packageId, [...mountedDrives]);
+    this.releaseClaims(packageId, [...mountedDrives], [...writtenDrives]);
     return byService;
   }
 
-  waitUntilHealthy(runtime) {
-    return this.waitForReady(runtime.healthTarget, { crashed: () => this.crashLoopOf(runtime), host: runtime.healthHost });
+  // A drive record this MOS cannot read keeps the claims it holds. It must not stop an
+  // app without folders from starting, nor an uninstall: an app with folders failed already.
+  releaseClaims(packageId, keptDrives = [], writtenDrives = []) {
+    try {
+      this.storage.release(packageId, keptDrives, writtenDrives);
+    } catch (error) {
+      if (error.code !== 'STORAGE_RECORD_UNREADABLE') throw error;
+      process.stderr.write(`[mos-app-agent] ${packageId}: drive claims left as they were: ${error.message}\n`);
+    }
   }
 
-  // Each app's containers by state, so an app Docker stopped is not shown as running.
-  async containerStates() {
-    const output = await this.executeCapture(this.dockerBinary, ['ps', '--all', '--filter', 'label=mos.package', '--format', '{{.Label "mos.package"}} {{.State}}'], { timeoutMs: 10_000 });
-    const states = {};
-    for (const line of String(output || '').split('\n')) {
-      const [packageId, state] = line.trim().split(' ');
-      if (packageId && state) (states[packageId] ||= []).push(state);
+  // A service that writes to a drive runs as the files identity, so the volumes it
+  // keeps its own state in are handed to that identity after `docker create` has
+  // filled them from the image, and before it first starts.
+  containerArgs({ mounts, networkName, packageDigest, packageId, packageVersion, service, serviceCount, sourceRevision }) {
+    return [
+      '--name', this.containerName(packageId, service.id, serviceCount), '--restart', 'unless-stopped',
+      ...CONTAINER_LOG_ARGS,
+      ...CONTAINER_STOP_ARGS,
+      '--network', networkName, '--network-alias', service.id,
+      ...hostAliasArgs(service),
+      ...(service.public ? ['--publish', `127.0.0.1:${service.loopbackPort}:${service.internalPort}`] : []),
+      '--label', `mos.package=${packageId}`,
+      '--label', `mos.service=${service.id}`,
+      '--label', `mos.package-version=${packageVersion}`,
+      '--label', `mos.package-digest=${packageDigest}`,
+      '--label', `mos.source-revision=${sourceRevision}`,
+      ...this.platformRevisionLabelArgs(),
+      ...Object.entries(service.environment || {}).sort(([left], [right]) => left.localeCompare(right)).flatMap(([key, value]) => ['--env', `${key}=${value}`]),
+      ...mounts.get(service.id),
+      service.imageTag,
+    ];
+  }
+
+  async runContainer(packageId, service, args) {
+    const options = { mask: environmentSecrets([service]), timeoutMs: 60000 };
+    const name = args[args.indexOf('--name') + 1];
+    if (!args.includes('--user')) return this.execute(this.dockerBinary, ['run', '--detach', ...args], options);
+    await this.execute(this.dockerBinary, ['create', ...args], options);
+    for (const volume of serviceVolumeNames(packageId, service)) await this.giveVolumeToFilesIdentity(volume);
+    return this.execute(this.dockerBinary, ['start', name], { timeoutMs: 60000 });
+  }
+
+  async giveVolumeToFilesIdentity(volume) {
+    const mountpoint = String(await this.executeCapture(this.dockerBinary, ['volume', 'inspect', '--format', '{{.Mountpoint}}', volume], { timeoutMs: 10000 })).trim();
+    if (fs.statSync(mountpoint).uid === FILES_ID) return;
+    await this.execute('chown', ['-R', `${FILES_ID}:${FILES_ID}`, mountpoint], { timeoutMs: 10 * 60_000 });
+  }
+
+  waitUntilHealthy(runtime, { onProbe, signal } = {}) {
+    return this.waitForReady(runtime.healthTarget, { crashed: () => this.crashLoopOf(runtime), host: runtime.healthHost, onProbe, signal });
+  }
+
+  startsInProgress() {
+    return Object.fromEntries([...this.starting].map(([packageId, progress]) => [packageId, progress.view()]));
+  }
+
+  // Answers once the start has settled, so nothing can retry over containers still being removed.
+  async cancelStart(packageId) {
+    const progress = this.starting.get(packageId);
+    if (!progress) throw new CodedError('APP_NOT_STARTING', 'MOS is not starting this app.', { statusCode: 409 });
+    if (progress.phase !== 'health') {
+      throw new CodedError('APP_START_NOT_CANCELLABLE', 'MOS can stop an app once it waits for the app to answer, not while it builds or starts it.', { statusCode: 409 });
     }
-    return states;
+    progress.controller.abort();
+    await progress.settled;
+    return { status: 'cancelled' };
+  }
+
+  // Each app's containers by state, so an app Docker stopped is not shown as running,
+  // and when its containers last started, so an app Docker restarted by itself after
+  // a reboot is not taken as answering before it has.
+  async containerStates() {
+    const ids = String(await this.executeCapture(this.dockerBinary, ['ps', '--all', '--quiet', '--filter', 'label=mos.package'], { timeoutMs: 10_000 }) || '').split(/\s+/u).filter(Boolean);
+    const states = {};
+    const startedAt = {};
+    if (!ids.length) return { startedAt, states };
+    const output = await this.executeCapture(this.dockerBinary, ['inspect', '--format', '{{index .Config.Labels "mos.package"}} {{.State.Status}} {{.State.StartedAt}}', ...ids], { timeoutMs: 10_000 });
+    for (const line of String(output || '').split('\n')) {
+      const [packageId, state, started] = line.trim().split(' ');
+      if (!packageId || !state) continue;
+      (states[packageId] ||= []).push(state);
+      if (started && (!startedAt[packageId] || started > startedAt[packageId])) startedAt[packageId] = started;
+    }
+    return { startedAt, states };
   }
 
   async crashLoopOf({ packageId, services }) {
@@ -602,14 +906,14 @@ class SystemAppAdapter {
     return null;
   }
 
-  async waitForAppAddress({ publicUrl }) {
+  async waitForAppAddress({ page = null, publicUrl }) {
     const started = this.now();
     for (;;) {
-      const result = await this.probeAddress(publicUrl);
+      const result = page ? await this.probePage(page) : await this.probeAddress(publicUrl);
       const seconds = Math.round((this.now() - started) / 1000);
       if (result.ok) return { seconds, status: 'ready' };
       if (this.now() - started >= ADDRESS_TIMEOUT_MS) {
-        return { awaiting: /ssl|tls|cert|verify/iu.test(result.probe) ? 'certificate' : 'answer', lastProbe: result.probe, seconds, status: 'waiting' };
+        return { awaiting: result.awaiting || 'answer', lastProbe: result.probe, seconds, status: 'waiting' };
       }
       await this.pause(ADDRESS_RETRY_MS);
     }
@@ -631,13 +935,7 @@ class SystemAppAdapter {
   // — and must refuse loudly instead of silently adopting that data. Volumes
   // created before labeling existed carry no binding and stay accepted.
   async ensureAppVolumes({ instanceId, packageId, services }) {
-    const names = new Set();
-    for (const service of services) {
-      for (const volume of service.volumes || []) {
-        const separator = String(volume).indexOf(':');
-        if (separator > 0) names.add(appVolumeName(packageId, String(volume).slice(0, separator)));
-      }
-    }
+    const names = new Set(services.flatMap((service) => serviceVolumeNames(packageId, service)));
     for (const name of names) {
       const state = await this.appVolumeState(name);
       if (!state.exists) {
@@ -677,6 +975,27 @@ class SystemAppAdapter {
 
   networkName(packageId) {
     return `mos-app-${packageId}`;
+  }
+
+  // Docker refuses a subnet another network holds, so that refusal moves on to the
+  // next one. The host's interfaces and routes are skipped first: Docker does not
+  // check them, and a network over one would cut the server off from those machines.
+  async ensurePackageNetwork(networkName) {
+    const exists = await this.executeCapture(this.dockerBinary, ['network', 'inspect', '--format', '{{.Name}}', networkName], { timeoutMs: 30000 }).then(() => true, () => false);
+    if (exists) return;
+    const hostRanges = [...interfaceIpv4Ranges(this.networkInterfaces()), ...parseRouteTable(this.readRoutes())];
+    for (const subnet of packageSubnets()) {
+      if (hostRanges.some((range) => rangesOverlap(range, parseCidr(subnet)))) continue;
+      try {
+        await this.execute(this.dockerBinary, ['network', 'create', '--subnet', subnet, networkName], { timeoutMs: 30000 });
+        return;
+      } catch (error) {
+        const output = String(error?.output || error?.message || '');
+        if (/already exists/iu.test(output)) return;
+        if (!/pool overlaps/iu.test(output)) throw error;
+      }
+    }
+    throw new Error(`Every address range MOS gives app networks is taken, so ${networkName} could not be created.`);
   }
 
   async snapshotAppPackage({ instanceId, packageDigest, packageId }) {
@@ -797,13 +1116,24 @@ class SystemAppAdapter {
     return this.execute(this.dockerBinary, ['image', 'inspect', '--format', '{{.Id}}', image], { timeoutMs: 30000 }).then(() => true, () => false);
   }
 
+  async pullBaseImage(image) {
+    for (const delayMs of [...BASE_IMAGE_PULL_RETRY_DELAYS_MS, null]) {
+      try {
+        return await this.execute(this.dockerBinary, ['pull', image], { timeoutMs: BASE_IMAGE_PULL_TIMEOUT_MS });
+      } catch (error) {
+        if (delayMs === null || error?.timedOut) throw error;
+        await this.pause(delayMs);
+      }
+    }
+  }
+
   async buildServiceImage(service, { cwd, labels }, onActivity) {
     // The tag names the package digest and source revision, so an image under it is this build already.
     if (await this.imagePresent(service.imageTag)) return false;
     for (const image of baseImages(path.join(cwd, service.dockerfile))) {
       if (await this.imagePresent(image)) continue;
       onActivity(`downloading ${image} for service "${service.id}"`);
-      await this.execute(this.dockerBinary, ['pull', image], { timeoutMs: BASE_IMAGE_PULL_TIMEOUT_MS });
+      await this.pullBaseImage(image);
     }
     onActivity(`docker build for service "${service.id}"`);
     await this.execute(this.dockerBinary, [
@@ -835,6 +1165,10 @@ class SystemAppAdapter {
     }
   }
 
+  platformRevisionLabelArgs() {
+    return this.platformRevision ? ['--label', `mos.platform-revision=${this.platformRevision}`] : [];
+  }
+
   // Every package gets its own network, whether it runs one service or ten. A
   // package left on Docker's default bridge is reachable by every other package
   // there, which is access no owner granted: connecting two apps is what joins
@@ -842,25 +1176,15 @@ class SystemAppAdapter {
   async startPackageContainers({ instanceId, packageDigest, packageId, packageVersion, services, sourceRevision }) {
     const serviceCount = services.length;
     const networkName = this.networkName(packageId);
-    await this.execute(this.dockerBinary, ['network', 'create', networkName], { timeoutMs: 30000 }).catch(() => {});
+    await this.ensurePackageNetwork(networkName);
     await this.ensureAppVolumes({ instanceId, packageId, services });
     const mounts = await this.containerMountArgs(packageId, services);
     for (const service of services) {
-      await this.execute(this.dockerBinary, [
-        'run', '--detach', '--name', this.containerName(packageId, service.id, serviceCount), '--restart', 'unless-stopped',
-        ...CONTAINER_LOG_ARGS,
-        '--network', networkName, '--network-alias', service.id,
-        ...(service.public ? ['--publish', `127.0.0.1:${service.loopbackPort}:${service.internalPort}`] : []),
-        '--label', `mos.package=${packageId}`,
-        '--label', `mos.service=${service.id}`,
-        '--label', `mos.package-version=${packageVersion}`,
-        '--label', `mos.package-digest=${packageDigest}`,
-        '--label', `mos.source-revision=${sourceRevision}`,
-        ...Object.entries(service.environment || {}).sort(([left], [right]) => left.localeCompare(right)).flatMap(([key, value]) => ['--env', `${key}=${value}`]),
-        ...mounts.get(service.id),
-        service.imageTag,
-      ], { mask: environmentSecrets([service]), timeoutMs: 60000 }).catch((error) => {
-        throw error instanceof AppApplyError ? error : new AppApplyError('run', describeFailure(error, `docker run for service "${service.id}"`));
+      await this.runContainer(packageId, service, this.containerArgs({ mounts, networkName, packageDigest, packageId, packageVersion, service, serviceCount, sourceRevision })).catch((error) => {
+        if (error instanceof AppApplyError) throw error;
+        const details = describeFailure(error, `docker run for service "${service.id}"`);
+        if (loopbackPortTaken(error, service.loopbackPort)) throw portTakenFailure(service, details);
+        throw new AppApplyError('run', details);
       });
     }
   }
@@ -1146,7 +1470,24 @@ class SystemAppAdapter {
     recordBuildTiming(this.buildTimingsPath, { buildSeconds, displayName, packageId, seconds: (this.now() - startedAt) / 1000 });
   }
 
-  async applyAppServices({ caddyRoutes, healthHost, healthTarget, instanceId, openRoutes = null, packageDigest, packageId, packageVersion, services, sourceRevision }) {
+  // A second start of an app while one runs is refused here, where it would otherwise
+  // remove the containers the first one is waiting on.
+  async applyAppServices(input) {
+    if (this.starting.has(input.packageId)) {
+      throw new CodedError('APP_OPERATION_IN_PROGRESS', 'MOS is already starting this app. Wait for it to finish before starting it again.', { statusCode: 409 });
+    }
+    const progress = new StartProgress(this.now);
+    this.starting.set(input.packageId, progress);
+    try {
+      return await this.startAppServices(input, progress);
+    } finally {
+      this.starting.delete(input.packageId);
+      progress.settle();
+    }
+  }
+
+  async startAppServices({ caddyRoutes, healthHost, healthTarget, instanceId, openRoutes = null, packageDigest, packageId, packageVersion, services, sourceRevision }, progress) {
+    await this.reopening.catch(() => {});
     const packageDir = path.join(this.appPackageRoot, instanceId, 'installed');
     const routeSnapshot = `${this.routesPath}.before-${process.pid}`;
     let routesChanged = false;
@@ -1169,40 +1510,33 @@ class SystemAppAdapter {
       activity = STAGE_ACTIVITY.storage;
       const mounts = await this.containerMountArgs(packageId, services);
 
+      if (progress.controller.signal.aborted) throw new AppApplyError('cancelled', ['Stopped before starting the app, because it is being uninstalled.']);
       stage = 'run';
       activity = STAGE_ACTIVITY.run;
+      progress.enter('start');
       await this.removePackageContainers({ packageId, serviceIds: services.map((service) => service.id), serviceCount });
       const networkName = this.networkName(packageId);
-      await this.execute(this.dockerBinary, ['network', 'create', networkName], { timeoutMs: 30000 }).catch(() => {});
+      activity = `docker network create for ${networkName}`;
+      await this.ensurePackageNetwork(networkName);
 
       await this.ensureAppVolumes({ instanceId, packageId, services });
       for (const service of services) {
         activity = `docker run for service "${service.id}"`;
-        const containerName = this.containerName(packageId, service.id, serviceCount);
-        await this.execute(this.dockerBinary, [
-          'run',
-          '--detach',
-          '--name', containerName,
-          '--restart', 'unless-stopped',
-          ...CONTAINER_LOG_ARGS,
-          '--network', networkName, '--network-alias', service.id,
-          ...(service.public ? ['--publish', `127.0.0.1:${service.loopbackPort}:${service.internalPort}`] : []),
-          '--label', `mos.package=${packageId}`,
-          '--label', `mos.service=${service.id}`,
-          '--label', `mos.package-version=${packageVersion}`,
-          '--label', `mos.package-digest=${packageDigest}`,
-          '--label', `mos.source-revision=${sourceRevision}`,
-          ...Object.entries(service.environment || {}).sort(([left], [right]) => left.localeCompare(right)).flatMap(([key, value]) => ['--env', `${key}=${value}`]),
-          ...mounts.get(service.id),
-          service.imageTag,
-        ], { mask: environmentSecrets([service]), timeoutMs: 60000 });
+        await this.runContainer(packageId, service, this.containerArgs({ mounts, networkName, packageDigest, packageId, packageVersion, service, serviceCount, sourceRevision })).catch((error) => {
+          throw loopbackPortTaken(error, service.loopbackPort) ? portTakenFailure(service, describeFailure(error, activity)) : error;
+        });
       }
 
       stage = 'health';
       activity = STAGE_ACTIVITY.health;
-      await this.waitUntilHealthy({ healthHost, healthTarget, packageId, services });
+      progress.enter('health');
+      await this.waitUntilHealthy({ healthHost, healthTarget, packageId, services }, {
+        onProbe: (probe) => { progress.lastProbe = probe; },
+        signal: progress.controller.signal,
+      });
       // Only a build says how long a first install takes; a restart on built images does not.
       if (built) this.recordAppTiming({ buildSeconds, packageDir, packageId, startedAt });
+      progress.enter('route');
 
       await this.recordOpenRoutes(instanceId, openRoutes);
       const currentRoutes = fs.existsSync(this.routesPath) ? await fsp.readFile(this.routesPath, 'utf8') : null;
@@ -1233,9 +1567,16 @@ class SystemAppAdapter {
 
       return { steps: ['built', 'started', 'healthy', ...(routesChanged ? ['route-written', 'caddy-reloaded'] : [])] };
     } catch (error) {
+      // Its volumes stay, so the data a first start wrote is there for the retry.
+      if (error?.message === 'APP_CANCELLED') {
+        await this.removePackageContainers({ packageId, serviceCount: services.length, serviceIds: services.map((service) => service.id) }).catch(() => {});
+        throw new AppApplyError('cancelled', [`Stopped after ${describeDuration(error.waitedMs)} of waiting; the last probe got: ${error.lastProbe || 'no answer'}.`]);
+      }
       const failure = error instanceof AppApplyError
         ? error
         : new AppApplyError(stage, await this.explainFailure(error, { activity, runtime: { healthHost, healthTarget, packageId, services }, stage }));
+      // A half-started app holds ports and memory for nothing; a health failure keeps its containers for their logs.
+      if (stage === 'run') await this.removePackageContainers({ packageId, serviceCount: services.length, serviceIds: services.map((service) => service.id) }).catch(() => {});
       if (routesChanged) {
         await restore(routeSnapshot, this.routesPath).catch(() => {});
         await this.execute('/usr/bin/systemctl', ['reload', 'caddy.service'], { timeoutMs: 10000 }).catch(() => {});
@@ -1337,13 +1678,15 @@ class SystemAppAdapter {
     return true;
   }
 
-  async checkAppHealth({ healthHost, healthTarget }) {
+  async checkAppHealth({ healthHost, healthTarget, page = null }) {
     try {
       await this.waitForReady(healthTarget, { deadlineMs: HEALTH_REFRESH_TIMEOUT_MS, host: healthHost });
-      return { status: 'healthy' };
     } catch (error) {
       throw new AppApplyError('health', [describeProbe(error, healthTarget)]);
     }
+    const loaded = page ? await this.probePage(page) : { ok: true };
+    if (!loaded.ok) throw new AppApplyError(loaded.awaiting === 'certificate' ? 'certificate' : 'health', [`${page} did not load; the probe got: ${loaded.probe}.`]);
+    return { status: 'healthy' };
   }
 
   // The container names attached to a network, empty when there is no such network.
@@ -1368,7 +1711,7 @@ class SystemAppAdapter {
     ];
     let activity = `docker network create for ${networkName}`;
     try {
-      await this.execute(this.dockerBinary, ['network', 'create', networkName], { timeoutMs: 30000 }).catch(() => {});
+      await this.ensurePackageNetwork(networkName);
       activity = `docker network inspect for ${networkName}`;
       const attached = await this.networkMembers(networkName);
       for (const [packageId, serviceId, serviceCount] of members) {
@@ -1401,23 +1744,34 @@ class SystemAppAdapter {
     await this.execute(this.dockerBinary, ['network', 'rm', networkName], { timeoutMs: 30000 }).catch(() => {});
   }
 
+  // The package network stays: an app keeps its addresses until it is uninstalled.
   async removePackageContainers({ packageId, serviceCount = 1, serviceIds = [] }) {
     const ids = serviceIds.length ? serviceIds : [packageId];
-    for (const serviceId of ids) {
-      await this.execute(this.dockerBinary, ['rm', '-f', this.containerName(packageId, serviceId, serviceCount)], { timeoutMs: 30000 }).catch(() => {});
-    }
-    if (serviceCount > 1 || serviceIds.length > 1) {
-      await this.execute(this.dockerBinary, ['network', 'rm', this.networkName(packageId)], { timeoutMs: 30000 }).catch(() => {});
-    }
+    await this.removeContainers(ids.map((serviceId) => this.containerName(packageId, serviceId, serviceCount)));
   }
 
-  async stopAppService({ packageId, serviceIds = [] }) {
+  // The agent made the runtime, so it finds it by the labels it put on it, not by a list from a caller.
+  async dockerIdsLabeled(kind, packageId) {
+    const listing = kind === 'container' ? ['ps', '-aq'] : ['volume', 'ls', '-q'];
+    const output = await this.executeCapture(this.dockerBinary, [...listing, '--filter', `label=${OWNERSHIP_LABELS.package}=${packageId}`], { timeoutMs: 30000 });
+    return String(output).split(/\s+/u).filter(Boolean);
+  }
+
+  async removePackageRuntime(packageId) {
+    await this.removeContainers(await this.dockerIdsLabeled('container', packageId));
+    await this.removePackageNetwork(packageId);
+  }
+
+  // Stopped before removed, so each service gets its grace: `rm -f` alone kills at once.
+  async removeContainers(containers) {
+    if (!containers.length) return;
+    await this.execute(this.dockerBinary, ['stop', ...containers], { timeoutMs: STOP_TIMEOUT_MS }).catch(() => {});
+    await this.execute(this.dockerBinary, ['rm', '-f', ...containers], { timeoutMs: 30000 }).catch(() => {});
+  }
+
+  async stopAppService({ packageId }) {
     try {
-      await this.execute(this.dockerBinary, ['rm', '-f', `mos-app-${packageId}`], { timeoutMs: 30000 }).catch(() => {});
-      for (const serviceId of serviceIds) {
-        await this.execute(this.dockerBinary, ['rm', '-f', `mos-app-${packageId}-${serviceId}`], { timeoutMs: 30000 }).catch(() => {});
-      }
-      await this.removePackageNetwork(packageId);
+      await this.removeContainers(await this.dockerIdsLabeled('container', packageId));
       return { steps: ['stopped'] };
     } catch {
       throw new AppApplyError('stop');
@@ -1430,43 +1784,78 @@ class SystemAppAdapter {
   // whatever is not reclaimed here is unreachable for good.
   async discardInstanceSnapshot({ installedSourceRevision, instanceId, packageId }) {
     const instanceRoot = path.join(this.appPackageRoot, instanceId);
-    const installed = path.join(instanceRoot, 'installed');
-    let superseded = [];
-    try {
-      // Named from the snapshot on disk and digested here rather than taken
-      // from the caller: a package that is not the one this instance installed
-      // yields tags that name nothing, and nothing is reclaimed.
-      const manifest = JSON.parse(await fsp.readFile(path.join(installed, 'manifest.json'), 'utf8'));
-      if (manifest.id === expectedManifestId(packageId)) {
-        superseded = packageImageTags({ manifest, packageDigest: digestAppPackage(installed, { manifest }), packageId, sourceRevision: installedSourceRevision });
-      }
-    } catch {
-      superseded = [];
-    }
-    const retained = await readRetainedImageTags(path.join(instanceRoot, 'previous-images.json'));
-    const imagesReclaimed = await this.reclaimImages([...superseded, ...retained]);
+    const imagesReclaimed = await this.reclaimImages(await this.instanceImageTags({ installedSourceRevision, instanceId, packageId }));
     const snapshotRemoved = await fsp.rm(instanceRoot, { force: true, recursive: true }).then(() => true, () => false);
     return { imagesReclaimed, snapshotRemoved };
   }
 
-  async removeAppService({ installedSourceRevision, instanceId, packageId, serviceIds = [], volumes = [] }) {
+  // Named from the snapshot on disk and digested here rather than taken from the
+  // caller: a package that is not the one this instance installed yields tags
+  // that name nothing. The retained previous generation counts as the instance's too.
+  async instanceImageTags({ installedSourceRevision, instanceId, packageId }) {
+    const instanceRoot = path.join(this.appPackageRoot, instanceId);
+    const installed = path.join(instanceRoot, 'installed');
+    let current = [];
+    try {
+      const manifest = JSON.parse(await fsp.readFile(path.join(installed, 'manifest.json'), 'utf8'));
+      if (manifest.id === expectedManifestId(packageId)) {
+        current = packageImageTags({ manifest, packageDigest: digestAppPackage(installed, { manifest }), packageId, sourceRevision: installedSourceRevision });
+      }
+    } catch {
+      current = [];
+    }
+    return [...current, ...await readRetainedImageTags(path.join(instanceRoot, 'previous-images.json'))];
+  }
+
+  // After a restore: what an uninstall reclaims, for every package the restored
+  // state no longer holds. The restore itself removed only their containers.
+  async reclaimOrphanedRuntime(installed) {
+    const keptImages = new Set();
+    for (const instance of installed) for (const imageTag of await this.instanceImageTags(instance)) keptImages.add(imageTag);
+    const images = String(await this.executeCapture(this.dockerBinary, ['image', 'ls', '--format', '{{.Repository}}:{{.Tag}}'], { timeoutMs: 30000 }))
+      .split(/\s+/u)
+      .filter((imageTag) => RECLAIMABLE_IMAGE_PATTERN.test(imageTag) && !keptImages.has(imageTag));
+    const imagesReclaimed = await this.reclaimImages(images);
+    const keptNetworks = new Set(installed.map(({ packageId }) => this.networkName(packageId)));
+    const networks = String(await this.executeCapture(this.dockerBinary, ['network', 'ls', '--filter', 'name=mos-app-', '--format', '{{.Name}}'], { timeoutMs: 30000 }))
+      .split(/\s+/u)
+      .filter((name) => PACKAGE_NETWORK_PATTERN.test(name) && !keptNetworks.has(name));
+    for (const name of networks) await this.removePackageNetwork(name.slice('mos-app-'.length));
+    return { imagesReclaimed, networksRemoved: networks.length };
+  }
+
+  // Volumes made before v0.18.0 carry no labels, but the installed snapshot still
+  // names them. An unreadable snapshot leaves only the labelled ones, every volume since.
+  declaredVolumes(instanceId, packageId) {
+    if (!instanceId) return [];
+    try {
+      const manifest = JSON.parse(fs.readFileSync(path.join(this.appPackageRoot, instanceId, 'installed', 'manifest.json'), 'utf8'));
+      return Object.values(manifest.resources?.services || {}).flatMap((service) => serviceVolumeNames(packageId, service));
+    } catch {
+      return [];
+    }
+  }
+
+  async removeAppService({ installedSourceRevision, instanceId, packageId }) {
+    // A start still running would otherwise create the app again around the removal.
+    const start = this.starting.get(packageId);
+    if (start) {
+      start.controller.abort();
+      await start.settled;
+    }
     const routeSnapshot = `${this.routesPath}.before-${process.pid}`;
     let routesChanged = false;
     let activity = STAGE_ACTIVITY.remove;
     try {
-      await this.execute(this.dockerBinary, ['rm', '-f', `mos-app-${packageId}`], { timeoutMs: 30000 }).catch(() => {});
-      for (const serviceId of serviceIds) {
-        await this.execute(this.dockerBinary, ['rm', '-f', `mos-app-${packageId}-${serviceId}`], { timeoutMs: 30000 }).catch(() => {});
+      await this.removePackageRuntime(packageId);
+      this.releaseClaims(packageId);
+      const volumes = new Set(await this.dockerIdsLabeled('volume', packageId));
+      for (const name of this.declaredVolumes(instanceId, packageId)) {
+        if ((await this.appVolumeState(name)).exists) volumes.add(name);
       }
-      await this.removePackageNetwork(packageId);
-      this.storage.release(packageId);
-      for (const volume of volumes) {
-        const volumeName = appVolumeName(packageId, volume);
-        const exists = await this.execute(this.dockerBinary, ['volume', 'inspect', volumeName], { timeoutMs: 30000 }).then(() => true, () => false);
-        if (exists) {
-          activity = `docker volume rm for ${volumeName}`;
-          await this.execute(this.dockerBinary, ['volume', 'rm', volumeName], { timeoutMs: 120000 });
-        }
+      for (const volumeName of volumes) {
+        activity = `docker volume rm for ${volumeName}`;
+        await this.execute(this.dockerBinary, ['volume', 'rm', volumeName], { timeoutMs: 120000 });
       }
 
       const currentRoutes = fs.existsSync(this.routesPath) ? await fsp.readFile(this.routesPath, 'utf8') : null;
@@ -1499,7 +1888,7 @@ class SystemAppAdapter {
         imagesReclaimed,
         steps: [
           'stopped',
-          ...(volumes.length ? ['volumes-removed'] : []),
+          ...(volumes.size ? ['volumes-removed'] : []),
           ...(routesChanged ? ['route-removed', 'caddy-reloaded'] : []),
           ...(imagesReclaimed ? ['images-reclaimed'] : []),
           ...(snapshotRemoved ? ['snapshot-removed'] : []),
@@ -1524,7 +1913,11 @@ module.exports = {
   HEALTH_TIMEOUT_MS,
   SystemAppAdapter,
   atomicWrite,
+  packageSubnets,
+  parseRouteTable,
   probeAddress,
+  isCertificateFailure,
+  probePage,
   removeAppRouteBlock,
   upsertAppRouteBlock,
   waitForHttp,

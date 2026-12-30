@@ -1,13 +1,15 @@
 import { useState, type FormEvent, type ReactNode } from 'react';
 
-import { ActionMenu, AdvancedPanel, Avatar, DestinationLine, Dialog, DisclosureRow, Icon, Notice, PanelItem, Row, RowSwitch, RowTrailing, Rows, Segmented, TextInput, type AdvancedFact } from '../../../components/ui';
+import { ActionMenu, AdvancedPanel, DestinationLine, Dialog, DisclosureRow, Icon, Notice, PanelItem, Row, RowSwitch, RowTrailing, Rows, Segmented, Spinner, TextInput, type AdvancedFact } from '../../../components/ui';
 import { navigateOnClick } from '../../../lib/navigation';
-import { avatarOf, sourceIconUrl } from '../../ai-activity/timeline';
+import { SourceIcon } from '../../ai-activity/SourceIcon';
+import { AssistantAvatar } from '../../ai-activity/AssistantAvatar';
 import { AddressField, AssistantDestination, ChatGptSteps, ConnectDetails, TunnelStatus } from './AddAssistantDialog';
-import { appHelp, clientMeta, contactWhen, holdsOldAddress, levelLabel, needsToken, oldAddressHelp, reloadHint, tokenHelp, tunnelBroken } from './assistant-words';
+import { hasTerminalAccess, TerminalAccessSection } from './TerminalAccess';
+import { appHelp, clientMeta, contactWhen, holdsOldAddress, levelLabel, needsToken, oldAddressHelp, reloadHint, rotateWarning, tokenHelp, tunnelBroken } from './assistant-words';
 import {
   customizedTools, isOffered, KIND_GROUPS, LEVEL_OPTIONS, levelOf, toolAllowed,
-  type AiClient, type AiException, type AiLevel, type AiSource, type AiTool, type AiTunnel, type OfferedKind,
+  type AiClient, type AiException, type AiLevel, type AiSource, type AiTerminal, type AiTool, type AiTunnel, type OfferedKind,
 } from './model';
 
 const DASHBOARD_HISTORY_PATH = '/suite-manager/customize#history';
@@ -16,12 +18,14 @@ const AI_ACTIVITY_PATH = '/suite-manager/ai-activity';
 export type ClientActions = {
   onAccept: (sourceId: string, tool: string) => void;
   onDefaultLevel: (level: AiLevel) => void;
+  onEndTerminal: () => void;
   onException: (sourceId: string, tool: string, exception: AiException | null) => void;
   onLevel: (sourceId: string, level: AiLevel) => void;
   onSourceToken: (sourceId: string, token: string) => Promise<string>;
   onRemove: () => void;
   onReset: (sourceId: string) => void;
   onRotate: () => void;
+  onStartTerminal: () => void;
   onStartTunnel: () => void;
   onToggleEnabled: () => void;
 };
@@ -75,7 +79,7 @@ function TokenStep({ onCancel, onSave, source }: { onCancel: () => void; onSave:
     {error ? <Notice title={words.refused} variant="error"><p>{error}</p></Notice> : null}
     <div className="suite-ai-token-actions">
       <button className="mos-btn mos-btn-ghost" disabled={saving} onClick={onCancel} type="button">Cancel</button>
-      <button className="mos-btn mos-btn-primary" disabled={saving || !draft.trim()} type="submit">{saving ? 'Checking…' : 'Save'}</button>
+      <button className="mos-btn mos-btn-primary" disabled={saving || !draft.trim()} type="submit">{saving ? <><Spinner reason="network" />Checking</> : 'Save'}</button>
     </div>
   </form>;
 }
@@ -84,7 +88,7 @@ type SetupChoice = 'off' | 'setup';
 const SETUP_OPTIONS: Array<{ label: string; value: SetupChoice }> = [{ label: 'Off', value: 'off' }, { label: 'Set up', value: 'setup' }];
 
 export function AppName({ id, name }: { id: string; name: string }) {
-  return <span className="suite-ai-source-name"><img alt="" height="28" src={sourceIconUrl(id)} width="28" />{name}</span>;
+  return <span className="suite-ai-source-name"><SourceIcon id={id} size={28} />{name}</span>;
 }
 
 // Suite Manager's level covers every app, so its help says so.
@@ -165,7 +169,7 @@ function connectionFacts(client: AiClient, sources: AiSource[], mcpUrl: string |
   const total = offered.reduce((sum, entry) => sum + entry.count, 0);
   const lastRequest = client.lastUsedAt ? ` · last request ${contactWhen(client.lastUsedAt)}` : '';
   return [
-    { label: 'Route', value: viaTunnel ? `OpenAI tunnel (${tunnel?.tunnelId ?? 'not set up'})` : 'Direct (bearer token)' },
+    { label: 'Route', value: viaTunnel ? `OpenAI tunnel (${tunnel?.tunnelId ?? 'not set up'})` : client.route === 'app' ? 'Installed app (token kept by MOS)' : 'Direct (bearer token)' },
     ...(!viaTunnel && mcpUrl ? [{ code: true, label: 'MCP address', value: mcpUrl }] : []),
     { label: 'Transport', value: `Streamable HTTP · POST, JSON · ${viaTunnel ? 'key in X-MOS-Gateway-Key' : 'bearer token in Authorization'}` },
     { label: 'Tools offered', value: [String(total), offered.map((entry) => `${entry.name} ${entry.count}`).join(', ')].filter(Boolean).join(' · ') },
@@ -194,14 +198,19 @@ function RowFooter({ busy, client, onToggleEnabled }: { busy: boolean; client: A
   </>;
 }
 
-function rowPills(client: AiClient, sources: AiSource[], tunnel: AiTunnel | null, mcpUrl: string | null) {
-  const unreachable = tunnelBroken(client, tunnel) || (client.route === 'direct' && !mcpUrl);
+function rowPills(client: AiClient, sources: AiSource[], tunnel: AiTunnel | null, mcpUrl: string | null, terminal: AiTerminal | null) {
+  const unreachable = tunnelBroken(client, tunnel) || (client.route !== 'tunnel' && !mcpUrl);
   const reviewWaiting = sources.some((source) => levelOf(client, source.id) !== 'off' && source.tools.some(needsReview));
-  const pills = [unreachable ? 'Not working' : null, !unreachable && holdsOldAddress(client, mcpUrl) ? 'Old address' : null, reviewWaiting ? 'Needs review' : null].filter(Boolean);
+  const pills = [
+    hasTerminalAccess(terminal, client) ? 'Terminal access' : null,
+    unreachable ? 'Not working' : null,
+    !unreachable && holdsOldAddress(client, mcpUrl) ? 'Old address' : null,
+    reviewWaiting ? 'Needs review' : null,
+  ].filter(Boolean);
   return pills.length ? <>{pills.map((pill, index) => <span key={pill}>{index ? ' ' : null}<span className="mos-pill mos-pill-warning">{pill}</span></span>)}</> : undefined;
 }
 
-export function ClientItem({ actions, busy, changed, client, expanded, failures, mcpUrl, onToggle, sources, tunnel }: {
+export function ClientItem({ actions, busy, changed, client, expanded, failures, mcpUrl, onToggle, sources, terminal, tunnel }: {
   actions: ClientActions;
   busy: boolean;
   changed: boolean;
@@ -211,6 +220,7 @@ export function ClientItem({ actions, busy, changed, client, expanded, failures,
   mcpUrl: string | null;
   onToggle: () => void;
   sources: AiSource[];
+  terminal: AiTerminal | null;
   tunnel: AiTunnel | null;
 }) {
   const [customizing, setCustomizing] = useState('');
@@ -218,20 +228,22 @@ export function ClientItem({ actions, busy, changed, client, expanded, failures,
   const [showingAddress, setShowingAddress] = useState(false);
   const broken = tunnelBroken(client, tunnel);
   const oldAddress = holdsOldAddress(client, mcpUrl);
+  // An installed app holds its address and token already, and leaves only with the app.
+  const isApp = client.route === 'app';
   const menu = <ActionMenu ariaLabel={`More for ${client.name}`} disabled={busy} items={[
     ...(oldAddress ? [{ label: 'Show the new address', onSelect: () => setShowingAddress(true) }] : []),
-    ...(client.route === 'direct' && mcpUrl ? [{ label: 'Make a new token', onSelect: actions.onRotate }] : []),
+    ...((client.route === 'direct' || isApp) && mcpUrl ? [{ label: 'Make a new token', onSelect: actions.onRotate }] : []),
     { label: 'For apps you install later…', onSelect: () => setChoosingDefault(true) },
     { label: client.enabled ? 'Turn off' : 'Turn on', onSelect: actions.onToggleEnabled },
-    { label: 'Remove', onSelect: actions.onRemove },
+    ...(isApp ? [] : [{ label: 'Remove', onSelect: actions.onRemove }]),
   ]} />;
   const customizeSource = sources.find((source) => source.id === customizing);
   const turnOnTunnel = tunnel?.state === 'off' ? <button className="mos-btn mos-btn-secondary" disabled={busy} onClick={actions.onStartTunnel} type="button">Turn on the tunnel</button> : undefined;
 
   return <PanelItem flush quiet={!client.enabled}>
-    <DisclosureRow aside={rowPills(client, sources, tunnel, mcpUrl)} expanded={expanded} lead={<Avatar {...avatarOf(client.name)} />} onToggle={onToggle} trailing={menu}>
+    <DisclosureRow aside={rowPills(client, sources, tunnel, mcpUrl, terminal)} expanded={expanded} lead={<AssistantAvatar assistant={client} />} onToggle={onToggle} trailing={menu}>
       <strong>{client.name}</strong>
-      <span className="suite-meta">{clientMeta(client, sources, tunnel)}</span>
+      <span className="suite-meta">{clientMeta(client, sources, tunnel, hasTerminalAccess(terminal, client))}</span>
       {oldAddress ? <span className="suite-meta">{oldAddressHelp(client)}</span> : null}
     </DisclosureRow>
     {expanded ? <div className="suite-ai-grants">
@@ -252,6 +264,7 @@ export function ClientItem({ actions, busy, changed, client, expanded, failures,
       </Rows>
       <p className="suite-meta suite-ai-reload" role="status">{changed ? reloadHint(client) : null}</p>
       <RowFooter busy={busy} client={client} onToggleEnabled={actions.onToggleEnabled} />
+      <TerminalAccessSection busy={busy} client={client} onEnd={actions.onEndTerminal} onStart={actions.onStartTerminal} terminal={terminal} />
       <FailedChange message={failures.row} />
       <AdvancedPanel facts={connectionFacts(client, sources, mcpUrl, tunnel)} reveal="technical-mode" summary="Connection details" />
     </div> : null}
@@ -361,7 +374,7 @@ export function SourceTokenDialog({ busy, error, onClose, onSave, source }: { bu
   return <Dialog
     footer={<>
       <button className="mos-btn mos-btn-secondary" disabled={busy} onClick={onClose} type="button">Cancel</button>
-      <button className="mos-btn mos-btn-primary" disabled={busy || !draft.trim()} form="suite-ai-source-token" type="submit">{busy ? 'Checking…' : 'Save'}</button>
+      <button className="mos-btn mos-btn-primary" disabled={busy || !draft.trim()} form="suite-ai-source-token" type="submit">{busy ? <><Spinner reason="network" />Checking</> : 'Save'}</button>
     </>}
     onClose={() => { if (!busy) onClose(); }}
     title={title}
@@ -400,13 +413,13 @@ export function RotateTokenDialog({ busy, client, error, onClose, onRotate }: { 
   return <Dialog
     footer={<>
       <button className="mos-btn mos-btn-secondary" disabled={busy} onClick={onClose} type="button">Cancel</button>
-      <button className="mos-btn mos-btn-primary" disabled={busy || !ownerPassword} form="suite-ai-rotate" type="submit">{busy ? 'Making...' : 'Make a new token'}</button>
+      <button className="mos-btn mos-btn-primary" disabled={busy || !ownerPassword} form="suite-ai-rotate" type="submit">{busy ? <><Spinner reason="network" />Making</> : 'Make a new token'}</button>
     </>}
     onClose={() => { if (!busy) onClose(); }}
     title={`New token for ${client.name}?`}
   >
     <form className="suite-settings-form" id="suite-ai-rotate" onSubmit={submit}>
-      <p>{client.name}&apos;s current token stops working at once, and {client.name} cannot reach your apps until you paste the new one into it.</p>
+      <p>{rotateWarning(client)}</p>
       <TextInput autoComplete="current-password" helperText="A new token lets a program into your apps, so MOS checks it is you." label="Your Suite Manager password" onChange={(event) => setOwnerPassword(event.target.value)} type="password" value={ownerPassword} />
       {error ? <Notice title="No new token was made" variant="error"><p>{error}</p></Notice> : null}
     </form>
@@ -417,7 +430,7 @@ export function RemoveClientDialog({ busy, client, error, onClose, onRemove }: {
   return <Dialog
     footer={<>
       <button className="mos-btn mos-btn-secondary" disabled={busy} onClick={onClose} type="button">Cancel</button>
-      <button className="mos-btn mos-btn-danger" disabled={busy} onClick={onRemove} type="button">{busy ? 'Removing...' : 'Remove'}</button>
+      <button className="mos-btn mos-btn-danger" disabled={busy} onClick={onRemove} type="button">{busy ? <><Spinner reason="network" />Removing</> : 'Remove'}</button>
     </>}
     onClose={() => { if (!busy) onClose(); }}
     title={`Remove ${client.name}?`}

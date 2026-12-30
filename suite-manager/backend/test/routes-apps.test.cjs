@@ -14,7 +14,7 @@ const homepageConfig = { homepage: true };
 
 // Every app package method the routes call, recording what it was handed.
 function recordingPackages(calls) {
-  return new Proxy({}, {
+  return new Proxy({ appNames: () => new Map(), pausedDriveReason: async () => null }, {
     get: (target, name) => target[name] ?? ((...args) => { calls.push([name, ...args]); return { called: name }; }),
   });
 }
@@ -23,14 +23,16 @@ test('the app list carries each app its public URL and jobs, and checks sources 
   const order = [];
   const services = {
     appPackages: {
-      containersDown: async () => (id) => id === 'notes',
+      runtimeStates: async () => (id) => (id === 'notes' ? 'down' : 'starting'),
       hostFacts: async () => ({ architecture: 'amd64' }),
+      startIsUnclaimed: () => true,
       listPackages: () => [{ id: 'notes', instance: { status: 'installed' } }, { id: 'vaultwarden' }],
+      startsInProgress: async () => ({ notes: { phase: 'health' }, vaultwarden: { phase: 'build' } }),
     },
     appUrls,
     catalogService: { status: () => ({ state: 'fresh' }) },
     externalSourceService: { listSources: () => [{ id: 'src-1' }], sweep: () => order.push('sweep') },
-    installJobs: { get: (id) => (id === 'notes' ? { status: 'running' } : null) },
+    installJobs: { view: (id, { start }) => (id === 'notes' ? { start, status: 'running' } : null) },
     updateJobs: { get: () => null },
   };
 
@@ -41,14 +43,60 @@ test('the app list carries each app its public URL and jobs, and checks sources 
     assert.deepEqual(listed.json(), {
       catalog: { state: 'fresh' },
       packages: [
-        { containersDown: true, id: 'notes', installJob: { status: 'running' }, instance: { status: 'installed' }, publicUrl: URLS.publicUrl, updateJob: null },
-        { containersDown: false, id: 'vaultwarden', installJob: null, publicUrl: '', updateJob: null },
+        { containersDown: true, id: 'notes', installJob: { start: { phase: 'health' }, status: 'running' }, instance: { status: 'installed' }, publicUrl: URLS.publicUrl, starting: false, updateJob: null },
+        { containersDown: false, id: 'vaultwarden', installJob: null, publicUrl: '', starting: false, updateJob: null },
       ],
       sources: [{ id: 'src-1' }],
     });
   });
 
   assert.deepEqual(order, ['sweep', 'answered']);
+});
+
+test('an app that signs in with the suite says whether its button is live or waits for HTTPS', async () => {
+  const listWith = async (secureOrigin) => {
+    const services = {
+      appPackages: {
+        runtimeStates: async () => () => 'running',
+        hostFacts: async () => ({}),
+        listPackages: () => [{ id: 'photos', signsInWithSuite: true }, { id: 'notes', signsInWithSuite: false }],
+        startsInProgress: async () => ({}),
+      },
+      appUrls,
+      catalogService: { status: () => ({ state: 'fresh' }) },
+      externalSourceService: { listSources: () => [], sweep: () => {} },
+      installJobs: { view: () => null },
+      oidcClients: { secureOrigin: () => secureOrigin },
+      updateJobs: { get: () => null },
+    };
+    let packages;
+    await withRoutes(services, async (call) => { packages = (await call('GET', '/apps/packages')).json().packages; });
+    return packages.map(({ id, suiteSignIn, signsInWithSuite }) => ({ id, signsInWithSuite, suiteSignIn }));
+  };
+  assert.deepEqual(await listWith('https://home.example.test'), [{ id: 'photos', signsInWithSuite: undefined, suiteSignIn: 'on' }, { id: 'notes', signsInWithSuite: undefined, suiteSignIn: undefined }]);
+  assert.deepEqual((await listWith(null))[0], { id: 'photos', signsInWithSuite: undefined, suiteSignIn: 'needs-https' });
+});
+
+test('an installed app waiting only for its certificate is starting and says what it waits on', async () => {
+  const services = {
+    appPackages: {
+      runtimeStates: async () => (id) => (id === 'notes' ? 'certificate' : 'starting'),
+      hostFacts: async () => ({}),
+      listPackages: () => [{ id: 'notes', instance: { status: 'installed' } }, { id: 'memos', instance: { status: 'installed' } }],
+      startsInProgress: async () => ({}),
+    },
+    appUrls,
+    catalogService: { status: () => ({ state: 'fresh' }) },
+    externalSourceService: { listSources: () => [], sweep: () => {} },
+    installJobs: { view: () => null },
+    updateJobs: { get: () => null },
+  };
+
+  await withRoutes(services, async (call) => {
+    const [notes, memos] = (await call('GET', '/apps/packages')).json().packages;
+    assert.deepEqual([notes.starting, notes.awaiting], [true, 'certificate']);
+    assert.deepEqual([memos.starting, memos.awaiting], [true, undefined]);
+  });
 });
 
 test('a catalog that cannot refresh answers 502 with the catalog state, and anything else is internal', async () => {
@@ -88,10 +136,13 @@ test('App package icon and screenshot APIs serve the files the package service n
     assert.equal(icon.status, 200);
     assert.equal(icon.headers['content-type'], 'image/png');
     assert.equal(icon.body, 'png bytes');
+    assert.match(icon.headers['content-security-policy'], /sandbox/u, 'a package\'s art never runs as a page on Suite Manager\'s origin');
+    assert.equal(icon.headers['x-content-type-options'], 'nosniff');
 
     const screenshot = await call('GET', '/apps/packages/stirling-pdf/screenshots/2');
     assert.equal(screenshot.status, 200);
     assert.equal(screenshot.body, 'webp bytes');
+    assert.match(screenshot.headers['content-security-policy'], /sandbox/u);
     assert.equal((await call('GET', '/apps/packages/stirling-pdf/screenshots/1000')).status, 404);
   });
 
@@ -105,8 +156,9 @@ test('each package action reaches the package service with the app URLs it needs
   const installJobs = { forget: (id) => forgotten.push(['install', id]) };
   const updateJobs = { forget: (id) => forgotten.push(['update', id]) };
   const aiConnections = { housekeeping: () => forgotten.push(['ai']) };
+  const oidcClients = { revoke: (id) => forgotten.push(['sign-in', id]) };
 
-  await withRoutes({ aiConnections, appPackages, appUrls, homepageConfig, installJobs, updateJobs }, async (call) => {
+  await withRoutes({ aiConnections, appPackages, appUrls, homepageConfig, installJobs, oidcClients, updateJobs }, async (call) => {
     for (const action of ['prepare-update', 'recover-update', 'add-to-homepage', 'apply-runtime', 'stop', 'enable', 'restart', 'uninstall', 'refresh-runtime-status']) {
       assert.equal((await call('POST', `/apps/packages/notes/${action}`)).status, 200, action);
     }
@@ -123,19 +175,52 @@ test('each package action reaches the package service with the app URLs it needs
     ['disablePackage', 'notes'],
     ['enablePackage', 'notes', runtime],
     ['restartPackageRuntime', 'notes', runtime],
-    ['uninstallPackage', 'notes', homepageConfig],
+    ['uninstallPackage', 'notes', homepageConfig, { publicUrlFor: resolver }],
     ['refreshPackageRuntimeStatus', 'notes'],
     ['installPackage', 'notes', { config: { title: 'Notes' } }],
     ['savePackageEnvironment', 'notes', { variables: [] }, runtime],
   ]);
-  assert.deepEqual(forgotten, [['install', 'notes'], ['update', 'notes'], ['ai']], 'an uninstall drops the jobs that described the app and what assistants could do in it');
+  assert.deepEqual(forgotten, [['sign-in', 'notes'], ['sign-in', 'notes'], ['install', 'notes'], ['update', 'notes'], ['ai']], 'a stop and an uninstall forget what the app holds from MOS sign-in; an uninstall also drops the jobs that described the app and what assistants could do in it');
+});
+
+test('while a backup holds the lock, stop and uninstall still work and an install is refused by name', async () => {
+  const calls = [];
+  const refusal = () => Object.assign(new Error('A backup or restore is running. Install or update apps once it has finished.'), { code: 'BACKUP_IN_PROGRESS', statusCode: 409 });
+  const appWork = { claim: async () => { throw refusal(); }, during: async () => { throw refusal(); } };
+  const services = { aiConnections: { housekeeping() {} }, appPackages: recordingPackages(calls), appUrls, appWork, homepageConfig, installJobs: { forget() {} }, oidcClients: { revoke() {} }, updateJobs: { forget() {} } };
+
+  await withRoutes(services, async (call) => {
+    for (const action of ['stop', 'uninstall']) assert.equal((await call('POST', `/apps/packages/notes/${action}`)).status, 200, action);
+    for (const action of ['install', 'recover-update']) {
+      const refused = await call('POST', `/apps/packages/notes/${action}`, { body: {} });
+      assert.equal(refused.status, 409, action);
+      assert.equal(refused.json().error, 'A backup or restore is running. Install or update apps once it has finished.');
+    }
+  });
+  assert.deepEqual(calls.map(([name]) => name), ['disablePackage', 'uninstallPackage']);
+});
+
+test('an app its paused drive holds is not offered an update, so the update cannot strand it', async () => {
+  const begun = [];
+  const appPackages = { pausedDriveReason: async () => 'This app is paused while LABDRIVE is unplugged.', preparePackageUpdate: () => begun.push('prepare') };
+  const updateJobs = { begin: () => begun.push('update') };
+
+  await withRoutes({ appPackages, updateJobs }, async (call) => {
+    for (const action of ['prepare-update', 'update-job']) {
+      const refused = await call('POST', `/apps/packages/notes/${action}`, { body: {} });
+      assert.equal(refused.status, 409, action);
+      assert.equal(refused.json().code, 'APP_DRIVE_PAUSED');
+      assert.match(refused.json().error, /^Update this app once its drive is back\. This app is paused while LABDRIVE/u);
+    }
+  });
+  assert.deepEqual(begun, []);
 });
 
 test('install and update jobs answer at once with what they were handed', async () => {
   const begun = [];
   const installJobs = { begin: (id, input) => { begun.push(['install', id, input]); return { status: 'running' }; } };
   const updateJobs = { begin: (id, input) => { begun.push(['update', id, input]); return { status: 'running' }; } };
-  const appPackages = { checkInstallAccount: (id) => (id === 'immich' ? { username: 'owner' } : null) };
+  const appPackages = { checkInstallAccount: (id) => (id === 'immich' ? { username: 'owner' } : null), pausedDriveReason: async () => null };
 
   await withRoutes({ appPackages, installJobs, updateJobs }, async (call) => {
     const install = await call('POST', '/apps/packages/notes/install-job', { body: { config: { title: 'Notes' }, drive: '1A2B-3C4D', showOnHomepage: 'yes' } });
@@ -154,6 +239,16 @@ test('install and update jobs answer at once with what they were handed', async 
     ['install', 'immich', { account: { password: 'typed once' }, config: {}, drive: null, showOnHomepage: false }],
     ['update', 'notes', { confirmationToken: 'token' }],
   ]);
+});
+
+test('stopping an install answers with the job once it has settled', async () => {
+  const installJobs = { cancel: async (id) => ({ id, status: 'cancelled' }) };
+
+  await withRoutes({ installJobs }, async (call) => {
+    const stopped = await call('POST', '/apps/packages/notes/install-job/cancel');
+    assert.equal(stopped.status, 200);
+    assert.deepEqual(stopped.json(), { installJob: { id: 'notes', status: 'cancelled' } });
+  });
 });
 
 test('a new app password needs the Suite Manager password first', async () => {
@@ -206,3 +301,9 @@ test('connecting two apps passes the slot field by field, and a guide takes only
   ]);
 });
 
+test('there is no sign-in switch to read or flip', async () => {
+  await withRoutes({ appPackages: {}, appUrls, oidcClients: {} }, async (request) => {
+    assert.equal((await request('GET', '/apps/packages/notes/sign-in')).status, 404);
+    assert.equal((await request('POST', '/apps/packages/notes/sign-in', { body: { enabled: false } })).status, 404);
+  });
+});

@@ -55,6 +55,7 @@ class FakeSystem {
   async startContainer(name) { this.events.push(['startContainer', name]); }
   async removeContainer(name) { this.events.push(['removeContainer', name]); }
   async stopService(name) { this.events.push(['stopService', name]); }
+  async endTerminalAccess() { this.events.push(['endTerminalAccess']); }
   async startService(name) { this.events.push(['startService', name]); }
   async reloadCaddy() { this.events.push(['reloadCaddy']); }
 
@@ -426,6 +427,7 @@ test('full restore reconciles absence: post-backup app volumes cannot survive or
   assert.equal(finished.verification.apps.matched, true);
   assert.equal(finished.verification.volumes.matched, true);
   assert.equal(finished.validation.checks.checksums, true);
+  assert.ok(w.system.events.some(([event]) => event === 'endTerminalAccess'), 'a terminal grant names an assistant from the state the restore replaces');
 
   // Presence: Stirling is back at the checkpoint.
   assert.equal(fs.readFileSync(path.join(w.system.volumeDir('mos-app-stirling-pdf-configs'), 'data.txt'), 'utf8'), 'stirling-v1');
@@ -605,6 +607,16 @@ test('backup stages suite state off the destination filesystem', async () => {
   await core.backup(w.createJob('backup', { destinationId: w.driveId }));
   assert.ok(stagedTargets.length > 0);
   assert.ok(stagedTargets.every((target) => !target.startsWith(destination)));
+});
+
+test('a backup records the apps it stops before it stops them, so a killed worker can be undone', async () => {
+  const w = await world();
+  await w.installApp(STIRLING);
+  const jobFile = w.createJob('backup', { destinationId: w.driveId });
+  const recordedAtStop = [];
+  w.system.stopContainer = async () => { recordedAtStop.push(JSON.parse(fs.readFileSync(jobFile, 'utf8')).stoppedContainers); };
+  await w.core().backup(jobFile);
+  assert.deepEqual(recordedAtStop, [['mos-app-stirling-pdf']]);
 });
 
 test('backup classifies volumes by ownership evidence, not bare prefix', async () => {
@@ -1296,4 +1308,27 @@ test('a restore point in a bucket is found through its archive, not through the 
   const core = new BackupAgentCore({ destinations: { resolve: (id) => { resolved.push(id); return { id }; } }, paths: { agentStateDir: os.tmpdir(), stateDir: os.tmpdir(), stateRoot: os.tmpdir() } });
   const { destination, pointId } = core.resolveBackup('object:0123456789ab/archive-0000beef#job-1');
   assert.deepEqual([destination.id, pointId, resolved], ['object:0123456789ab/archive-0000beef', 'job-1', ['object:0123456789ab/archive-0000beef']]);
+});
+
+test('a backup describes the app packages it stored, even when an app update lands between its first look and the copy', async () => {
+  const w = await world();
+  await w.installApp(STIRLING);
+  const core = w.core();
+  const looked = [];
+  const original = core.packages.inventory;
+  core.packages = {
+    ...core.packages,
+    inventory: (stagedRoot) => {
+      looked.push(stagedRoot || null);
+      return original().map((app) => ({ ...app, packageVersion: stagedRoot ? '1.2.0' : '1.0.0' }));
+    },
+  };
+
+  const backupJob = w.createJob('backup', { destinationId: w.driveId });
+  await core.backup(backupJob);
+
+  assert.equal(readJson(backupJob).status, 'succeeded');
+  assert.equal(looked[0], null);
+  assert.match(String(looked.at(-1)), /backup-stage-/u);
+  assert.deepEqual(restorePointManifest(backupJob).contents.apps.map((app) => app.packageVersion), ['1.2.0']);
 });

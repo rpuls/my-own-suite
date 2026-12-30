@@ -14,17 +14,19 @@ const WATCH_INTERVAL_MS = 3_000;
 // computer reads; one MOS keeps nothing on yet is opened by the first look.
 // They change only while it is open read-write. A shared folder is a drive here.
 function capabilitiesOf(entry) {
-  const none = { browsable: false, checkable: false, ejectable: false, forgettable: false, holdsAppFolders: false, holdsBackups: false, renamable: false, writable: false };
+  const none = { browsable: false, ejectable: false, forgettable: false, holdsAppFolders: false, holdsBackups: false, needsNewPassword: false, needsReopen: false, needsWindowsCheck: false, renamable: false, writable: false };
   if (entry.kind === 'system') return none;
   if (entry.kind === 'bucket') return { ...none, holdsBackups: true, renamable: true };
   const open = entry.connected && (entry.state === 'ready' || entry.state === 'read-only') && Boolean(entry.mountPath);
   return {
     browsable: entry.holdsAppFoldersFormat === true && (open || (entry.connected && entry.state === 'available')),
-    checkable: entry.connected && entry.fileSystem === 'ntfs' && (entry.state === 'read-only' || entry.state === 'failed'),
     ejectable: open,
     forgettable: !open && !entry.apps.length && (entry.kind === 'share' || !entry.connected),
     holdsAppFolders: entry.holdsAppFoldersFormat === true,
     holdsBackups: entry.holdsBackupsFormat === true,
+    needsNewPassword: entry.signInRefused,
+    needsReopen: open && entry.outdated,
+    needsWindowsCheck: entry.connected && entry.fileSystem === 'ntfs' && (entry.state === 'read-only' || entry.state === 'failed'),
     renamable: true,
     writable: open && entry.holdsAppFoldersFormat === true && entry.state === 'ready',
   };
@@ -66,12 +68,16 @@ function driveEntry(drive, status) {
     mountPath: drive.mountPath || null,
     name: drive.name || drive.label,
     named: Boolean(drive.name),
+    notice: drive.notice || null,
+    outdated: drive.outdated === true,
     reason: drive.reason || null,
     removable: drive.removable === true,
     ...(drive.share ? { share: drive.share } : {}),
+    signInRefused: drive.signInRefused === true,
     sizeBytes: drive.sizeBytes,
     state: drive.state,
     transport: drive.transport || null,
+    writers: drive.writers || [],
   };
   return { ...entry, capabilities: capabilitiesOf(entry) };
 }
@@ -96,6 +102,7 @@ function bucketEntry(bucket, status) {
     reason: reachable === false ? place.reason || 'MOS cannot connect to this storage right now.' : null,
     sizeBytes: null,
     state: reachable === false ? 'unreachable' : 'ready',
+    writers: [],
   };
   return { ...entry, capabilities: capabilitiesOf(entry) };
 }
@@ -121,6 +128,7 @@ function systemEntry(system) {
     sizeBytes: known ? system.systemBytes + system.appsBytes + system.availableBytes : null,
     state: 'ready',
     systemUsage: known ? { appsBytes: system.appsBytes, systemBytes: system.systemBytes } : null,
+    writers: [],
   };
   return { ...entry, capabilities: capabilitiesOf(entry) };
 }
@@ -232,11 +240,10 @@ class StorageService {
     return this.appAgent.renameStorage({ id, name: String(name ?? '') });
   }
 
-  // What a drive job does: Check, Eject, "use it again" after Eject, or formatting
-  // the install stick. The agent stops and starts the apps reading the drive itself.
+  // What a drive job does: Eject, "use it again" after Eject, or formatting the
+  // install stick. The agent stops and starts the apps reading the drive itself.
   driveAction(id, action) {
     if (action === STICK_ACTION) return this.formatInstallerStick(stickDevicePath(id));
-    if (action === 'check') return this.appAgent.checkDrive({ drive: id });
     if (action === 'eject') return this.appAgent.ejectDrive({ drive: id });
     return this.appAgent.useDrive({ drive: id });
   }

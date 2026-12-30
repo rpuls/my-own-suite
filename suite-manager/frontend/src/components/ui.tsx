@@ -1,4 +1,4 @@
-import { Fragment, createContext, useContext, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ButtonHTMLAttributes, type CSSProperties, type InputHTMLAttributes, type ReactNode, type SelectHTMLAttributes, type TextareaHTMLAttributes } from 'react';
+import { Fragment, createContext, useContext, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ButtonHTMLAttributes, type CSSProperties, type InputHTMLAttributes, type ReactNode, type RefObject, type SelectHTMLAttributes, type TextareaHTMLAttributes } from 'react';
 import { createPortal } from 'react-dom';
 import { AI_DIRECTION_WORDS, AI_ICON_PATHS, AI_PICTURE, AI_PICTURE_VIEWBOX, SUITE_MARK, type AiDirection, type AiIconName, type AiPictureSize } from './ai-drawing';
 
@@ -91,14 +91,24 @@ export function AppConnect({ size = 'md', source, target }: { size?: 'md' | 'sm'
   </svg>;
 }
 
+// The MOS mark's geometry in its 100-unit box, in currentColor.
+function MarkShape() {
+  const { core, dots, rays } = SUITE_MARK;
+  return <>
+    <g fill="none" stroke="currentColor" strokeLinecap="round" strokeWidth="6.5"><path d={rays} /><rect {...core} /></g>
+    <g fill="currentColor">{dots.map(([cx, cy]) => <circle cx={cx} cy={cy} key={`${cx} ${cy}`} r="13" />)}</g>
+  </>;
+}
+
+// The logo, in the brand colour of the current theme. A label makes it an image; without one it is decoration.
+export function Mark({ className, label, size }: { className?: string; label?: string; size?: number }) {
+  return <svg aria-hidden={label ? undefined : true} aria-label={label} className={className ? `mos-mark ${className}` : 'mos-mark'} height={size} role={label ? 'img' : undefined} viewBox="0 0 100 100" width={size}><MarkShape /></svg>;
+}
+
 function SuiteHouse() {
-  const { core, dots, place, rays } = SUITE_MARK;
   return <>
     <path className="s" d={AI_PICTURE.house} />
-    <svg className="mark" viewBox="0 0 100 100" {...place}>
-      <g fill="none" stroke="currentColor" strokeLinecap="round" strokeWidth="6.5"><path d={rays} /><rect {...core} /></g>
-      <g fill="currentColor">{dots.map(([cx, cy]) => <circle cx={cx} cy={cy} key={`${cx} ${cy}`} r="13" />)}</g>
-    </svg>
+    <svg className="mark" viewBox="0 0 100 100" {...SUITE_MARK.place}><MarkShape /></svg>
   </>;
 }
 
@@ -348,8 +358,12 @@ export function FilterChips<T extends string>({ label, onChange, options, value 
   </div>;
 }
 
-export function Avatar({ background, initials, ink = '#ffffff', small = false }: { background: string; initials: string; ink?: string; small?: boolean }) {
-  return <span aria-hidden="true" className={`mos-avatar${small ? ' mos-avatar-small' : ''}`} style={{ background, color: ink }}>{initials}</span>;
+type AvatarLook = { background: string; initials: string; ink?: string; picture?: never } | { background?: never; initials?: never; ink?: never; picture: string };
+
+export function Avatar({ background, initials, ink = '#ffffff', picture, small = false }: AvatarLook & { small?: boolean }) {
+  return <span aria-hidden="true" className={`mos-avatar${small ? ' mos-avatar-small' : ''}`} style={picture ? undefined : { background, color: ink }}>
+    {picture ? <img alt="" src={picture} /> : initials}
+  </span>;
 }
 
 // The settings row: label left, value right, hairline between neighbours. One
@@ -459,7 +473,7 @@ export function PanelHeadButton({ accessibleLabel, children, disabled, href, onC
 // One centred line: the fact, then the qualification, then at most one quiet
 // action. It is deliberately not a Notice — a notice interrupts, a band
 // annotates, and this one is read every visit.
-export function PanelBand({ busy = false, children, icon, layout = 'centred', note, title, tone = 'neutral' }: {
+export function PanelBand({ busy = false, children, icon, layout = 'centred', note, reason, title, tone = 'neutral' }: {
   busy?: boolean;
   // A trailing action. Keep it ghost-quiet: the band is not what the owner
   // came to the page to do.
@@ -469,12 +483,14 @@ export function PanelBand({ busy = false, children, icon, layout = 'centred', no
   // enough that centring would stack it into three lines.
   layout?: 'centred' | 'row';
   note?: ReactNode;
+  // What the wait behind busy is for.
+  reason?: SpinnerReason;
   title: ReactNode;
   tone?: 'accent' | 'info' | 'neutral' | 'warning';
 }) {
   const text = <><span className="mos-panel-band-title">{title}</span>{note ? <> <span className="mos-panel-band-note">{note}</span></> : null}</>;
   return <div className={`mos-panel-band${tone === 'neutral' ? '' : ` mos-panel-band-${tone}`}${layout === 'row' ? ' mos-panel-band-row' : ''}`} aria-busy={busy || undefined}>
-    {busy ? <span className="mos-panel-band-icon"><Spinner /></span> : icon ? <span className="mos-panel-band-icon"><Icon name={icon} /></span> : null}
+    {busy ? <span className="mos-panel-band-icon"><Spinner reason={reason} /></span> : icon ? <span className="mos-panel-band-icon"><Icon name={icon} /></span> : null}
     {layout === 'row' ? <span className="mos-panel-band-text">{text}</span> : text}
     {children}
   </div>;
@@ -793,6 +809,29 @@ function focusReturn(opener: Element | null) {
   };
 }
 
+// A slide-over panel that is not a Dialog, such as an app's details, takes the keyboard the same way:
+// focus moves into it, Tab stays inside, Escape closes it, and focus goes back to what opened it.
+export function useSlideOverFocus(layerRef: RefObject<HTMLElement | null>, onClose: () => void) {
+  const onCloseRef = useRef(onClose);
+  useEffect(() => { onCloseRef.current = onClose; }, [onClose]);
+  useEffect(() => {
+    const restoreFocus = focusReturn(document.activeElement);
+    const layer = layerRef.current;
+    if (layer && !layer.contains(document.activeElement)) layer.querySelector<HTMLElement>('[role="dialog"]')?.focus();
+    const onKeyDown = (event: KeyboardEvent) => {
+      // A dialog or menu opened from the panel owns the keyboard until it closes.
+      if (!layer || document.querySelector('.suite-modal-backdrop, .suite-actions-popover')) return;
+      if (event.key === 'Escape') onCloseRef.current();
+      if (event.key === 'Tab') keepFocusInside(layer, event);
+    };
+    document.addEventListener('keydown', onKeyDown);
+    return () => {
+      document.removeEventListener('keydown', onKeyDown);
+      restoreFocus();
+    };
+  }, [layerRef]);
+}
+
 export function Dialog({ children, className, dismissible = true, footer, header, onClose, status, title }: {
   children: ReactNode;
   className?: string;
@@ -903,12 +942,12 @@ export function ActionMenu({ ariaLabel = 'More actions', disabled, items }: { ar
   </>;
 }
 
-export function Stepper({ currentStepIndex, steps, working = false }: { currentStepIndex: number; steps: string[]; working?: boolean }) {
+export function Stepper({ currentStepIndex, reason, steps, working = false }: { currentStepIndex: number; reason?: SpinnerReason; steps: string[]; working?: boolean }) {
   return <ol className="suite-stepper" aria-label="Progress">{steps.map((step, index) => {
     const done = index < currentStepIndex;
     const active = index === currentStepIndex;
     return <li aria-current={active ? 'step' : undefined} className={done ? 'is-done' : active ? 'is-active' : ''} key={step}>
-      {done ? <Icon name="check" /> : active && working ? <Spinner /> : null}
+      {done ? <Icon name="check" /> : active && working ? <Spinner reason={reason} /> : null}
       {done ? step : `${index + 1}. ${step}`}
     </li>;
   })}</ol>;
@@ -930,10 +969,92 @@ export function ScreenHold({ children, label, tone = 'info' }: { children: React
   );
 }
 
-export function Spinner() {
-  return <svg className="suite-spinner" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden="true">
-    <circle cx="12" cy="12" r="10" strokeOpacity="0.25" />
-    <path d="M12 2a10 10 0 0 1 10 10" strokeLinecap="round" />
+export type SpinnerReason = 'apps' | 'network' | 'restart';
+type SpinnerKind = SpinnerReason | 'working';
+// A loop is the mark morphing through the keyframes designed for that kind of wait (branding/spinners);
+// its rest is the same path held at the frame the loop begins and ends on.
+type SpinnerMotion = { loop: string; rest: string };
+
+const SPINNER_FILES: Record<SpinnerKind, () => Promise<{ default: string }>> = {
+  apps: () => import('../branding/spinners/mos-spinner-apps.svg?raw'),
+  network: () => import('../branding/spinners/mos-spinner-network.svg?raw'),
+  restart: () => import('../branding/spinners/mos-spinner-restart.svg?raw'),
+  working: () => import('../branding/spinners/mos-spinner.svg?raw'),
+};
+const loadedMotion = new Map<SpinnerKind, SpinnerMotion>();
+// The length of .mos-spinner-in and .mos-spinner-out in mos.css.
+const SPINNER_DISSOLVE_MS = 240;
+
+function readMotion(svg: string): SpinnerMotion {
+  const path = svg.slice(svg.indexOf('<path'), svg.lastIndexOf('</svg>'));
+  // Spinner begins the loop itself once it is painted; until then the path holds its rest frame.
+  const loop = path.replace(/<animate(Transform)? /g, '<animate$1 begin="indefinite" ');
+  return { loop, rest: `${path.slice(0, path.indexOf('>') + 1)}</path>` };
+}
+
+function useSpinnerMotion(kind: SpinnerKind) {
+  const [, arrived] = useState(0);
+  useEffect(() => {
+    if (loadedMotion.has(kind) || window.matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+    let live = true;
+    // A spinner whose motion never arrives keeps showing what it has.
+    void SPINNER_FILES[kind]().then(({ default: svg }) => {
+      loadedMotion.set(kind, readMotion(svg));
+      if (live) arrived((count) => count + 1);
+    }).catch(() => undefined);
+    return () => { live = false; };
+  }, [kind]);
+  return loadedMotion.get(kind) ?? null;
+}
+
+// The mark at work. Without a reason it breathes; with one it shows what the wait is for. A change of reason
+// takes over at the playing loop's rest frame, dissolving into the next loop as that starts from its own.
+export function Spinner({ reason }: { reason?: SpinnerReason }) {
+  const wanted = useSpinnerMotion(reason ?? 'working');
+  const svgRef = useRef<SVGSVGElement>(null);
+  const handovers = useRef(0);
+  const [playing, setPlaying] = useState(wanted);
+  const [leaving, setLeaving] = useState<{ id: number; rest: ReactNode } | null>(null);
+
+  useEffect(() => {
+    if (!wanted || wanted === playing) return;
+    const handOver = () => {
+      handovers.current += 1;
+      setLeaving({ id: handovers.current, rest: playing ? <g dangerouslySetInnerHTML={{ __html: playing.rest }} /> : <MarkShape /> });
+      setPlaying(wanted);
+    };
+    const loop = playing ? svgRef.current?.querySelector('animate') : null;
+    // The still mark is at rest already; a loop is at rest each time it repeats.
+    if (!loop) { handOver(); return; }
+    loop.addEventListener('repeatEvent', handOver);
+    return () => loop.removeEventListener('repeatEvent', handOver);
+  }, [playing, wanted]);
+
+  // The loop begins from its rest frame after the next paint: Chromium shows no frame of an animation
+  // begun in the task that inserted it, and the svg's timeline has run since the spinner mounted.
+  useEffect(() => {
+    if (!playing) return;
+    let frame = requestAnimationFrame(() => {
+      frame = requestAnimationFrame(() => {
+        const svg = svgRef.current;
+        if (!svg) return;
+        svg.setCurrentTime(0);
+        svg.querySelectorAll<SVGAnimationElement>('animate, animateTransform').forEach((animation) => animation.beginElementAt(0));
+      });
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [playing]);
+
+  useEffect(() => {
+    if (!leaving) return;
+    const timer = window.setTimeout(() => setLeaving(null), SPINNER_DISSOLVE_MS);
+    return () => window.clearTimeout(timer);
+  }, [leaving]);
+
+  const entering = leaving ? 'mos-spinner-in' : undefined;
+  return <svg ref={svgRef} aria-hidden="true" className="mos-spinner" viewBox="0 0 100 100">
+    {leaving ? <g className="mos-spinner-out" key={leaving.id}>{leaving.rest}</g> : null}
+    {playing ? <g className={entering} dangerouslySetInnerHTML={{ __html: playing.loop }} key="loop" /> : <g className={entering} key="still"><MarkShape /></g>}
   </svg>;
 }
 

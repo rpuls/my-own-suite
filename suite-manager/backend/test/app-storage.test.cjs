@@ -46,9 +46,12 @@ test('placed folders reach their service in the runtime projection, never as vol
   const placed = placeFolders(mediaApp(true), '1A2B-3C4D', DRIVES);
   const compose = renderDryRunProjections(mediaApp(true), [], { folders: placed }).find((projection) => projection.kind === 'compose').content;
   assert.deepEqual(compose.services[0].folders, [
-    { drive: '1A2B-3C4D', name: 'Movies', path: '/media/movies' },
-    { drive: '1A2B-3C4D', name: 'Series', path: '/media/series' },
+    { access: 'read', drive: '1A2B-3C4D', name: 'Movies', path: '/media/movies' },
+    { access: 'read', drive: '1A2B-3C4D', name: 'Series', path: '/media/series' },
   ]);
+  const recorder = { ...mediaApp(true), storage: { folders: [{ access: 'write', name: 'Recordings', path: '/recordings', service: 'media' }], required: true } };
+  const written = renderDryRunProjections(recorder, [], { folders: placeFolders(recorder, '1A2B-3C4D', DRIVES) }).find((projection) => projection.kind === 'compose').content;
+  assert.deepEqual(written.services[0].folders, [{ access: 'write', drive: '1A2B-3C4D', name: 'Recordings', path: '/recordings' }]);
   assert.deepEqual(compose.volumes, ['config']);
   const unplaced = renderDryRunProjections(mediaApp(false), []).find((projection) => projection.kind === 'compose').content;
   assert.equal('folders' in unplaced.services[0], false);
@@ -63,7 +66,7 @@ test('an update that brings folders an app needs offers the drive choice once; o
   });
   const needed = { ...mediaApp(true).storage, label: 'Drive for films' };
   const first = compare(versioned('1.0.0', undefined), versioned('1.1.0', needed));
-  assert.deepEqual(first.storage, { description: null, folders: [{ name: 'Movies', service: 'media' }, { name: 'Series', service: 'media' }], label: 'Drive for films', required: true });
+  assert.deepEqual(first.storage, { description: null, folders: [{ access: 'read', name: 'Movies', service: 'media' }, { access: 'read', name: 'Series', service: 'media' }], label: 'Drive for films', required: true });
   assert.ok(first.changes.some((change) => change.area === 'storage'));
   assert.equal(compare(versioned('1.1.0', needed), versioned('1.2.0', needed), placeFolders(mediaApp(true), '1A2B-3C4D', DRIVES)).storage, null);
 

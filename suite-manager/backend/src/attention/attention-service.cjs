@@ -20,6 +20,11 @@ const DRIVE_TROUBLE = {
   unreachable: 'cannot be reached',
 };
 
+// An app that saves to a drive that can only be read is kept stopped, not just limited.
+function heldWriter(entry, appId) {
+  return entry.state === 'read-only' && (entry.writers || []).includes(appId);
+}
+
 // `inDiagnostics: false` marks a check the diagnostics summary already reports in
 // its own, more technical words.
 const CHECKS = [
@@ -41,6 +46,20 @@ const CHECKS = [
     })),
   },
   {
+    id: 'app-platform-reapply',
+    tile: 'apps',
+    inDiagnostics: false,
+    find: ({ reapply }) => {
+      if (reapply?.status === 'skipped') return [{ detail: reapply.reason, key: 'skipped', text: 'Your apps were not brought onto the new version' }];
+      const failed = (reapply?.apps || []).filter((app) => app.state === 'failed').map((app) => ({
+        app: app.packageId, detail: 'Its page under Apps says what happened.', key: app.packageId, text: `${app.name} did not come back after the update`,
+      }));
+      return reapply?.reason && reapply.status === 'partial'
+        ? [...failed, { detail: reapply.reason, key: 'follow-ups', text: 'Your apps came back, but MOS could not finish connecting them' }]
+        : failed;
+    },
+  },
+  {
     id: 'app-needs-config',
     tile: 'apps',
     find: ({ apps }) => (apps || []).filter((app) => app.status === 'needs-config').map((app) => ({
@@ -55,7 +74,7 @@ const CHECKS = [
     find: ({ apps, storage }) => (storage || []).filter((entry) => DRIVE_TROUBLE[entry.state] && entry.apps?.length).flatMap((entry) => entry.apps
       .map((id) => (apps || []).find((app) => app.id === id))
       .filter(Boolean)
-      .map((app) => ({ app: app.id, detail: `because ${entry.name} ${DRIVE_TROUBLE[entry.state]}.`, key: `${app.id}:${entry.id}`, text: `${app.name} cannot open its files` }))),
+      .map((app) => ({ app: app.id, detail: `because ${entry.name} ${DRIVE_TROUBLE[entry.state]}.`, key: `${app.id}:${entry.id}`, text: heldWriter(entry, app.id) ? `${app.name} is stopped` : `${app.name} cannot open its files` }))),
   },
   {
     id: 'storage',
@@ -63,6 +82,13 @@ const CHECKS = [
     grace: true,
     find: ({ storage }) => (storage || []).filter((entry) => DRIVE_TROUBLE[entry.state] && entry.state !== 'away' && !entry.apps?.length && entry.backups?.ours).map((entry) => ({
       detail: 'so no backup can be written to it.', key: entry.id, text: `${entry.name} ${DRIVE_TROUBLE[entry.state]}`,
+    })),
+  },
+  {
+    id: 'storage-reopen',
+    tile: 'storage',
+    find: ({ storage }) => (storage || []).filter((entry) => entry.capabilities?.needsReopen && entry.apps?.length).map((entry) => ({
+      detail: "so it gets this version's settings.", key: entry.id, text: `${entry.name} needs to be reopened`,
     })),
   },
   {
@@ -122,9 +148,12 @@ function updateWords(updates) {
   return updates.updateAvailable ? updates.latestRelease?.version || 'A new version' : false;
 }
 
+// A place that cannot be read right now still remembers its last backup, so a bucket
+// out of reach at boot never reads as no backups at all.
 function newestBackupAt(backups) {
-  return (backups?.backups || []).filter((backup) => backup.owner === 'this' && backup.createdAt)
-    .map((backup) => backup.createdAt).sort().at(-1) || null;
+  const listed = (backups?.backups || []).filter((backup) => backup.owner === 'this' && backup.createdAt).map((backup) => backup.createdAt);
+  const remembered = (backups?.places || []).map((place) => place.lastBackupAt).filter(Boolean);
+  return [...listed, ...remembered].sort().at(-1) || null;
 }
 
 const settle = (promise) => Promise.resolve().then(() => promise).catch(() => null);
@@ -139,16 +168,16 @@ class AttentionService {
   // Each source answers on its own; one that cannot answer leaves its tile unknown
   // rather than taking the rest of the page with it.
   async facts() {
-    const [down, storage, tunnel, updates, backups] = await Promise.all([
-      settle(this.appPackages.containersDown()),
+    const [runtime, storage, tunnel, updates, backups] = await Promise.all([
+      settle(this.appPackages.runtimeStates()),
       settle(this.storage.inventory()),
       settle(this.chatGptTunnel.status()),
       settle(this.updates.lastKnown()),
       settle(this.backupAgent.status()),
     ]);
     const busy = (id) => Boolean(this.installJobs?.get?.(id)?.status === 'running' || this.updateJobs?.get?.(id)?.status === 'running');
-    const apps = down === null ? null : this.store.getAppInstances().filter((instance) => instance.status !== 'uninstalled').map((instance) => ({
-      down: Boolean(instance.status === 'installed' && instance.enabled && !busy(instance.packageId) && down(instance.packageId)),
+    const apps = runtime === null ? null : this.store.getAppInstances().filter((instance) => instance.status !== 'uninstalled').map((instance) => ({
+      down: Boolean(instance.status === 'installed' && instance.enabled && !busy(instance.packageId) && runtime(instance.packageId) === 'down'),
       enabled: instance.enabled === true,
       id: instance.packageId,
       name: instance.displayNameSnapshot || instance.packageId,
@@ -161,6 +190,7 @@ class AttentionService {
       apps,
       backups,
       now: this.now().getTime(),
+      reapply: this.appPackages.lastPlatformReapply ?? null,
       storage: Array.isArray(storage?.storage) ? storage.storage : null,
       tunnel: tunnel && tunnelClient ? { ...tunnel, name: tunnelClient.name } : null,
       updates,
@@ -222,6 +252,7 @@ class AttentionService {
         available: updateWords(facts.updates),
         checkedAt: facts.updates.checkedAt || null,
         issues: of('updates'),
+        unfinished: facts.updates.unfinished === true,
       } : null,
     };
   }

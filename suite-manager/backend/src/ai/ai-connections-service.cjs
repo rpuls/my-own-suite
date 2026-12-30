@@ -7,6 +7,8 @@ const { CodedError } = require('../../../../shared/coded-error.cjs');
 const { writeSecretFile } = require('../apps/app-package-internals.cjs');
 const { APP_TOKEN_KEY, BUILTIN_SOURCE_ID, OFFERABLE_KINDS } = require('./ai-tool-catalog.cjs');
 const { LEVELS } = require('./ai-store.cjs');
+
+const APP_ROUTE = 'app';
 const { SIGN_IN_META, callMcp } = require('./mcp-upstream.cjs');
 
 const MAX_RESULT_CHARS = 256 * 1024;
@@ -15,6 +17,8 @@ const WRITES_PER_HOUR = 30;
 const CLIENT_NAME_MAX = 60;
 const PRESET_PATTERN = /^[a-z0-9-]{1,40}$/u;
 const ROUTES = new Set(['direct']);
+const TERMINAL_KIND = 'terminal';
+const CHANGE_KINDS = new Set(['add', 'change']);
 
 class AiConnectionsError extends CodedError {
   constructor(code, message, statusCode = 400) {
@@ -28,6 +32,13 @@ function hashToken(token) {
 
 function newClientToken() {
   return `mos_ai_${crypto.randomBytes(32).toString('base64url')}`;
+}
+
+// Bearer tokens travel in a header, so the address is offered only over HTTPS.
+function mcpUrlOf(suiteAddress) {
+  const address = suiteAddress?.readOrNull?.();
+  if (!address || address.scheme !== 'https') return null;
+  return `https://${address.host}/ai/mcp`;
 }
 
 function textResult(text, isError = false) {
@@ -72,15 +83,20 @@ function reviewStateOf(tool, pins) {
 }
 
 class AiConnectionsService {
-  constructor({ aiStore, appTokens = null, appUrlOf = () => null, catalog, fetchImpl = fetch, now = () => new Date(), secretDir, suiteAddress }) {
+  constructor({ aiStore, appAssistants = null, appTokens = null, appUrlOf = () => null, catalog, fetchImpl = fetch, now = () => new Date(), onToolsChanged = () => {}, restartApp = async () => {}, secretDir, store = null, suiteAddress, terminalAccess = null }) {
     this.aiStore = aiStore;
+    this.appAssistants = appAssistants;
     this.appTokens = appTokens;
     this.appUrlOf = appUrlOf;
     this.catalog = catalog;
     this.fetchImpl = fetchImpl;
     this.now = now;
+    this.onToolsChanged = onToolsChanged;
+    this.restartApp = restartApp;
     this.secretDir = secretDir;
+    this.store = store;
     this.suiteAddress = suiteAddress;
+    this.terminalAccess = terminalAccess;
     // A change is logged only once the app answers, so changes still running count towards the limit too.
     this.changesRunning = new Map();
   }
@@ -103,11 +119,8 @@ class AiConnectionsService {
     return `${String(base).replace(/\/+$/u, '')}${tokenPage}`;
   }
 
-  // Bearer tokens travel in a header, so the address is offered only over HTTPS.
   mcpUrl() {
-    const address = this.suiteAddress?.readOrNull?.();
-    if (!address || address.scheme !== 'https') return null;
-    return `https://${address.host}/ai/mcp`;
+    return mcpUrlOf(this.suiteAddress);
   }
 
   // A tool seen for the first time is pinned as it is: it came through a
@@ -129,6 +142,13 @@ class AiConnectionsService {
   housekeeping() {
     this.aiStore.pruneActivity(this.now());
     this.aiStore.forgetSourcesOtherThan(this.catalog.keptSources());
+    this.appAssistants?.reconcile();
+  }
+
+  // An app that is an assistant is shown as that app, so each row names the package it belongs to.
+  clients() {
+    const packageIds = new Map((this.store?.getAppInstances() || []).map((instance) => [instance.id, instance.packageId]));
+    return this.aiStore.listClients().map((client) => (client.route === APP_ROUTE ? { ...client, appPackageId: packageIds.get(client.instanceId) ?? null } : client));
   }
 
   async status() {
@@ -146,7 +166,7 @@ class AiConnectionsService {
         name: source.name,
         running: source.running,
         token: !ownerToken ? null : { configured: Boolean(this.catalog.ownerTokenOf(source)), hint: source.mcp.hint, issued: Boolean(source.mcp.issuer), tokenPageUrl: this.tokenPageUrlFor(source.id, source.mcp.tokenPage), verifiedAt: this.catalog.tokenConfiguredAt(source) },
-        tools: catalog.filter((entry) => entry.source.id === source.id).map(({ review, tool }) => ({
+        tools: catalog.filter((entry) => entry.source.id === source.id && entry.tool.kind !== TERMINAL_KIND).map(({ review, tool }) => ({
           description: tool.description,
           kind: tool.kind,
           name: tool.name,
@@ -156,7 +176,7 @@ class AiConnectionsService {
         })),
       });
     }
-    return { clients: this.aiStore.listClients(), mcpUrl: this.mcpUrl(), sources };
+    return { clients: this.clients(), mcpUrl: this.mcpUrl(), sources, terminal: this.terminalAccess?.status() ?? null };
   }
 
   summary() {
@@ -191,10 +211,15 @@ class AiConnectionsService {
     const token = newClientToken();
     const id = crypto.randomUUID();
     this.aiStore.createClient({ at: this.at(), id, issuedUrl: route === 'direct' ? this.mcpUrl() : null, name, preset, route, tokenHash: hashToken(token) });
-    return { client: this.aiStore.listClients().find((client) => client.id === id), token };
+    return { client: this.clients().find((client) => client.id === id), token };
   }
 
-  updateClient(clientId, { defaultLevel, enabled, name } = {}) {
+  // An app's assistant is named after the app, so a new name is ignored rather than refused.
+  // An app reads its switch through ${mcp.*} at start, so flipping it restarts a running app.
+  async updateClient(clientId, { defaultLevel, enabled, name: requestedName } = {}) {
+    const current = this.aiStore.clientById(clientId);
+    const isApp = current?.route === APP_ROUTE;
+    const name = isApp ? undefined : requestedName;
     if (defaultLevel !== undefined && !LEVELS.includes(defaultLevel)) throw this.invalidLevel();
     const trimmed = name === undefined ? undefined : String(name).trim();
     if (trimmed !== undefined && (!trimmed || trimmed.length > CLIENT_NAME_MAX)) {
@@ -202,16 +227,35 @@ class AiConnectionsService {
     }
     if (enabled !== undefined && typeof enabled !== 'boolean') throw new AiConnectionsError('AI_CLIENT_INVALID', 'Turn the assistant on or off.');
     if (!this.aiStore.updateClient(clientId, { defaultLevel, enabled, name: trimmed })) throw this.unknownClient();
+    this.onToolsChanged(clientId);
+    if (isApp && enabled !== undefined && enabled !== current.enabled) await this.restartInstalledApp(current.instanceId);
   }
 
-  rotateClientToken(clientId) {
-    if (this.requireClient(clientId).route === 'tunnel') throw new AiConnectionsError('AI_TUNNEL_TOKEN', 'ChatGPT reaches MOS through its tunnel, which holds its own key.', 409);
+  // An app is handed its new token by a restart, so no token is shown for one.
+  async rotateClientToken(clientId) {
+    const client = this.requireClient(clientId);
+    if (client.route === 'tunnel') throw new AiConnectionsError('AI_TUNNEL_TOKEN', 'ChatGPT reaches MOS through its tunnel, which holds its own key.', 409);
+    if (client.route === APP_ROUTE) {
+      this.appAssistants.rotate(this.instanceOf(client.instanceId).packageId);
+      await this.restartInstalledApp(client.instanceId);
+      return { token: null };
+    }
     const token = newClientToken();
     if (!this.aiStore.replaceClientToken({ id: clientId, issuedUrl: this.mcpUrl(), tokenHash: hashToken(token) })) throw this.unknownClient();
     return { token };
   }
 
+  instanceOf(instanceId) {
+    return this.store.getAppInstances().find((candidate) => candidate.id === instanceId);
+  }
+
+  async restartInstalledApp(instanceId) {
+    const instance = this.instanceOf(instanceId);
+    if (instance?.status === 'installed') await this.restartApp(instance.packageId);
+  }
+
   deleteClient(clientId) {
+    if (this.aiStore.clientById(clientId)?.route === APP_ROUTE) throw new AiConnectionsError('AI_APP_CLIENT', 'Uninstall the app to remove it as an assistant.', 409);
     if (!this.aiStore.deleteClient(clientId)) throw this.unknownClient();
   }
 
@@ -234,6 +278,7 @@ class AiConnectionsService {
     if (!LEVELS.includes(level)) throw this.invalidLevel();
     if (!this.catalog.source(sourceId)) throw new AiConnectionsError('AI_SOURCE_NOT_FOUND', 'That app does not offer tools to an AI.', 404);
     this.aiStore.setLevel({ at: this.at(), clientId, level, source: sourceId });
+    this.onToolsChanged(clientId);
   }
 
   async setException(clientId, toolName, exception) {
@@ -245,6 +290,7 @@ class AiConnectionsService {
       if (!OFFERABLE_KINDS.has(found.tool.kind)) throw new AiConnectionsError('AI_TOOL_NOT_OFFERED', 'This tool is never offered to an AI.', 409);
     }
     this.aiStore.setException({ at: this.at(), clientId, exception, tool: String(toolName) });
+    this.onToolsChanged(clientId);
   }
 
   resetExceptions(clientId, sourceId) {
@@ -252,12 +298,14 @@ class AiConnectionsService {
     const source = this.catalog.source(sourceId);
     if (!source) throw new AiConnectionsError('AI_SOURCE_NOT_FOUND', 'That app does not offer tools to an AI.', 404);
     this.aiStore.clearExceptions({ clientId, toolPrefix: source.prefix });
+    this.onToolsChanged(clientId);
   }
 
   async acceptTool(toolName) {
     const found = await this.catalog.find(String(toolName));
     if (!found?.tool) throw new AiConnectionsError('AI_TOOL_NOT_FOUND', 'That tool is not offered right now.', 404);
     this.aiStore.pin({ at: this.at(), hash: found.tool.hash, tool: found.tool.name });
+    this.onToolsChanged();
   }
 
   // Only an app with its own sign-in takes a token; one MOS holds the key for is never overwritten.
@@ -278,7 +326,13 @@ class AiConnectionsService {
       if (verdict) throw new AiConnectionsError('AI_TOKEN_REJECTED', verdict);
     }
     writeSecretFile(this.secretDir, source.instance.id, APP_TOKEN_KEY, token);
-    this.catalog.forget(source.id);
+    this.sourceChanged(source.id);
+  }
+
+  // An app's token decides which of its tools MOS can reach, for every assistant.
+  sourceChanged(sourceId) {
+    this.catalog.forget(sourceId);
+    this.onToolsChanged();
   }
 
   async verifyToken(source, token) {
@@ -308,7 +362,7 @@ class AiConnectionsService {
     if (!source.running) throw new AiConnectionsError('AI_SOURCE_NOT_RUNNING', `${source.name} is not running right now.`, 409);
     const { token } = await this.appTokens.issue(source.id);
     writeSecretFile(this.secretDir, source.instance.id, APP_TOKEN_KEY, token);
-    this.catalog.forget(source.id);
+    this.sourceChanged(source.id);
   }
 
   // Revoked in the app first, so the token dies there and not only in MOS. A revoke that
@@ -318,7 +372,7 @@ class AiConnectionsService {
     const token = this.catalog.ownerTokenOf(source);
     if (source.mcp.issuer && token) await this.appTokens.revoke(source.id, token).catch(() => undefined);
     fs.rmSync(this.catalog.ownerTokenPath(source), { force: true });
-    this.catalog.forget(source.id);
+    this.sourceChanged(source.id);
   }
 
   // ---- the gateway's side ----
@@ -336,7 +390,9 @@ class AiConnectionsService {
 
   // The one place a call is decided. It answers allow or refuse; a future
   // "ask the owner" verdict belongs here and nowhere else.
+  // Terminal access is its own grant, so no level or exception ever reaches that tool.
   decide(client, { review, source, tool }) {
+    if (tool.kind === TERMINAL_KIND) return this.terminalAccess?.allows(client) ? { verdict: 'allow' } : { verdict: 'refuse', outcome: 'not-allowed' };
     if (!OFFERABLE_KINDS.has(tool.kind)) return { verdict: 'refuse', outcome: 'never-offered' };
     if (review !== 'pinned') return { verdict: 'refuse', outcome: 'needs-review' };
     const exception = this.aiStore.exceptionFor(client.id, tool.name);
@@ -398,7 +454,7 @@ class AiConnectionsService {
     if (Buffer.byteLength(JSON.stringify(args ?? {})) > MAX_ARGUMENT_BYTES) {
       return refuse('too-large', 'My Own Suite: that request is too large.', entry);
     }
-    const changes = tool.kind !== 'read';
+    const changes = CHANGE_KINDS.has(tool.kind);
     if (changes) {
       const since = new Date(this.now().getTime() - 3_600_000).toISOString();
       const running = this.changesRunning.get(client.id) || 0;
@@ -438,7 +494,7 @@ class AiConnectionsService {
       const result = await callMcp({ appToken, fetchImpl: this.fetchImpl, method: 'tools/call', params: { arguments: args, name: tool.upstreamName }, token, url: source.url });
       if (appToken && result?._meta?.[SIGN_IN_META] === 'refused') {
         fs.rmSync(this.catalog.ownerTokenPath(source), { force: true });
-        this.catalog.forget(source.id);
+        this.sourceChanged(source.id);
         return { outcome: 'failed', result: textResult(`${source.name} no longer accepts the token My Own Suite had. The owner can let it in again in My Own Suite, on the ${source.name} page under Apps.`, true) };
       }
       return { outcome: result?.isError ? 'tool-error' : 'ok', result: untrustedResult(source.name, result) };
@@ -448,4 +504,4 @@ class AiConnectionsService {
   }
 }
 
-module.exports = { AiConnectionsError, AiConnectionsService, WRITES_PER_HOUR, hashToken, untrustedResult, withFixedArguments };
+module.exports = { APP_ROUTE, AiConnectionsError, AiConnectionsService, TERMINAL_KIND, WRITES_PER_HOUR, hashToken, mcpUrlOf, newClientToken, untrustedResult, withFixedArguments };

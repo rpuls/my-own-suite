@@ -138,7 +138,7 @@ test('Apps catalog separates companion apps and hides Homepage controls when abs
   // so an app whose install stopped half way is still offered it.
   const configDialog = fs.readFileSync(path.join(frontendRoot, 'features', 'apps', 'AppConfigDialog.tsx'), 'utf8');
   assert.match(apps, /homepageAvailable=\{homepageAvailable\}/u);
-  assert.match(configDialog, /homepageAvailable && !running \?/u);
+  assert.match(configDialog, /homepageAvailable && !running && !stopped \?/u);
   assert.match(apps, /hasPrimaryAppDestination/u);
 });
 

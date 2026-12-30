@@ -4,6 +4,8 @@ const path = require('node:path');
 const { ExternalSourceClient } = require('./external-source-client.cjs');
 const { ExternalSourceError, buildSourceRecord, removalPlan, sourceInstallable, withStatus } = require('./external-source-registry.cjs');
 const { parseGitPackageUrl } = require('./git-archive-source.cjs');
+const { ExternalScreenshots } = require('./external-screenshots.cjs');
+const { declaredHostRequirements } = require('./host-requirements.cjs');
 const { publicPackageSummary } = require('./package-manifest.cjs');
 const { SourceCatalogCache } = require('./source-catalog-cache.cjs');
 
@@ -35,6 +37,7 @@ function publicSource(record) {
     mosReviewed: false,
     official: false,
     publisher: record.publisher || null,
+    ref: record.ref || null,
     repository: record.repository,
     revision: record.revision || null,
     signed: Boolean(record.signature),
@@ -55,15 +58,15 @@ function publicSource(record) {
 // repository whose `.mos/` folder MOS reads, of which the single-package case is
 // the one-entry case.
 class ExternalSourceService {
-  constructor({ allowLocalSources = false, appPackages = null, cache = null, client = null, now = () => new Date(), officialPackageIds = [], platformVersion = '0.0.0', store }) {
+  constructor({ allowLocalSources = false, appPackages = null, cache = null, client = null, now = () => new Date(), officialPackageIds = [], screenshots = null, store }) {
     this.allowLocalSources = allowLocalSources;
     this.appPackages = appPackages;
     this.now = now;
     this.officialPackageIds = officialPackageIds;
-    this.platformVersion = platformVersion;
     this.store = store;
     this.cache = cache || new SourceCatalogCache({ now, stateDir: store.stateDir });
-    this.client = client || new ExternalSourceClient({ officialPackageIds, platformVersion, stateDir: store.stateDir });
+    this.client = client || new ExternalSourceClient({ officialPackageIds, stateDir: store.stateDir });
+    this.screenshots = screenshots || new ExternalScreenshots({ now, stateDir: store.stateDir });
     this.sweeping = null;
   }
 
@@ -182,6 +185,7 @@ class ExternalSourceService {
       } finally {
         listing.cleanup();
       }
+      this.pruneScreenshots();
       return { catalog: this.cache.status(id), outcome: 'moved' };
     } catch (error) {
       this.cache.markFailed(id, { code: error?.code, message: error?.message, retryAt: error?.retryAt || null });
@@ -214,7 +218,7 @@ class ExternalSourceService {
   // and why MOS will not install it.
   packageCard(entry, source) {
     const installable = entry.errors.length === 0;
-    const summary = installable ? publicPackageSummary(entry.manifest) : publicPackageSummary({
+    const summary = installable ? this.withKeptScreenshots(publicPackageSummary(entry.manifest), entry) : publicPackageSummary({
       category: entry.manifest?.category,
       id: entry.packageId || entry.folder || '',
       name: entry.manifest?.name || entry.folder || 'Unnamed package',
@@ -223,6 +227,7 @@ class ExternalSourceService {
     }, entry.errors);
     return {
       ...summary,
+      hostRequirements: installable ? declaredHostRequirements(entry.manifest, { external: true }) : summary.hostRequirements,
       iconDataUrl: installable ? this.iconDataUrl(entry) : null,
       // The id every API path addresses this package by. It is the source-namespaced
       // id, never the bare id the manifest claims, because that is the identity the
@@ -238,6 +243,21 @@ class ExternalSourceService {
     };
   }
 
+  // The manifest's screenshot paths point into a package deleted once it is listed, so the
+  // card gets the copies kept from it instead.
+  withKeptScreenshots(summary, entry) {
+    return { ...summary, catalog: { ...summary.catalog, screenshots: this.screenshots.keep(entry) } };
+  }
+
+  screenshotFile(digestHex, index) {
+    return this.screenshots.file(digestHex, index);
+  }
+
+  pruneScreenshots() {
+    const cards = this.store.listAppSources().flatMap((record) => this.cache.get(record.id)?.packages || []);
+    this.screenshots.prune(cards.map((card) => card.packageDigest));
+  }
+
   // Resolve a pasted repository URL into preview cards without persisting anything:
   // parse the repo URL, resolve its immutable commit, download the `.mos/` folder
   // through the constrained gate, and return one card per package it publishes
@@ -247,21 +267,25 @@ class ExternalSourceService {
   async resolveUrl(input) {
     const parsed = parseGitPackageUrl(input);
     const record = buildSourceRecord(
-      { repository: parsed.repository, trust: 'unverified' },
+      { ref: parsed.ref, repository: parsed.repository, trust: 'unverified' },
       { allowLocalSources: this.allowLocalSources, now: this.now },
     );
-    const resolved = await this.client.resolveRevision(record, parsed.ref);
+    const resolved = await this.client.resolveRevision(record);
+    const held = this.heldSource(resolved.id);
+    const otherBranch = held && !(await this.followsSameBranch(held, parsed.ref));
     const listing = await this.client.listPackages(resolved);
     try {
       return {
         // Present already, so the owner can see they are re-adding something rather
         // than be told at the end that it was already added.
-        added: Boolean(this.heldSource(resolved.id)),
+        added: Boolean(held),
+        followsBranch: otherBranch ? (held.ref ? `the ${held.ref} branch` : 'its default branch') : null,
         packages: listing.packages.map((entry) => this.packageCard(entry, resolved)),
         source: {
           catalogPath: resolved.catalogPath,
           id: resolved.id,
           kind: 'external-git',
+          ref: resolved.ref,
           repository: resolved.repository,
           revision: resolved.revision,
           trust: resolved.trust,
@@ -285,19 +309,30 @@ class ExternalSourceService {
   // `packageId` is required whenever the source publishes more than one package —
   // the client refuses to choose, because an install whose identity depended on
   // directory order would be a different app on the next push.
+  // A link naming the default branch by name is the same branch as the bare repository link.
+  async followsSameBranch(source, ref) {
+    if ((source.ref || null) === (ref || null)) return true;
+    const defaultBranch = await this.client.defaultBranch(source);
+    return (source.ref || defaultBranch) === (ref || defaultBranch);
+  }
+
   async installUrl(input, { config = {}, packageId = null } = {}) {
     if (!this.appPackages?.installExternalPackage) {
       throw new ExternalSourceError('SOURCE_INSTALL_UNAVAILABLE', 'Installing external packages is unavailable.');
     }
     const parsed = parseGitPackageUrl(input);
     const record = buildSourceRecord(
-      { repository: parsed.repository, trust: 'unverified' },
+      { ref: parsed.ref, repository: parsed.repository, trust: 'unverified' },
       { allowLocalSources: this.allowLocalSources, now: this.now },
     );
     this.releaseRemovedSource(record.id);
     const existing = this.heldSource(record.id);
     if (existing && !sourceInstallable(existing)) {
       throw new ExternalSourceError('SOURCE_NOT_INSTALLABLE', 'This source is not active, so new installs are blocked.');
+    }
+    if (existing && !(await this.followsSameBranch(existing, parsed.ref))) {
+      const follows = existing.ref ? `the ${existing.ref} branch` : 'its default branch';
+      throw new ExternalSourceError('SOURCE_FOLLOWS_OTHER_BRANCH', `You added this source on ${follows}, so its apps install and update from there. Install from that link, or remove the source and add it from the other branch.`);
     }
     const resolved = await this.client.resolveRevision(existing || record, parsed.ref);
     const candidate = await this.client.downloadCandidate(resolved, { packageId });
@@ -346,13 +381,13 @@ class ExternalSourceService {
   // added shows its apps immediately instead of waiting for the first sweep. A
   // listing that fails does not fail the add: the source is registered, its row
   // carries the reason, and Refresh is there to try again.
-  async addSource(input = {}, { ref = 'main' } = {}) {
+  async addSource(input = {}) {
     const record = buildSourceRecord(input, { allowLocalSources: this.allowLocalSources, now: this.now });
     this.releaseRemovedSource(record.id);
     if (this.heldSource(record.id)) {
       throw new ExternalSourceError('SOURCE_ALREADY_ADDED', 'That package source is already added.');
     }
-    const resolved = await this.client.resolveRevision(record, ref);
+    const resolved = await this.client.resolveRevision(record);
     const stored = this.store.insertAppSource(resolved);
     await this.refreshSource(stored.id, { force: true });
     return { ...publicSource(this.store.getAppSource(stored.id)), catalog: this.cache.status(stored.id) };
@@ -379,6 +414,7 @@ class ExternalSourceService {
     const plan = removalPlan(record, this.store.getAppInstances());
     this.store.updateAppSourceStatus({ at: this.now().toISOString(), id, status: 'removed', statusReason: plan.removedRecord.statusReason });
     this.cache.forget(id);
+    this.pruneScreenshots();
     return {
       keepsSnapshots: plan.keepsSnapshots,
       orphanedInstanceIds: plan.orphanedInstanceIds,

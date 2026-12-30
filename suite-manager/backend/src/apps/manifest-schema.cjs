@@ -18,7 +18,7 @@ const MANIFEST_SCHEMA_PATH = path.resolve(__dirname, '..', '..', '..', '..', 'ap
 // Keywords that shape validation. Anything else present in a schema node that
 // is not in IGNORED_KEYWORDS throws at load time.
 const SUPPORTED_KEYWORDS = new Set([
-  '$ref', 'additionalProperties', 'const', 'enum', 'items', 'maxItems', 'maximum',
+  '$ref', 'additionalProperties', 'const', 'enum', 'items', 'maxItems', 'maxProperties', 'maximum',
   'minItems', 'minLength', 'minProperties', 'minimum', 'pattern', 'patternProperties',
   'properties', 'propertyNames', 'required', 'type', 'uniqueItems',
 ]);
@@ -165,6 +165,9 @@ function validateNode(schema, root, value, trail, errors) {
     }
     if (schema.minProperties !== undefined && Object.keys(value).length < schema.minProperties) {
       errors.push(`${label(trail)} must declare at least ${schema.minProperties} ${schema.minProperties === 1 ? 'entry' : 'entries'}.`);
+    }
+    if (schema.maxProperties !== undefined && Object.keys(value).length > schema.maxProperties) {
+      errors.push(`${label(trail)} must declare at most ${schema.maxProperties} entries.`);
     }
     const properties = schema.properties || {};
     const patternProperties = Object.entries(schema.patternProperties || {})

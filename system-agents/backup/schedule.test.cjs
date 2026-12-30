@@ -13,7 +13,7 @@ const test = require('node:test');
 
 const { dueOccurrence, nextOccurrenceAfter, normalizeSchedule, retentionVictims, timingChanged } = require('./schedule.cjs');
 const { PrimaryDestination } = require('./primary.cjs');
-const { BackupScheduler } = require('./scheduler.cjs');
+const { APPS_BUSY, BackupScheduler } = require('./scheduler.cjs');
 
 function schedule(overrides = {}) {
   return { configuredAt: '2026-09-01T00:00:00.000Z', enabled: true, frequency: 'daily', hour: 3, keepLast: 7, lastRunAt: null, minute: 0, timeZone: 'Europe/Amsterdam', weekday: 0, ...overrides };
@@ -117,7 +117,7 @@ function harness({ destinations = [{ id: '/media/backup', label: 'Backup drive',
   const scheduler = new BackupScheduler({
     agentStateDir: dir,
     createJob: (kind, payload) => {
-      if (state.createError) throw new Error(state.createError);
+      if (state.createError) throw typeof state.createError === 'string' ? new Error(state.createError) : state.createError;
       const job = { id: `job-${jobs.size + 1}`, kind, status: 'running', ...payload };
       jobs.set(job.id, job);
       created.push(job);
@@ -271,6 +271,22 @@ test('a busy suite delays the run rather than losing it', async () => {
   state.clock = new Date('2026-09-07T01:05:00.000Z');
   await scheduler.tick();
   assert.equal(created.length, 1, 'the owed run starts as soon as the pipeline is free');
+});
+
+test('app work running holds the run open and says so in words for the schedule', async () => {
+  const { created, scheduler, state } = harness();
+  scheduler.save({ enabled: true, hour: 3, keepLast: 0, minute: 0, timeZone: 'Europe/Amsterdam' });
+  state.clock = new Date('2026-09-07T01:00:30.000Z');
+  state.createError = Object.assign(new Error('MOS is still installing or changing Memos. Back up once that has finished.'), { code: 'APP_WORK_ACTIVE' });
+
+  await scheduler.tick();
+  assert.equal(created.length, 0);
+  assert.equal(scheduler.state().waiting.reason, APPS_BUSY);
+
+  state.createError = null;
+  state.clock = new Date('2026-09-07T01:01:00.000Z');
+  await scheduler.tick();
+  assert.equal(created.length, 1, 'the owed run starts once the app work has let go');
 });
 
 test('an update in progress holds the run open instead of being cut off by it', async () => {

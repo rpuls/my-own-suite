@@ -77,10 +77,10 @@ export type UnmetRequirement = { id: string; reason: string };
 
 // Folders an app reads from a drive the owner picks; `required` apps cannot be
 // installed without one.
-export type AppStorage = { description: string | null; folders: Array<{ name: string; service: string }>; label: string | null; required: boolean };
+export type AppStorage = { description: string | null; folders: Array<{ access: 'read' | 'write'; name: string; service: string }>; label: string | null; required: boolean };
 
 // One job on one drive, read back with the storage list; `format` is an install stick's.
-export type DriveStep = ProgressStep & { id: 'check' | 'eject' | 'format' | 'use' };
+export type DriveStep = ProgressStep & { id: 'eject' | 'format' | 'use' };
 
 export type AppPackageSummary = {
   // The app's own version, as its manifest declares it; `version` below is the
@@ -88,6 +88,10 @@ export type AppPackageSummary = {
   appVersion: string | null;
   // Installed, but Docker says a container of it is not running.
   containersDown?: boolean;
+  // Its containers are up, but it has not answered its health check since they started.
+  starting?: boolean;
+  // Why it is still starting, when the only thing missing is its address's certificate.
+  awaiting?: 'certificate';
   installJob?: AppJob<InstallStep> | null;
   updateJob?: AppJob<UpdateStep> | null;
   capabilities: {
@@ -141,7 +145,7 @@ export type AppPackageSummary = {
     lastFailure?: { completedAt: string | null; diagnostics: string | null; errorCode: string | null; kind: string; startedAt: string } | null;
     packageId: string;
     packageVersion: string;
-    projections: Array<{ appliedDigest: string | null; content: unknown; digest: string; kind: string; status: string; updatedAt?: string }>;
+    projections: Array<{ appliedDigest: string | null; digest: string; kind: string; status: string; updatedAt?: string }>;
     status: string;
     updateRecovery?: { errorCode: string; state: 'retry-safe' | 'rollback-required' | 'commit-required' } | null;
     updatedAt?: string;
@@ -185,6 +189,8 @@ export type AppPackageSummary = {
   account?: { maxBytes: number | null; minLength: number; reset: boolean; usernameField: string | null; usernamePattern: string | null } | null;
   setup: { fieldCount: number; fields: SetupField[] };
   storage: AppStorage | null;
+  // Present when the app signs in with the suite: live, or waiting for the suite's HTTPS address.
+  suiteSignIn?: 'on' | 'needs-https';
   summary: string;
   // What this server lacks that the app needs, each with the reason to show.
   unmetRequirements: UnmetRequirement[];
@@ -217,11 +223,12 @@ export type ExternalCard = Pick<AppPackageSummary,
   trust: string;
 };
 
-export type ExternalSourceCoordinates = { catalogPath: string; id: string; kind: string; repository: string; revision: string; trust: string };
+export type ExternalSourceCoordinates = { catalogPath: string; id: string; kind: string; ref: string | null; repository: string; revision: string; trust: string };
 
 export type ExternalResolveResponse = {
   // Whether this repository is already one of the owner's added sources.
   added: boolean;
+  followsBranch?: string | null;
   packages: ExternalCard[];
   source: ExternalSourceCoordinates;
 };
@@ -235,6 +242,15 @@ export type AppJob<Step extends ProgressStep> = {
   error: { code: string; message: string } | null;
   notice?: { detail: string; message: string } | null;
   startedAt: string;
-  status: 'failed' | 'running' | 'succeeded';
-  steps: Array<{ id: Step['id']; seconds?: number; status: ProgressStep['status'] }>;
+  status: 'cancelled' | 'failed' | 'running' | 'succeeded';
+  steps: Array<{ id: Step['id']; seconds?: number; status: ProgressStep['status']; wait?: StartWait }>;
+};
+
+// What the app agent reports while it starts an app: `health` is the wait for the app to answer.
+export type StartWait = {
+  budgetSeconds?: number;
+  cancellable: boolean;
+  lastProbe: string | null;
+  phase: 'build' | 'health' | 'route' | 'start';
+  seconds: number;
 };

@@ -464,6 +464,15 @@ ${unavailableHandler()}
 }`;
 }
 
+// The old domain's names while its wildcard is held for a move: an app route
+// still on it outranks this wildcard site, and every other name goes on to the
+// same name on the new domain. Temporary, because browsers keep a permanent one.
+function heldDomainRedirectSite(heldBase, base) {
+  return `https://*.${heldBase} {
+  redir https://{labels.${heldBase.split('.').length}}.${base}{uri} 307
+}`;
+}
+
 // Every Caddyfile MOS writes, as one function of the machine's facts. The
 // installer bakes it with no Easy Door name, because the image cannot know the
 // one it will get; the HTTPS agent re-renders it with the live name (and the
@@ -475,8 +484,10 @@ ${unavailableHandler()}
 // their devices learn the new name. A public cloud install never has a door.
 function renderCaddyfile({
   bootstrapHost = '$MOS_HOME_HOST',
+  bridgedHosts = [],
   domain = null,
   easyDoorBases = [],
+  heldBaseDomain = null,
   publicCloud = false,
   suiteManagerPort = '$MOS_SUITE_MANAGER_PORT',
 } = {}) {
@@ -492,15 +503,34 @@ function renderCaddyfile({
     sites.push(`http://${homeHost} {
   redir https://${homeHost}{uri} permanent
 }`, suiteManagerSite(`https://${homeHost}`, suiteManagerPort));
+    if (heldBaseDomain && heldBaseDomain !== domain.baseDomain && !publicCloud) sites.push(heldDomainRedirectSite(heldBaseDomain, domain.baseDomain));
   }
   const email = domain?.acmeEmail ? `  email ${domain.acmeEmail}\n` : '';
   const dnsChallenge = domain && !publicCloud ? '  acme_dns cloudflare {env.CLOUDFLARE_API_TOKEN}\n' : '';
-  const globals = email || dnsChallenge ? `{\n${email}${dnsChallenge}}\n\n` : '';
+  // One certificate for every host under the domain: Caddy skips a name a managed
+  // wildcard covers, so app names never reach the CA or the public CT logs.
+  const wildcards = [...new Set([domain?.baseDomain, heldBaseDomain].filter(Boolean))].map((base) => `*.${base}`);
+  const wildcard = domain && !publicCloud ? `  tls_automate_names ${[...wildcards, ...bridgedHosts].join(' ')}\n` : '';
+  const globals = email || dnsChallenge ? `{\n${email}${dnsChallenge}${wildcard}}\n\n` : '';
   return `${globals}${sites.join('\n\n')}
 
 import /etc/caddy/mos-homepage-routes.caddy
 import /etc/caddy/mos-app-routes.caddy
 `;
+}
+
+// A working certificate is never dropped before its replacement exists: Caddy serves
+// no stored certificate for a host its managed wildcard covers, so until that
+// wildcard is stored, the hosts' own certificates stay automated beside it.
+function hostsAwaitingWildcard(baseDomain, storedCertificates) {
+  if (!baseDomain || storedCertificates.includes(`*.${baseDomain}`)) return [];
+  return storedCertificates.filter((name) => name.endsWith(`.${baseDomain}`) && /^[^.*]+$/u.test(name.slice(0, -baseDomain.length - 1)));
+}
+
+// Whether a rendered Caddyfile still serves hosts on their own certificates.
+function bridgesHostCertificates(caddyfile) {
+  const line = String(caddyfile || '').match(/^\s*tls_automate_names (.*)$/mu);
+  return Boolean(line && line[1].split(/\s+/u).some((name) => name && !name.startsWith('*.')));
 }
 
 // An installed machine's Caddyfile from where its facts live: the install
@@ -513,14 +543,20 @@ import /etc/caddy/mos-app-routes.caddy
 // own until the owner moves the suite, because its app routes are still served
 // under it; that is also what carries a suite recorded on a name of an earlier
 // shape. `domain` is passed only by an apply that has not recorded the domain yet.
-function renderMachineCaddyfile({ bootstrapHost, domain, easyDoorId: id = easyDoorId, frontDoor, liveAddress, recorded, suiteManagerPort }) {
+// Until then the apps' routes still name hosts under the recorded domain, so its
+// wildcard stays automated beside the new one and Caddy orders none of those
+// hosts on its own; the agent's commit renders without it once they have moved.
+function renderMachineCaddyfile({ bootstrapHost, domain, easyDoorId: id = easyDoorId, frontDoor, liveAddress, recorded, storedCertificates = [], suiteManagerPort }) {
   const publicCloud = hostingTrack(frontDoor) === 'public-server';
   const recordedDomain = recorded?.kind === 'domain' ? { acmeEmail: recorded.acmeEmail, baseDomain: recorded.baseDomain } : null;
   const recordedEasyDoor = recorded?.kind === 'easy-door' ? baseHostOf(recorded) : null;
+  const served = domain === undefined ? recordedDomain : domain;
   return renderCaddyfile({
     bootstrapHost,
-    domain: domain === undefined ? recordedDomain : domain,
+    bridgedHosts: publicCloud ? [] : hostsAwaitingWildcard(served?.baseDomain, storedCertificates),
+    domain: served,
     easyDoorBases: publicCloud ? [] : [easyDoorBaseDomain(liveAddress, id), recordedEasyDoor],
+    heldBaseDomain: domain === undefined ? null : recordedDomain?.baseDomain,
     publicCloud,
     suiteManagerPort,
   });
@@ -679,6 +715,7 @@ module.exports = {
   unavailableHandler,
   renderUnavailablePageScript,
   renderJournaldConfig,
+  bridgesHostCertificates,
   renderMachineCaddyfile,
   renderHomepageSystemdUnit,
   hostingTrack,

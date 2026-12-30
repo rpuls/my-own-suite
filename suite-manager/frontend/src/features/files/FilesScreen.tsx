@@ -62,7 +62,7 @@ function UploadRow({ item, onStop }: { item: UploadItem; onStop: () => void }) {
 
 function InterruptionNotice({ kind }: { kind: Interruption }) {
   if (kind === 'connection') return <Notice title="Connection lost — retrying"><p>The upload continues where it left off. Nothing is sent twice, and nothing half-added is left behind.</p></Notice>;
-  if (kind === 'read-only') return <Notice title="The drive needs a check — adding files is paused" variant="warning"><p>Browsing and downloading still work. Run <a href={STORAGE_SETTINGS_PATH} onClick={openStorageSettings}>Check drive</a> in Settings → Storage and the upload picks up again.</p></Notice>;
+  if (kind === 'read-only') return <Notice title="The drive needs a check — adding files is paused" variant="warning"><p>Browsing and downloading still work. The drive needs a check on a Windows computer first: <a href={STORAGE_SETTINGS_PATH} onClick={openStorageSettings}>Settings → Storage</a> shows how.</p></Notice>;
   if (kind === 'away') return <Notice title="The drive is not connected — adding files is paused" variant="warning"><p>Plug it back in and the upload picks up where it left off.</p></Notice>;
   return null;
 }
@@ -211,7 +211,7 @@ export function FilesScreen() {
   const dropLabel = canAdd ? `Drop to add to ${folderName}` : 'Files cannot be added here';
   const dropNote = canAdd
     ? (app ? `${app.name} picks up new files on its own.` : 'They are added one at a time, and you can keep browsing.')
-    : !writable ? 'This drive opened read-only until it is checked.' : listing?.addRefusal || '';
+    : !writable ? 'This drive opened read-only until a Windows computer checks it.' : listing?.addRefusal || '';
 
   return <section className="mos-shell mos-page suite-files">
     <a className="suite-files-back" href={STORAGE_SETTINGS_PATH} onClick={leave}>‹ Storage</a>
@@ -226,7 +226,7 @@ export function FilesScreen() {
 
     {browsable ? <>
       {!writable ? <Notice title="This drive needs a check, so it opened read-only" variant="warning">
-        <p>Browsing and downloading work. Adding, moving and deleting are paused until <a href={STORAGE_SETTINGS_PATH} onClick={openStorageSettings}>Check drive</a> in Settings → Storage puts it right — it takes seconds.</p>
+        <p>Browsing and downloading work. Adding, moving and deleting are paused until a Windows computer checks the drive: <a href={STORAGE_SETTINGS_PATH} onClick={openStorageSettings}>Settings → Storage</a> shows how.</p>
       </Notice> : null}
 
       {folderDropped ? <Notice title="Folders cannot be dropped yet"><p>Open the folder on your computer and drop the files inside it, or make the folder here first with New folder.</p></Notice> : null}

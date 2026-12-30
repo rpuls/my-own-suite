@@ -64,6 +64,7 @@ function fakePackage(record, packageId) {
 // between them the way the real client does.
 function fakeClient(overrides = {}, packageIds = ['community-notes']) {
   return {
+    async defaultBranch() { return 'main'; },
     async resolveRevision(record) { return { ...record, revision }; },
     async listPackages(record) {
       return { cleanup: () => {}, packages: packageIds.map((id) => fakePackage(record, id)) };
@@ -126,7 +127,7 @@ test('resolving a pasted repository URL returns an external, unverified card wit
   assert.deepEqual(card.permissions, ['route:notes', 'volume:notes-data']);
   assert.equal(resolved.added, false);
   assert.deepEqual(resolved.source, {
-    catalogPath: '.mos', id: resolved.source.id, kind: 'external-git', repository: 'https://github.com/community/community-notes', revision, trust: 'unverified',
+    catalogPath: '.mos', id: resolved.source.id, kind: 'external-git', ref: null, repository: 'https://github.com/community/community-notes', revision, trust: 'unverified',
   });
   assert.deepEqual(svc.listSources(), []); // nothing persisted by a preview
   store.close();
@@ -183,6 +184,42 @@ test('installing from a compromised source is blocked and installs nothing', asy
 
   await assert.rejects(() => svc.installUrl('https://github.com/community/community-notes'), { code: 'SOURCE_NOT_INSTALLABLE' });
   assert.equal(svc.listSources()[0].status, 'compromised');
+  store.close();
+});
+
+test('a branch link onto a source that follows another branch is refused, so the app never updates from a branch it was not installed from', async () => {
+  const store = await tempStore();
+  const svc = new ExternalSourceService({
+    appPackages: { async installExternalPackage() { throw new Error('should not be called'); } },
+    client: fakeClient(),
+    now,
+    officialPackageIds: ['immich'],
+    platformVersion: '0.11.0',
+    store,
+  });
+  await svc.addSource({ catalogPath: '.mos', repository: 'https://github.com/community/community-notes', trust: 'unverified' });
+
+  assert.equal((await svc.resolveUrl('https://github.com/community/community-notes/tree/dev')).followsBranch, 'its default branch', 'the preview says so before the install is refused');
+  assert.equal((await svc.resolveUrl('https://github.com/community/community-notes')).followsBranch, null);
+  await assert.rejects(() => svc.installUrl('https://github.com/community/community-notes/tree/dev'), { code: 'SOURCE_FOLLOWS_OTHER_BRANCH', statusCode: 409 });
+  store.close();
+});
+
+test('a link naming the default branch installs from a source added from the bare repository link', async () => {
+  const store = await tempStore();
+  const installed = [];
+  const svc = new ExternalSourceService({
+    appPackages: { async installExternalPackage({ candidate }) { installed.push(candidate.packageId); return { packageId: candidate.packageId }; } },
+    client: fakeClient(),
+    now,
+    officialPackageIds: ['immich'],
+    platformVersion: '0.11.0',
+    store,
+  });
+  await svc.addSource({ catalogPath: '.mos', repository: 'https://github.com/community/community-notes', trust: 'unverified' });
+
+  await svc.installUrl('https://github.com/community/community-notes/tree/main');
+  assert.equal(installed.length, 1);
   store.close();
 });
 
@@ -441,7 +478,7 @@ test('removing a source orphans its installs but never uninstalls them or breaks
       // (external-source-client), which is what ties it back to its source.
       source: { kind: 'external-git', path: 'apps', repository, revision, trust: 'unverified' },
     },
-    operationId: 'op-external', projections: [{ contentJson: '{"services":[]}', digest: 'sha256:compose', kind: 'compose' }], request: { dryRunOnly: true },
+    operationId: 'op-external', request: { dryRunOnly: true },
   });
   store.installAppInstance({
     at: '2026-07-15T10:06:00.000Z',
@@ -451,7 +488,7 @@ test('removing a source orphans its installs but never uninstalls them or breaks
       snapshotPath: '/var/lib/mos/app-packages/immich/installed',
       source: { kind: 'official-git', path: 'apps/immich', repository: 'https://github.com/rpuls/my-own-suite', revision: 'a'.repeat(40), trust: 'mos-reviewed' },
     },
-    operationId: 'op-official', projections: [{ contentJson: '{"services":[]}', digest: 'sha256:compose', kind: 'compose' }], request: { dryRunOnly: true },
+    operationId: 'op-official', request: { dryRunOnly: true },
   });
 
   const result = svc.removeSource(added.id);
@@ -460,11 +497,11 @@ test('removing a source orphans its installs but never uninstalls them or breaks
   assert.equal(result.source.status, 'removed');
 
   // The orphaned install is untouched: still installed, snapshot intact, and its
-  // projections/config remain fully readable and manageable.
+  // config remains fully readable and manageable.
   const orphaned = store.getAppInstanceByPackageId('community-notes');
   assert.equal(orphaned.status, 'installed');
   assert.equal(orphaned.snapshotPath, '/var/lib/mos/app-packages/x-abcdef01-community-notes/installed');
-  assert.equal(store.getAppProjections(orphaned.id).length, 1);
+  assert.deepEqual(store.getAppConfig(orphaned.id), []);
   // The unrelated official install is completely unaffected.
   assert.equal(store.getAppInstanceByPackageId('immich').status, 'installed');
   store.close();
@@ -518,5 +555,68 @@ test('a cached card carries the commit its list was read from and when MOS last 
   assert.equal(card.source.revision, revision);
   assert.equal(card.source.checkedAt, now().toISOString());
   assert.equal(card.source.id, added.id);
+  store.close();
+});
+
+function screenshotSource() {
+  const shotBytes = Buffer.from('89504e470d0a1a0a0000000d49484452', 'hex');
+  const manifest = {
+    manifestVersion: 1,
+    catalog: { screenshots: [{ alt: 'The board', caption: 'Notes at a glance', src: 'screenshots/board.png' }] },
+    category: 'tools', health: { type: 'http', url: 'http://notes:8080/health' }, id: 'community-notes',
+    minimumMosVersion: '0.1.0', name: 'Community Notes', packageFiles: ['screenshots/board.png'],
+    resources: { services: { notes: { dockerfile: 'Dockerfile', internalPort: 8080, volumes: ['notes-data:/data'] } } },
+    routes: [{ host: 'notes', service: 'notes' }], setup: { fields: [] }, summary: 'Notes.', version: '1.0.0',
+  };
+  const archive = tarGz(revision, { Dockerfile: Buffer.from('FROM scratch\n'), 'manifest.json': Buffer.from(`${JSON.stringify(manifest, null, 2)}\n`), 'screenshots/board.png': shotBytes });
+  const commitsAsked = [];
+  const fetchImpl = async (url) => {
+    const commit = url.match(/^https:\/\/api\.github\.com\/repos\/community\/notes\/commits\/(.+)$/u);
+    if (commit) { commitsAsked.push(decodeURIComponent(commit[1])); return new Response(revision); }
+    if (url === 'https://api.github.com/repos/community/notes') return Response.json({ default_branch: 'main' });
+    if (url === `https://codeload.github.com/community/notes/tar.gz/${revision}`) return new Response(archive);
+    throw new Error(`unexpected ${url}`);
+  };
+  return { commitsAsked, fetchImpl, shotBytes };
+}
+
+function realService(store, fetchImpl, clock = now) {
+  const client = new ExternalSourceClient({ fetchImpl, officialPackageIds: ['immich'], platformVersion: '0.11.0', stateDir: store.stateDir });
+  return new ExternalSourceService({ client, now: clock, officialPackageIds: ['immich'], platformVersion: '0.11.0', store });
+}
+
+test('a source added from a branch link keeps reading that branch on every refresh', async () => {
+  const store = await tempStore();
+  const { commitsAsked, fetchImpl } = screenshotSource();
+  const svc = realService(store, fetchImpl);
+  const resolved = await svc.resolveUrl('https://github.com/community/notes/tree/mos-package');
+  assert.equal(resolved.source.ref, 'mos-package');
+  const added = await svc.addSource({ ref: resolved.source.ref, repository: resolved.source.repository });
+  assert.equal(added.ref, 'mos-package');
+  assert.equal(added.catalog.packageCount, 1);
+  await svc.refreshSource(added.id, { force: true });
+  assert.deepEqual([...new Set(commitsAsked)], ['mos-package']);
+  store.close();
+});
+
+test('an external card shows the screenshots its package ships, kept on this server and pruned once no source lists them', async () => {
+  const store = await tempStore();
+  const { fetchImpl, shotBytes } = screenshotSource();
+  let clock = now();
+  const svc = realService(store, fetchImpl, () => clock);
+  const added = await svc.addSource({ repository: 'https://github.com/community/notes' });
+  const [card] = svc.catalogPackages();
+  const [shot] = card.catalog.screenshots;
+  const hex = card.packageDigest.replace('sha256:', '');
+  assert.deepEqual(shot, { alt: 'The board', caption: 'Notes at a glance', src: `/suite-manager/api/apps/sources/screenshots/${hex}/0` });
+  assert.deepEqual(await fsp.readFile(svc.screenshotFile(hex, 0)), shotBytes);
+  assert.equal(svc.screenshotFile(hex, 1), null);
+  assert.equal(svc.screenshotFile('../etc', 0), null);
+
+  svc.removeSource(added.id);
+  assert.ok(svc.screenshotFile(hex, 0), 'kept through the grace period, so an open preview keeps its images');
+  clock = new Date(now().getTime() + 25 * 60 * 60 * 1_000);
+  svc.pruneScreenshots();
+  assert.equal(svc.screenshotFile(hex, 0), null);
   store.close();
 });

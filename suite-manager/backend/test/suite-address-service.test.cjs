@@ -84,6 +84,35 @@ test('a change that was running when Suite Manager died is closed as failed on t
   assert.equal(change.errorCode, 'ADDRESS_CHANGE_INTERRUPTED');
 });
 
+test('a move cut short while its apps moved finishes them after the restart, before the old certificate is let go', async () => {
+  const order = [];
+  const agent = fakeAgent({ ensure: async () => { order.push('ensure'); return { changed: true }; } });
+  const { service, store } = makeService({ agent, rebake: async (address) => { order.push(`rebake ${address.host}`); return { status: 'applied' }; } });
+  store.beginAddressChange({ at: 'one', target: { host: 'home.mos.example.com', kind: 'domain' } });
+  store.advanceAddressChange({ stage: 'recorded' });
+  service.suiteAddress.write(addressForHost('home.mos.example.com', { scheme: 'https' }), { by: 'test' });
+  service.start();
+  let platformDone;
+  const platform = new Promise((resolve) => { platformDone = resolve; });
+
+  const resumed = service.resumeInterruptedMove(platform);
+  await service.watchTick();
+  assert.deepEqual(order, [], 'neither the watch nor the move runs before the platform re-apply is done');
+  platformDone();
+  await resumed;
+
+  assert.deepEqual(order, ['rebake home.mos.example.com', 'ensure']);
+  assert.equal(service.resumeInterruptedMove(), null, 'it runs once');
+});
+
+test('a move cut short before it recorded the new address moves no app', () => {
+  const { service, store } = makeService();
+  store.beginAddressChange({ at: 'one', target: { host: 'home.mos.example.com', kind: 'domain' } });
+  store.advanceAddressChange({ stage: 'caddy' });
+  service.start();
+  assert.equal(service.resumeInterruptedMove(), null);
+});
+
 // A door is not an address: whatever is recorded, Suite Manager answers on the
 // install-time name and on the live Easy Door, and on the name a change in
 // flight is moving to.
@@ -107,7 +136,33 @@ test('the host gate admits the recorded address, both doors, and the target of a
   assert.deepEqual([...cloud.service.allowedHosts()], ['home.mos.home']);
 });
 
-test('a domain change runs its stages in order, records the address only after the web server serves it, and re-bakes the apps last', async () => {
+// The web server serves the recorded address and the doors, nothing else, so a
+// move closes the name it leaves; the page asking from there is told up front.
+test('a move closes the name it leaves, never a door, and says so to a page on that name', async () => {
+  const onOld = { acmeEmail: 'o@example.com', baseDomain: 'old.example.com', host: 'home.old.example.com', kind: 'domain', provider: 'cloudflare', scheme: 'https' };
+  let releaseAgent;
+  const gate = new Promise((resolve) => { releaseAgent = resolve; });
+  const { service } = makeService({ address: onOld, agent: fakeAgent({ apply: async () => { await gate; return { rollbackId: 'rollback-one' }; } }) });
+  service.start();
+
+  const started = await service.change(domainInput, { requestHost: 'home.old.example.com' });
+  assert.equal(started.closesThisAddress, true);
+  assert.equal((await service.status({ requestHost: 'home.old.example.com' })).lastChange.closesThisAddress, true);
+  for (const door of ['home.mos.home', 'home.30-104-kqmzrt.local.myownsuite.org', 'home.mos.example.com']) {
+    assert.equal((await service.status({ requestHost: door })).lastChange.closesThisAddress, false, door);
+  }
+
+  releaseAgent();
+  const after = await settled(service);
+  assert.equal(after.lastChange.closesThisAddress, false);
+  assert.equal(service.allowedHosts().has('home.old.example.com'), false);
+
+  // Back to the Easy Door: the domain closes the same way.
+  assert.equal((await service.change({ kind: 'easy-door' }, { requestHost: 'home.mos.example.com' })).closesThisAddress, true);
+  await service.running;
+});
+
+test('a domain change runs its stages in order, records the address only after the web server serves it, and commits only after the apps are re-baked', async () => {
   const order = [];
   const rebaked = [];
   // The agent answers only when the test lets it, so the state while the web
@@ -121,8 +176,8 @@ test('a domain change runs its stages in order, records the address only after t
   const { service, store, suiteAddress } = makeService({ address: addressForHost('home.mos.home'), agent, rebake: async (address) => { rebaked.push(address); order.push(['rebake']); return { status: 'applied' }; } });
   service.start();
 
-  const started = await service.change(domainInput);
-  assert.deepEqual(started, { startedAt: '2026-09-20T12:00:00.000Z', status: 'applying', target: { host: 'home.mos.example.com', kind: 'domain', scheme: 'https' } });
+  const started = await service.change(domainInput, { requestHost: 'home.mos.home' });
+  assert.deepEqual(started, { closesThisAddress: false, startedAt: '2026-09-20T12:00:00.000Z', status: 'applying', target: { host: 'home.mos.example.com', kind: 'domain', scheme: 'https' } });
   assert.equal(store.getAddressChange().status, 'applying');
   assert.equal(store.getAddressChange().stage, 'caddy');
   assert.deepEqual(store.getAddressChange().target, { baseDomain: 'mos.example.com', host: 'home.mos.example.com', kind: 'domain', scheme: 'https' });
@@ -137,7 +192,7 @@ test('a domain change runs its stages in order, records the address only after t
   assert.equal(status.lastChange.status, 'applied');
   assert.equal(status.lastChange.stage, 'apps');
   assert.deepEqual(status.lastChange.result, { status: 'applied' });
-  assert.deepEqual(order.map((entry) => entry[0]), ['apply', 'commit', 'rebake']);
+  assert.deepEqual(order.map((entry) => entry[0]), ['apply', 'rebake', 'commit']);
   assert.deepEqual(order[0][1], { acmeEmail: 'owner@example.com', baseDomain: 'mos.example.com', cloudflareApiToken: 'cloudflare_token_1234567890' });
   const recorded = suiteAddress.read();
   assert.deepEqual({ acmeEmail: recorded.acmeEmail, baseDomain: recorded.baseDomain, by: recorded.by, host: recorded.host, kind: recorded.kind, provider: recorded.provider, scheme: recorded.scheme },
@@ -191,7 +246,9 @@ test('a record that cannot be written rolls the web server back, and a rebake th
   assert.equal(suiteAddress.read().host, 'home.mos.home');
 
   suiteAddress.write = write;
-  const failing = makeService({ address: addressForHost('home.mos.home'), rebake: async () => { throw Object.assign(new Error('agent down'), { code: 'APP_AGENT_UNAVAILABLE' }); } });
+  const refusing = fakeAgent();
+  refusing.commit = async (id) => { refusing.calls.push(['commit', id]); throw new Error('agent restarting'); };
+  const failing = makeService({ address: addressForHost('home.mos.home'), agent: refusing, rebake: async () => { throw Object.assign(new Error('agent down'), { code: 'APP_AGENT_UNAVAILABLE' }); } });
   failing.service.start();
   await failing.service.change(domainInput);
   status = await settled(failing.service);
@@ -200,6 +257,7 @@ test('a record that cannot be written rolls the web server back, and a rebake th
   assert.equal(status.lastChange.status, 'applied');
   assert.deepEqual(status.lastChange.result, { errorCode: 'APP_AGENT_UNAVAILABLE', skipped: false, status: 'failed' });
   assert.equal(failing.suiteAddress.read().host, 'home.mos.example.com');
+  assert.deepEqual(failing.agent.calls.filter(([name]) => ['commit', 'rollback'].includes(name)), [['commit', 'rollback-one']], 'a failed re-bake still commits, and a commit that fails undoes nothing');
 });
 
 test('an offered domain is served with the parked credential and the offer is cleared, or dismissed with its credential discarded', async () => {

@@ -4,7 +4,10 @@
 // below could have been added to one of them and quietly missing from the other
 // two — exactly the failure it exists to prevent.
 export async function jsonResponse<T>(response: Response, fallback: string): Promise<T> {
-  const body = await response.json().catch(() => ({})) as T & { error?: string; reference?: string };
+  const parsed = await response.json().then((json: unknown) => ({ json }), () => null);
+  // A success that is not JSON came from whatever answers for a name Suite Manager no longer serves.
+  if (response.ok && !parsed) throw new Error(fallback);
+  const body = (parsed?.json ?? {}) as T & { error?: string; reference?: string };
   if (response.ok) return body;
 
   const message = typeof body.error === 'string' ? body.error : fallback;

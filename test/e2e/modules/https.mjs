@@ -12,19 +12,21 @@ function progressMark(change) {
   return JSON.stringify([change?.status, change?.stage, change?.live?.apps?.queue?.map((entry) => entry.state)]);
 }
 
+const ADDRESS_STATUS_PATH = '/suite-manager/api/settings/address';
+
 // A change of address answers 202 and runs on while the web server restarts
-// under the browser's connection, so the outcome is read from the status — first
-// through the door the test is on, then through the new name once it serves.
+// under the browser's connection, so the outcome is read from the status where
+// the page is. A move that closes the page's own name makes the page hand over
+// to the new one, and the test follows that link and signs in there, as an owner would.
 async function waitForAddressChange(page, env) {
   let deadline = Date.now() + STALL_LIMIT_MS;
   let mark = '';
-  const homeUrl = `https://home.${env.dns01BaseDomain}/`;
   let lastStatus = null;
+  let handedOverTo = null;
   while (Date.now() < deadline) {
-    for (const statusPath of ['/suite-manager/api/settings/address', apiPathFor(homeUrl, '/suite-manager/api/settings/address')]) {
-      lastStatus = await apiJson(page, statusPath).catch(() => lastStatus);
-      if (lastStatus?.lastChange?.status && lastStatus.lastChange.status !== 'applying') break;
-    }
+    const status = await apiJson(page, ADDRESS_STATUS_PATH).catch(() => null);
+    if (status) lastStatus = status;
+    else handedOverTo = await followHandover(page, env, handedOverTo);
     const change = lastStatus?.lastChange;
     if (progressMark(change) !== mark) {
       mark = progressMark(change);
@@ -41,6 +43,13 @@ async function waitForAddressChange(page, env) {
   const change = lastStatus?.lastChange;
   const lastState = change ? `${change.status}${change.stage ? ` (${change.stage})` : ''}${change.errorCode ? ` (${change.errorCode})` : ''}` : 'unavailable';
   throw new Error(`The address change made no progress for ${STALL_LIMIT_MS / 60000} minutes with token ${redact(env.cloudflareApiToken)}. Last status: ${lastState}`);
+}
+
+async function followHandover(page, env, handedOverTo) {
+  const link = page.locator('#set-address').getByRole('link', { name: /^Open Settings at / });
+  const target = handedOverTo || (await link.isVisible().catch(() => false) ? await link.getAttribute('href') : null);
+  if (target) await ensureOwnerSession(page, env, apiPathFor(target, '/suite-manager/')).catch(() => undefined);
+  return target;
 }
 
 async function gotoAppliedHome(page, homeUrl) {

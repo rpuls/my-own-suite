@@ -16,6 +16,7 @@ const catalog = [
   { hasModule: false, id: 'unfinished', needsHttps: false },
   { hasAccount: true, hasModule: true, id: 'notes-e', needsHttps: false, offersAiTools: true },
   { hasModule: true, id: 'office-f', needsHttps: false, readsAiService: true },
+  { hasModule: true, id: 'photos-g', needsHttps: false, signsInWithSuite: true },
 ];
 
 const tokens = (plan) => plan.steps.map((step) => step.token);
@@ -86,6 +87,18 @@ test('apps that read an AI service get the ai-service step after their journey i
   assert.ok(full.indexOf('ai-service:office-f') > full.indexOf('app:office-f'));
 });
 
+test('apps that sign in with My Own Suite try it after the address move in @full, after the update in @upgrade and after the restore in @app-dr', () => {
+  const full = tokens(resolvePath(['@full'], catalog));
+  assert.deepEqual(full.filter((token) => token.startsWith('suite-sign-in:')), ['suite-sign-in:photos-g']);
+  assert.ok(full.indexOf('suite-sign-in:photos-g') > full.indexOf('dns01'));
+  const upgrade = tokens(resolvePath(['@upgrade', 'plain-a,photos-g'], catalog));
+  assert.ok(upgrade.indexOf('suite-sign-in:photos-g') > upgrade.indexOf('verify:photos-g'));
+  assert.ok(upgrade.indexOf('dns01') > upgrade.indexOf('verify:photos-g') && upgrade.indexOf('dns01') < upgrade.indexOf('suite-sign-in:photos-g'), 'a plain lab moves to HTTPS before it tries Sign in with My Own Suite');
+  assert.ok(!upgrade.includes('suite-sign-in:plain-a'));
+  const recovery = tokens(resolvePath(['@app-dr', 'photos-g'], catalog));
+  assert.ok(recovery.indexOf('suite-sign-in:photos-g') > recovery.indexOf('restore:bucket'));
+});
+
 test('an app that works over http gets no dns01', () => {
   assert.ok(!tokens(resolvePath(['@app-cycle', 'plain-a'], catalog)).includes('dns01'));
 });
@@ -143,6 +156,12 @@ test('mistakes are reported, not run', () => {
   assert.match(resolvePath(['@nope'], catalog).errors[0], /Unknown path/u);
 });
 
+test('a run on the lab itself refuses the steps that restart it, before anything runs', () => {
+  assert.match(resolvePath(['reboot'], catalog, { runsOnLab: true }).errors[0], /reboot restarts the lab/u);
+  assert.match(resolvePath(['power-cut'], catalog, { runsOnLab: true }).errors[0], /power-cut restarts the lab/u);
+  assert.deepEqual(resolvePath(['reboot'], catalog).errors, []);
+});
+
 test('the real catalog resolves every named path', () => {
   const real = fs.readdirSync(path.join(repoRoot, 'apps'), { withFileTypes: true })
     .filter((entry) => entry.isDirectory() && fs.existsSync(path.join(repoRoot, 'apps', entry.name, 'manifest.json')))
@@ -172,7 +191,7 @@ test('compare pairs the first and last time a screen was taken, across steps and
 
 test('@upgrade updates every app that is offered an update, between using it and checking it', () => {
   assert.deepEqual(tokens(resolvePath(['@upgrade', 'plain-a,plain-b'], catalog)), [
-    'reset', 'owner', 'install:plain-a', 'install:plain-b', 'connect', 'app:plain-a', 'app:plain-b',
+    'reset', 'owner', 'drive', 'install:plain-a', 'install:plain-b', 'connect', 'app:plain-a', 'app:plain-b',
     'platform-update:wait', 'update-offered:plain-a', 'update-offered:plain-b', 'verify:plain-a', 'verify:plain-b', 'diagnostics', 'install-leaks', 'routes', 'network',
   ]);
 });

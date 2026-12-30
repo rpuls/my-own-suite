@@ -24,7 +24,7 @@ const ENV_KEY_PATTERN = /^[A-Z_][A-Z0-9_]*$/u;
 // ${no-dot}, $plain — is literal text and passes through untouched, so shell
 // and app-native ${VAR} syntax in env values keeps working.
 const TEMPLATE_REFERENCE = /\$\{([a-z][a-zA-Z0-9]*)\.([^}]*)\}/gu;
-const KNOWN_NAMESPACES = new Set(['ai', 'app', 'config', 'export', 'import', 'owner', 'secret', 'smtp']);
+const KNOWN_NAMESPACES = new Set(['ai', 'app', 'config', 'export', 'import', 'mcp', 'oidc', 'owner', 'secret', 'smtp']);
 const APP_KEYS = new Set(['host', 'publicUrl', 'scheme']);
 const OWNER_KEYS = new Set(['email', 'name']);
 // The owner's shared outbound email relay, projected into a service's runtime
@@ -36,6 +36,13 @@ const SMTP_KEYS = new Set(SMTP_TEMPLATE_KEYS);
 // that references it must raise minimumMosVersion to 0.24.0. ${ai.apiKey} is
 // secret-grade, like ${smtp.password}.
 const AI_KEYS = new Set(AI_TEMPLATE_KEYS);
+// MOS's sign-in for this app, present only while the owner allows it and only in
+// a package that declares `oidc`. ${oidc.clientSecret} is secret-grade.
+const OIDC_KEYS = new Set(['authorizationEndpoint', 'clientId', 'clientSecret', 'discoveryUrl', 'issuer', 'subject', 'tokenEndpoint', 'userinfoEndpoint']);
+// The suite's AI tools for an app that declares `assistant`. Added in MOS 0.25.0;
+// a package that uses them must raise minimumMosVersion to 0.25.0. ${mcp.token} is secret-grade.
+const MCP_KEYS = new Set(['enabled', 'token', 'url']);
+const ASSISTANT_MINIMUM_MOS_VERSION = '0.25.0';
 
 const SUPPORTED_SECRET_SCOPES = new Set(['consumer-instance', 'generated-client', 'provider-instance', 'relationship']);
 const SUPPORTED_INTEGRATION_APPLY_KINDS = new Set(['service-env']);
@@ -107,6 +114,12 @@ function validateSetupSemantics(manifest, errors) {
     }
     if (field.type === 'boolean' && field.default !== undefined && !['false', 'true'].includes(field.default)) {
       errors.push(`${prefix}.default must be "true" or "false" for a boolean field.`);
+    }
+    if (field.ownerKey !== undefined && typeof field.ownerKey !== 'boolean') {
+      errors.push(`${prefix}.ownerKey must be true or false.`);
+    }
+    if (field.ownerKey === true && (field.secret !== true || !isRecord(field.generated))) {
+      errors.push(`${prefix}.ownerKey needs a generated secret field.`);
     }
   }
 }
@@ -186,6 +199,19 @@ function validateResourceSemantics(manifest, packageDir, errors) {
   }
 }
 
+// MOS before 0.25.0 ran at most eight services and eight routes per package.
+const LARGE_PACKAGE_COUNT = 8;
+const LARGE_PACKAGE_MINIMUM_MOS_VERSION = '0.25.0';
+
+function validatePackageSizeSemantics(manifest, errors) {
+  const serviceCount = serviceIdsOf(manifest).size;
+  const routeCount = Array.isArray(manifest.routes) ? manifest.routes.length : 0;
+  if (serviceCount <= LARGE_PACKAGE_COUNT && routeCount <= LARGE_PACKAGE_COUNT) return;
+  if (typeof manifest.minimumMosVersion === 'string' && compareSemver(manifest.minimumMosVersion, LARGE_PACKAGE_MINIMUM_MOS_VERSION) < 0) {
+    errors.push(`more than ${LARGE_PACKAGE_COUNT} services or routes requires minimumMosVersion ${LARGE_PACKAGE_MINIMUM_MOS_VERSION} or later.`);
+  }
+}
+
 function validateRetiredSemantics(manifest, errors) {
   if (!Array.isArray(manifest.update?.retired)) return;
   const declared = { setup: new Set(setupFieldsOf(manifest).map((field) => field.id)), volume: volumeNamesOf(manifest) };
@@ -208,11 +234,26 @@ function validateRetiredSemantics(manifest, errors) {
 // An older MOS ignores the field and would run the app without its folders,
 // so unlike other additions the minimum version is enforced, not just advised.
 const STORAGE_MINIMUM_MOS_VERSION = '0.23.0';
+// Likewise, an older MOS would mount a written folder read-only and the app would
+// fail, and would leave out a folder's additional mounts.
+const WRITTEN_FOLDER_MINIMUM_MOS_VERSION = '0.25.0';
+
+// Every mount of a folder: into its own service, then each additional one.
+function folderMounts(folder, prefix) {
+  const own = { access: folder.access, path: folder.path, prefix, service: folder.service };
+  const more = Array.isArray(folder.additionalMounts) ? folder.additionalMounts : [];
+  return [own, ...more.map((mount, index) => (isRecord(mount) ? { access: mount.access, path: mount.path, prefix: `${prefix}.additionalMounts[${index}]`, service: mount.service } : null)).filter(Boolean)];
+}
 
 function validateStorageSemantics(manifest, errors) {
   if (!isRecord(manifest.storage) || !Array.isArray(manifest.storage.folders)) return;
   if (typeof manifest.minimumMosVersion === 'string' && compareSemver(manifest.minimumMosVersion, STORAGE_MINIMUM_MOS_VERSION) < 0) {
     errors.push(`storage requires minimumMosVersion ${STORAGE_MINIMUM_MOS_VERSION} or later.`);
+  }
+  const folders = manifest.storage.folders.filter(isRecord);
+  const needsNewer = folders.some((folder) => folder.additionalMounts !== undefined || folderMounts(folder, '').some((mount) => mount.access === 'write'));
+  if (needsNewer && typeof manifest.minimumMosVersion === 'string' && compareSemver(manifest.minimumMosVersion, WRITTEN_FOLDER_MINIMUM_MOS_VERSION) < 0) {
+    errors.push(`a storage folder with access "write" or additionalMounts requires minimumMosVersion ${WRITTEN_FOLDER_MINIMUM_MOS_VERSION} or later.`);
   }
   const services = isRecord(manifest.resources?.services) ? manifest.resources.services : {};
   const names = new Set();
@@ -225,21 +266,26 @@ function validateStorageSemantics(manifest, errors) {
       if (names.has(key)) errors.push(`${prefix}.name duplicates another folder; names are compared ignoring case because most drives do.`);
       names.add(key);
     }
-    const service = services[folder.service];
-    if (typeof folder.service === 'string' && !isRecord(service)) {
-      errors.push(`${prefix}.service must name a service in resources.services.`);
+    const servicesOfFolder = new Set();
+    for (const mount of folderMounts(folder, prefix)) {
+      const service = services[mount.service];
+      if (typeof mount.service === 'string' && !isRecord(service)) {
+        errors.push(`${mount.prefix}.service must name a service in resources.services.`);
+      }
+      if (servicesOfFolder.has(mount.service)) errors.push(`${mount.prefix}.service already has this folder; a service gets each folder once.`);
+      servicesOfFolder.add(mount.service);
+      if (typeof mount.path !== 'string') continue;
+      if (path.posix.normalize(mount.path) !== mount.path || mount.path.endsWith('/')) {
+        errors.push(`${mount.prefix}.path must be a canonical absolute path.`);
+      }
+      const mountKey = `${mount.service}:${mount.path}`;
+      if (paths.has(mountKey)) errors.push(`${mount.prefix}.path is already used by another folder in the same service.`);
+      paths.add(mountKey);
+      const volumePaths = Array.isArray(service?.volumes)
+        ? service.volumes.filter((volume) => typeof volume === 'string').map((volume) => volume.slice(volume.indexOf(':') + 1))
+        : [];
+      if (volumePaths.includes(mount.path)) errors.push(`${mount.prefix}.path is already a volume of service ${mount.service}.`);
     }
-    if (typeof folder.path !== 'string') continue;
-    if (path.posix.normalize(folder.path) !== folder.path || folder.path.endsWith('/')) {
-      errors.push(`${prefix}.path must be a canonical absolute path.`);
-    }
-    const mountKey = `${folder.service}:${folder.path}`;
-    if (paths.has(mountKey)) errors.push(`${prefix}.path is already used by another folder in the same service.`);
-    paths.add(mountKey);
-    const volumePaths = Array.isArray(service?.volumes)
-      ? service.volumes.filter((volume) => typeof volume === 'string').map((volume) => volume.slice(volume.indexOf(':') + 1))
-      : [];
-    if (volumePaths.includes(folder.path)) errors.push(`${prefix}.path is already a volume of service ${folder.service}.`);
   }
 }
 
@@ -277,6 +323,8 @@ function validateRouteSemantics(manifest, errors) {
   }
 }
 
+const HEALTH_PAGE_MINIMUM_MOS_VERSION = '0.25.0';
+
 function validateHealthSemantics(manifest, errors) {
   const url = manifest.health?.url;
   if (!hasText(url)) return;
@@ -289,6 +337,14 @@ function validateHealthSemantics(manifest, errors) {
   }
   if (!serviceIdsOf(manifest).has(parsed.hostname)) {
     errors.push(`health.url hostname must be a declared service id, got "${parsed.hostname}".`);
+  }
+  if (manifest.health.page === undefined) return;
+  const firstRoute = Array.isArray(manifest.routes) ? manifest.routes[0] : null;
+  if (!isRecord(firstRoute) || firstRoute.kind === 'api') {
+    errors.push('health.page needs a first route that is a web route; an app with no web page keeps just health.url.');
+  }
+  if (typeof manifest.minimumMosVersion === 'string' && compareSemver(manifest.minimumMosVersion, HEALTH_PAGE_MINIMUM_MOS_VERSION) < 0) {
+    errors.push(`health.page requires minimumMosVersion ${HEALTH_PAGE_MINIMUM_MOS_VERSION} or later.`);
   }
 }
 
@@ -327,7 +383,7 @@ function templateRulesFor(manifest) {
   const configIds = new Set(fields.filter((field) => field.secret !== true).map((field) => String(field.id)));
   const secretIds = new Set(fields.filter((field) => field.secret === true).map((field) => String(field.id)));
   const exportIds = new Set(Object.keys(isRecord(manifest.exports) ? manifest.exports : {}));
-  return { configIds, exportIds, secretIds };
+  return { configIds, declaresAssistant: isRecord(manifest.assistant), declaresOidc: isRecord(manifest.oidc), exportIds, secretIds };
 }
 
 function checkTemplateString(value, location, rules, errors) {
@@ -352,6 +408,14 @@ function checkTemplateString(value, location, rules, errors) {
       errors.push(`${location.label} references \${owner.${rest}}; supported owner keys are ${[...OWNER_KEYS].sort().join(', ')}.`);
     } else if (namespace === 'smtp' && !SMTP_KEYS.has(rest)) {
       errors.push(`${location.label} references \${smtp.${rest}}; supported smtp keys are ${[...SMTP_KEYS].sort().join(', ')}.`);
+    } else if (namespace === 'oidc' && !rules.declaresOidc) {
+      errors.push(`${location.label} references \${oidc.${rest}} but the manifest does not declare oidc.`);
+    } else if (namespace === 'oidc' && !OIDC_KEYS.has(rest)) {
+      errors.push(`${location.label} references \${oidc.${rest}}; supported oidc keys are ${[...OIDC_KEYS].sort().join(', ')}.`);
+    } else if (namespace === 'mcp' && !rules.declaresAssistant) {
+      errors.push(`${location.label} references \${mcp.${rest}} but the manifest does not declare assistant.`);
+    } else if (namespace === 'mcp' && !MCP_KEYS.has(rest)) {
+      errors.push(`${location.label} references \${mcp.${rest}}; supported mcp keys are ${[...MCP_KEYS].sort().join(', ')}.`);
     } else if (namespace === 'ai' && !AI_KEYS.has(rest)) {
       errors.push(`${location.label} references \${ai.${rest}}; supported ai keys are ${[...AI_KEYS].sort().join(', ')}.`);
     } else if (namespace === 'export' && !rules.exportIds.has(rest.split('.')[0])) {
@@ -387,7 +451,7 @@ function validateTemplates(manifest, errors) {
   // materialized, so they are allowed there and nowhere else — validating one in
   // a location that never resolves it (a bridge, a widget, an export) would ship
   // a broken reference.
-  const serviceEnv = new Set([...runtime, 'ai', 'smtp']);
+  const serviceEnv = new Set([...runtime, 'ai', 'mcp', 'oidc', 'smtp']);
 
   for (const [index, field] of setupFieldsOf(manifest).entries()) {
     if (typeof field.default === 'string') {
@@ -683,6 +747,26 @@ function validateWidgetSemantics(manifest, errors) {
   }
 }
 
+function readsMcp(manifest) {
+  const services = isRecord(manifest.resources?.services) ? Object.values(manifest.resources.services) : [];
+  return services.some((service) => isRecord(service?.env)
+    && Object.values(service.env).some((value) => typeof value === 'string' && value.includes('${mcp.')));
+}
+
+function validateAssistantSemantics(manifest, errors) {
+  if (manifest.assistant === undefined) return;
+  if (!isRecord(manifest.assistant)) {
+    errors.push('assistant must be an object.');
+    return;
+  }
+  if (!readsMcp(manifest)) {
+    errors.push('assistant is declared but no service reads ${mcp.*}, so the app could never reach the suite\'s tools.');
+  }
+  if (typeof manifest.minimumMosVersion === 'string' && compareSemver(manifest.minimumMosVersion, ASSISTANT_MINIMUM_MOS_VERSION) < 0) {
+    errors.push(`assistant requires minimumMosVersion ${ASSISTANT_MINIMUM_MOS_VERSION} or later.`);
+  }
+}
+
 function validateManifestSemantics(manifest, { packageDir = null } = {}) {
   const errors = [];
   if (!isRecord(manifest)) return errors;
@@ -691,12 +775,14 @@ function validateManifestSemantics(manifest, { packageDir = null } = {}) {
   validateSetupSemantics(manifest, errors);
   validateAccountSemantics(manifest, errors);
   validateResourceSemantics(manifest, packageDir, errors);
+  validatePackageSizeSemantics(manifest, errors);
   validateStorageSemantics(manifest, errors);
   validateRetiredSemantics(manifest, errors);
   validateRouteSemantics(manifest, errors);
   validateHealthSemantics(manifest, errors);
   validateCatalogSemantics(manifest, packageDir, errors);
   validateTemplates(manifest, errors);
+  validateAssistantSemantics(manifest, errors);
   validateExportsSemantics(manifest, errors);
   validateAiToolsFile(manifest, packageDir, errors);
   validateConfigTargetsSemantics(manifest, errors);

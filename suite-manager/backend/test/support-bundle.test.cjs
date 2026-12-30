@@ -327,7 +327,7 @@ test('a drive its apps cannot use leads the summary, with the attach runs and ke
   assert.match(text, /^STORAGE DRIVES$/mu);
   assert.match(text, /^Ext HDD {2}· {2}read-only {2}· {2}ntfs {2}· {2}20C2CDDCC2CDB676$/mu);
   assert.doesNotMatch(text, /^Spare/mu);
-  assert.match(text, /Drive events \(plug-ins, Eject, Check drive\):\n {2}\[mos-storage\] drive 20C2CDDCC2CDB676 mounted/u);
+  assert.match(text, /Drive events \(plug-ins, Eject, use again\):\n {2}\[mos-storage\] drive 20C2CDDCC2CDB676 mounted/u);
   assert.match(text, /Kernel lines about drives:\n {2}ntfs3: sdc1: volume is dirty/u);
 });
 

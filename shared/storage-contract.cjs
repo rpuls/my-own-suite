@@ -15,6 +15,10 @@ const STORAGE_REGISTRY_FILENAME = 'storage.json';
 // a Linux drive can still hold backups, which nothing outside MOS reads.
 const APP_FOLDER_FILESYSTEMS = Object.freeze(['exfat', 'ntfs', 'vfat']);
 const BACKUP_FILESYSTEMS = Object.freeze([...APP_FOLDER_FILESYSTEMS, 'ext4']);
+// The files identity: every file on a drive or share shows as this user and group,
+// and a service that writes to its folders runs as it. Outside Ubuntu's user,
+// system and systemd ranges, and it owns nothing else on the host.
+const FILES_ID = 61000;
 
 module.exports = {
   APP_FOLDER_FILESYSTEMS,
@@ -22,6 +26,7 @@ module.exports = {
   BACKUPS_DIR,
   BACKUP_FILESYSTEMS,
   FILES_DIR,
+  FILES_ID,
   FORMATTED_DRIVE_LABEL,
   STORAGE_MOUNT_ROOT,
   STORAGE_REGISTRY_FILENAME,

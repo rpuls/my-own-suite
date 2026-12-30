@@ -6,7 +6,6 @@ const {
   namespacedPackageId,
   validateConstrainedCapabilities,
   validateExternalIdentity,
-  validatePlatformCompatibility,
   validateSourceIdentity,
 } = require('./package-contracts.cjs');
 
@@ -24,6 +23,7 @@ const {
 const COMMIT_PATTERN = /^[a-f0-9]{40}$/u;
 const SOURCE_KINDS = new Set(['external-git', 'local']);
 const SOURCE_TRUST = new Set(['unverified']);
+const SOURCE_REF_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._/-]{0,199}$/u;
 const SOURCE_STATUSES = new Set(['active', 'unavailable', 'compromised', 'removed']);
 // New installs are only allowed from an active source. Every other status keeps
 // existing installs manageable from their snapshots but blocks new installs.
@@ -48,6 +48,7 @@ const EXTERNAL_SOURCE_STATUS = Object.freeze({
   CANDIDATE_TOO_LARGE: 422,
   SOURCE_ALREADY_ADDED: 409,
   SOURCE_FETCH_FAILED: 502,
+  SOURCE_FOLLOWS_OTHER_BRANCH: 409,
   SOURCE_INSTALL_UNAVAILABLE: 503,
   SOURCE_NOT_FOUND: 404,
   SOURCE_NOT_INSTALLABLE: 409,
@@ -108,6 +109,9 @@ function buildSourceRecord(input, { allowLocalSources = false, now = () => new D
   // storing, and pinning it is what a later publisher-key check would compare
   // against. It buys no trust in the meantime: nothing has verified it.
   const signature = input?.signature ? String(input.signature) : null;
+  // The branch or tag the source follows; null follows the repository's default branch.
+  const ref = input?.ref ? String(input.ref).trim() : null;
+  if (ref && (!SOURCE_REF_PATTERN.test(ref) || ref.includes('..'))) throw new ExternalSourceError('SOURCE_REF_INVALID', 'That branch or tag name is not valid.');
   const at = now().toISOString();
   return {
     addedAt: at,
@@ -115,6 +119,7 @@ function buildSourceRecord(input, { allowLocalSources = false, now = () => new D
     id: sourceId(repository, catalogPath),
     kind,
     publisher: input?.publisher ? String(input.publisher) : null,
+    ref,
     repository,
     revision: null,
     signature,
@@ -173,15 +178,15 @@ function instanceNamespaceId(record, packageId) {
 }
 
 // One fail-closed gate every external candidate must pass before build/apply:
-// source identity, non-impersonation, the constrained capability profile, and
-// platform compatibility. Returns the requested-permission surface for owner
+// source identity, non-impersonation, and the constrained capability profile.
+// A minimum MOS this server lacks is not a fault of the package: it is a host
+// requirement (host-requirements.cjs), so the card can say so. Returns the requested-permission surface for owner
 // consent alongside any blocking errors.
-function validateExternalCandidate({ manifest, officialPackageIds = [], platformVersion, source }) {
+function validateExternalCandidate({ manifest, officialPackageIds = [], source }) {
   const errors = [
     ...validateSourceIdentity(source, { officialRepository: null }),
     ...validateExternalIdentity(manifest, source, { officialPackageIds }),
     ...validateConstrainedCapabilities(manifest, { trust: source?.trust }),
-    ...validatePlatformCompatibility(manifest, platformVersion),
   ];
   // Every candidate reaching this gate is external by construction, so the
   // permissions an owner is shown name the `ext-` addresses it will really serve.

@@ -115,27 +115,35 @@ function validateWidget(widget) {
   };
 }
 
-// What Homepage can draw: a dashboard-icons name, an mdi-/si-/sh- name, or an image by path or address.
+const TILE_TEXT_LIMIT = 160;
+
+// What Homepage can draw: an icon name, or an image by path or address.
 // Anything else, `mdi:link` for one, is a broken image and a failed request on every load.
 const ICON_PATTERN = /^(?:https?:\/\/\S+|\/\S+|[a-z0-9][a-z0-9._-]*)$/iu;
 
+// The icon is optional: Suite Manager leaves it out for a name it holds no picture of.
 function normalizeDashboardInput(input, homeService) {
   const allowed = homeService
-    ? ['description', 'group', 'host', 'icon', 'name', 'port', 'protocol', 'subdomain']
-    : ['description', 'group', 'icon', 'name', 'url', ...(input && typeof input === 'object' && Object.hasOwn(input, 'widget') ? ['widget'] : [])];
-  const keys = Object.keys(input && typeof input === 'object' ? input : {}).sort();
+    ? ['description', 'group', 'host', 'name', 'port', 'protocol', 'subdomain']
+    : ['description', 'group', 'name', 'url', ...(input && typeof input === 'object' && Object.hasOwn(input, 'widget') ? ['widget'] : [])];
+  const keys = Object.keys(input && typeof input === 'object' ? input : {}).filter((key) => key !== 'icon').sort();
   if (keys.join(',') !== allowed.sort().join(',')) {
     throw new HomepageConfigError('INVALID_GUIDED_REQUEST', 'Only the documented dashboard fields are accepted.');
   }
   const text = {};
-  for (const key of ['name', 'description', 'icon', 'group']) {
+  for (const key of ['name', 'description', 'group']) {
     text[key] = String(input[key] || '').trim();
-    if (!text[key] || text[key].length > 160 || /[\r\n]/u.test(text[key])) {
-      throw new HomepageConfigError('INVALID_GUIDED_FIELD', `${key} is required and must be plain text.`);
+    if (!text[key]) throw new HomepageConfigError('INVALID_GUIDED_FIELD', `${key} is required.`);
+    if (text[key].length > TILE_TEXT_LIMIT) {
+      throw new HomepageConfigError('INVALID_GUIDED_FIELD', `${key} can be at most ${TILE_TEXT_LIMIT} characters.`);
     }
+    if (/[\r\n]/u.test(text[key])) throw new HomepageConfigError('INVALID_GUIDED_FIELD', `${key} must fit on one line.`);
   }
-  if (!ICON_PATTERN.test(text.icon)) {
-    throw new HomepageConfigError('INVALID_GUIDED_FIELD', 'Use a Homepage icon name, such as firefox or mdi-link, or the web address of an image.');
+  if (input.icon !== undefined) {
+    text.icon = String(input.icon).trim();
+    if (text.icon.length > 160 || !ICON_PATTERN.test(text.icon)) {
+      throw new HomepageConfigError('INVALID_GUIDED_FIELD', 'Use an icon name, such as firefox, or the path or web address of an image.');
+    }
   }
   if (!homeService) {
     let url;
@@ -208,7 +216,7 @@ function addEntry(content, rawInput, { homeService = false, id = crypto.randomUU
     [input.name]: {
       description: input.description,
       href: homeService ? '#' : managed ? managedAppHref(id) : input.url,
-      icon: input.icon,
+      ...(input.icon === undefined ? {} : { icon: input.icon }),
       ...(input.widget === undefined ? {} : { widget: input.widget }),
       mos: {
         id,

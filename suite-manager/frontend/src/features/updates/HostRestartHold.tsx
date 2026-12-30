@@ -52,7 +52,7 @@ export function HostRestartHold({ asksForPassword }: { asksForPassword: boolean 
   }, [asksForPassword]);
 
   return <ScreenHold label="The server is restarting">
-    <HoldHead icon={<Spinner />} title="The server is restarting" />
+    <HoldHead icon={<Spinner reason="restart" />} title="The server is restarting" />
     <div className="suite-hold-copy">
       <strong>{serverWasGone ? 'Starting up again' : 'Shutting down'}</strong>
       <p>Every app is offline for a few minutes. {asksForPassword

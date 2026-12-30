@@ -10,7 +10,7 @@
 //   volumeMountpoint(name) -> path        createVolume(name, labels)
 //   removeVolume(name)                    listAppContainers({ runningOnly })
 //   stopContainer(name)  startContainer(name)  removeContainer(name)
-//   stopService(name)  startService(name)  reloadCaddy()
+//   stopService(name)  startService(name)  reloadCaddy()  endTerminalAccess()
 //   archiveTree(sourceDir, archivePath)   assertArchiveReadable(archivePath)
 //   copyTree(source, target, { excludeNames })  removeTree(target)
 //   availableBytes(dir) -> bytes|null     pathBytes(target) -> bytes|null
@@ -18,7 +18,7 @@
 //   snapshotSqlite(databasePath, targetPath)  writeFile(path, content)
 //   restoreStateOwnership()               sourceInfo() -> { branch, commit, repoDir, version }
 //
-// `packages` = { inventory(), validatePayloads(stagedRoot, apps) }
+// `packages` = { inventory(stagedRoot?), validatePayloads(stagedRoot, apps) }
 // `apps`     = { installedInstances() -> [{ enabled, instanceId, packageId }], reconcile(log, progress) -> [{ displayName, packageId }] not started }
 // `homepage` = { rebuild(log) }: re-renders Homepage's projection and routes from
 //   the restored config, on the address this machine is on.
@@ -425,6 +425,8 @@ class BackupAgentCore {
     const storedSnapshotIds = [];
     let repositoryStoredBytes = null;
     const stoppedContainers = await system.listAppContainers({ runningOnly: true });
+    // On the job, so the agent can start them again when a power cut kills this worker before its finally.
+    jobs.update(jobFile, (job) => { job.stoppedContainers = stoppedContainers; });
     try {
       jobs.stage(jobFile, 'Stopping app runtime for a consistent snapshot');
       for (const container of stoppedContainers) await system.stopContainer(container);
@@ -443,6 +445,8 @@ class BackupAgentCore {
       }
       const stateSnapshot = await this.engine.snapshotTree({ repository, sourceDir: stateStage, tags: { mosjob: started.id, mosrole: 'state' } });
       storedSnapshotIds.push(stateSnapshot.snapshotId);
+      // Read from what was stored: an app update landing between the first inventory and the copy changes it.
+      const storedApps = packages.inventory(stateStage);
 
       jobs.stage(jobFile, 'Storing app volumes');
       const storedVolumes = [];
@@ -482,7 +486,7 @@ class BackupAgentCore {
         },
         contents: {
           ambiguousVolumes: ambiguous,
-          apps: packageInventory,
+          apps: storedApps,
           stateRawBytes,
           stateSnapshot: { snapshotId: stateSnapshot.snapshotId, sourcePath: stateSnapshot.sourcePath },
           volumes: storedVolumes,
@@ -759,6 +763,8 @@ class BackupAgentCore {
       for (const container of await system.listAppContainers({ runningOnly: false })) await system.removeContainer(container);
       await system.stopService('mos-suite-manager.service');
       await system.stopService('mos-homepage.service');
+      // The grant names an assistant from the state this restore replaces.
+      await system.endTerminalAccess();
       runtimeStopped = true;
 
       this.advanceJournal('rescue');

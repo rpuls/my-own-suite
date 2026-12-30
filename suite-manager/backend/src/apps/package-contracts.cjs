@@ -38,6 +38,10 @@ const CATALOG_REFRESH_POLICY = Object.freeze({
   reuseWindowMs: 30 * 1000, // resolving the branch tip spends one of api.github.com's 60 unauthenticated calls/hour
 });
 
+function packageIconUrl(packageId) {
+  return `/suite-manager/api/apps/packages/${encodeURIComponent(packageId)}/icon`;
+}
+
 function stableJson(value) {
   if (Array.isArray(value)) return `[${value.map((item) => stableJson(item)).join(',')}]`;
   if (value && typeof value === 'object') {
@@ -623,7 +627,7 @@ const VOLUME_NAME_PATTERN = /^[a-z0-9][a-z0-9_-]{0,61}$/u;
 const FORBIDDEN_MANIFEST_KEYS = Object.freeze([
   'caddy', 'caddyfile', 'capAdd', 'capabilities', 'compose', 'devices', 'dockerSocket',
   'hostAgent', 'hooks', 'network', 'networkMode', 'privileged', 'rootScript', 'scripts',
-  'securityOpt', 'storage', 'systemd',
+  'securityOpt', 'systemd',
 ]);
 const FORBIDDEN_SERVICE_KEYS = Object.freeze([
   'capAdd', 'capabilities', 'cgroupParent', 'devices', 'deviceCgroupRules', 'deviceRequests',
@@ -771,6 +775,17 @@ function validateExternalIdentity(manifest, source, { officialPackageIds = [] } 
   return [...new Set(errors)];
 }
 
+// A folder is read unless the package says the app writes to it.
+function folderAccess(folder) {
+  return folder?.access === 'write' ? 'write' : 'read';
+}
+
+// What the owner is told about a folder: written when any service writes to it.
+function folderAccessAnywhere(folder) {
+  const mounts = [folder, ...(Array.isArray(folder?.additionalMounts) ? folder.additionalMounts : [])];
+  return mounts.some((mount) => folderAccess(mount) === 'write') ? 'write' : 'read';
+}
+
 // The security-relevant permission surface a package requests, as stable keys.
 // Used to show owners what they are granting before install and to detect
 // permission increases before an update.
@@ -791,7 +806,7 @@ function describeRequestedPermissions(manifest, { external = false } = {}) {
     }
   }
   for (const folder of Array.isArray(manifest?.storage?.folders) ? manifest.storage.folders : []) {
-    if (folder?.name) permissions.add(`folder:${folder.name}`);
+    if (folder?.name) permissions.add(`${folderAccessAnywhere(folder) === 'write' ? 'folder-write' : 'folder'}:${folder.name}`);
   }
   if (isPlainRecord(manifest?.integrations)) {
     for (const key of Object.keys(manifest.integrations)) permissions.add(`integration:${key}`);
@@ -800,6 +815,7 @@ function describeRequestedPermissions(manifest, { external = false } = {}) {
   if (isPlainRecord(manifest?.exports) && Object.values(manifest.exports).some((entry) => entry?.type === 'mcp-server')) {
     permissions.add('ai-tools');
   }
+  if (isPlainRecord(manifest?.assistant)) permissions.add('ai-assistant');
   return [...permissions].sort((left, right) => left.localeCompare(right, 'en'));
 }
 
@@ -839,7 +855,10 @@ module.exports = {
   diffRequestedPermissions,
   digestAppPackage,
   effectiveRouteHost,
+  folderAccess,
+  folderAccessAnywhere,
   hostHeldPackages,
+  packageIconUrl,
   namespacedPackageId,
   parseNamespacedPackageId,
   reviewOutbound,

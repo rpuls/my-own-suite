@@ -8,7 +8,7 @@ import { runOnLab } from '../support/lab-shell.mjs';
 import { openSuiteManager } from '../support/navigation.mjs';
 import { installedPackages } from '../support/packages.mjs';
 import { capturePageShot } from '../support/screenshots.mjs';
-import { renameInSettings } from './drive.mjs';
+import { attachAnotherLabDrive, isLabDrive, renameInSettings } from './drive.mjs';
 import { followAddress } from './owner.mjs';
 
 const { BACKUPS_DIR, STORAGE_MOUNT_ROOT } = createRequire(import.meta.url)('../../../shared/storage-contract.cjs');
@@ -82,16 +82,22 @@ async function storageEntries(page) {
   return (await apiJson(page, STORAGE)).storage || [];
 }
 
-// The lab's backup drive: the one this server's backups are already on, else
-// any ready drive that keeps no app's files.
+// The lab's backup drive: the lab drive this server's backups are already on, else
+// the spare image, added for it, which no app keeps files on.
 async function backupDrive(ctx) {
   const { page } = ctx;
+  const labDrives = async () => new Map((await storageEntries(page)).filter(isLabDrive).map((item) => [item.id, item.label]));
+  if (![...(await labDrives()).values()].includes('LABSPARE')) await attachAnotherLabDrive(ctx);
+  let spare = null;
+  await expect.poll(async () => Boolean(spare = (await storageEntries(page)).find((item) => isLabDrive(item) && item.label === 'LABSPARE')), { message: 'the lab\'s spare drive should be listed', timeout: 60000 }).toBe(true);
+  if (spare.state !== 'ready') await runOnLab(ctx.env.labShell, `systemctl start mos-storage-attach@${spare.id}.service`);
+  const pick = async () => {
+    const lab = await labDrives();
+    const drives = ((await apiJson(page, STATUS)).places || []).filter((item) => item.kind === 'disk' && item.state === 'ready' && !item.holdsAppFiles && lab.has(item.id));
+    return drives.find((item) => item.ownArchive) || drives.find((item) => lab.get(item.id) === 'LABSPARE') || null;
+  };
   let found = null;
-  await expect.poll(async () => {
-    const drives = ((await apiJson(page, STATUS)).places || []).filter((item) => item.kind === 'disk' && item.state === 'ready' && !item.holdsAppFiles);
-    found = drives.find((item) => item.ownArchive) || drives[0] || null;
-    return Boolean(found);
-  }, { message: `A ready drive that keeps no app's files is needed (${(await storageEntries(page)).map((item) => `${item.name}: ${item.state}`).join('; ') || 'none listed'})`, timeout: 60000 }).toBe(true);
+  await expect.poll(async () => Boolean(found = await pick()), { message: `The lab's spare drive should be ready for backups (${(await storageEntries(page)).map((item) => `${item.name}: ${item.state}`).join('; ') || 'none listed'})`, timeout: 60000 }).toBe(true);
   return found;
 }
 
@@ -353,12 +359,14 @@ export async function takeover(ctx) {
   }
 }
 
-// A connected drive no app uses and holding none of this server's backups, apart from the one given.
+// A connected lab drive no app uses and holding none of this server's backups, apart from the one given.
 async function spareDrive(ctx, except) {
   const { page } = ctx;
-  const spare = (await storageEntries(page)).find((entry) => entry.kind === 'drive' && entry.connected && entry.capabilities.holdsBackups && !entry.apps.length && !entry.backups?.ours && entry.id !== except);
-  const listed = (await storageEntries(page)).map((item) => `${item.name}: ${item.state}${item.apps.length ? ', apps' : ''}${item.backups?.ours ? ', backups' : ''}`).join('; ');
-  expect(spare, `A connected drive no app or backup uses is needed (${listed || 'none listed'})`).toBeTruthy();
+  const pick = async () => (await storageEntries(page)).find((entry) => isLabDrive(entry) && entry.connected && entry.capabilities.holdsBackups && !entry.apps.length && !entry.backups?.ours && entry.id !== except) || null;
+  let spare = await pick();
+  if (!spare) await attachAnotherLabDrive(ctx);
+  const listed = async () => (await storageEntries(page)).map((item) => `${item.name}: ${item.state}${item.apps.length ? ', apps' : ''}${item.backups?.ours ? ', backups' : ''}`).join('; ');
+  await expect.poll(async () => Boolean(spare = await pick()), { message: `A connected lab drive no app or backup uses is needed (${await listed() || 'none listed'})`, timeout: 60000 }).toBe(true);
   return spare;
 }
 

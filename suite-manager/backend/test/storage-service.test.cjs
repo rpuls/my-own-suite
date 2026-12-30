@@ -44,10 +44,10 @@ test('one list holds the system drive, every drive and every bucket, each with w
     ['object:0123456789ab', 'bucket', 'ready'],
   ]);
   const [system, films, linux, drawer, bucket] = storage;
-  assert.deepEqual(system.capabilities, { browsable: false, checkable: false, ejectable: false, forgettable: false, holdsAppFolders: false, holdsBackups: false, renamable: false, writable: false });
+  assert.deepEqual(system.capabilities, { browsable: false, ejectable: false, forgettable: false, holdsAppFolders: false, holdsBackups: false, needsNewPassword: false, needsReopen: false, needsWindowsCheck: false, renamable: false, writable: false });
   assert.equal(system.encrypted, true);
   assert.deepEqual([system.sizeBytes, system.diskSizeBytes, system.systemUsage], [450e9, 500e9, { appsBytes: 200e9, systemBytes: 14e9 }]);
-  assert.deepEqual([films.capabilities.holdsAppFolders, films.capabilities.ejectable, films.capabilities.checkable], [true, true, false]);
+  assert.deepEqual([films.capabilities.holdsAppFolders, films.capabilities.ejectable, films.capabilities.needsWindowsCheck], [true, true, false]);
   assert.deepEqual([linux.capabilities.holdsAppFolders, linux.capabilities.holdsBackups], [false, true]);
   assert.deepEqual([bucket.capabilities.holdsAppFolders, bucket.capabilities.holdsBackups], [false, true]);
   assert.deepEqual([bucket.backups.primary, bucket.backups.ours, bucket.backups.storedBytes, bucket.backups.lastBackupAt], [true, true, 140e9, '2026-10-18T03:00:00.000Z']);
@@ -88,7 +88,7 @@ test('formatting the install stick is a job on the stick, and only while it is s
   const storage = service({ calls, driveJobs: new DriveJobs({ perform: (id, action) => storage.driveAction(id, action) }) });
   await assert.rejects(storage.driveAction('stick:/dev/sdb', 'format'), /no longer plugged in/u);
 
-  const job = storage.driveJobs.begin('stick:/dev/sdd', { action: 'format' });
+  const job = await storage.driveJobs.begin('stick:/dev/sdd', { action: 'format' });
   assert.deepEqual(job.steps.map((step) => [step.id, step.status]), [['format', 'running']]);
   assert.equal((await storage.inventory()).installerSticks[0].job.status, 'running');
   await storage.driveJobs.lastRun;
@@ -147,11 +147,28 @@ test('a shared folder is listed as a drive that can hold everything, and can be 
   const share = { ...FILMS, apps: [], devicePath: null, fileSystem: 'cifs', id: 'share-0123456789ab', kind: 'share', name: 'NAS backups', share: { address: '\\\\nas\\backups', folder: '', server: 'nas', share: 'backups', username: 'mos' }, transport: 'network' };
   const listing = (drive) => new StorageService({ appAgent: { storageInventory: async () => ({ buckets: [], drives: [drive], installerSticks: [], system: null }) }, backupAgent: { status: async () => null } }).inventory();
   const [, open] = (await listing(share)).storage;
-  assert.deepEqual([open.kind, open.share.server, open.capabilities.holdsAppFolders, open.capabilities.holdsBackups, open.capabilities.ejectable, open.capabilities.checkable, open.capabilities.forgettable], ['share', 'nas', true, true, true, false, false]);
+  assert.deepEqual([open.kind, open.share.server, open.capabilities.holdsAppFolders, open.capabilities.holdsBackups, open.capabilities.ejectable, open.capabilities.needsWindowsCheck, open.capabilities.forgettable], ['share', 'nas', true, true, true, false, false]);
   const [, closed] = (await listing({ ...share, mountPath: null, state: 'ejected' })).storage;
   assert.equal(closed.capabilities.forgettable, true);
   const [, used] = (await listing({ ...share, apps: ['jellyfin'], mountPath: null, state: 'unreachable' })).storage;
   assert.equal(used.capabilities.forgettable, false);
+});
+
+test('a shared folder whose NAS refused its saved password asks for the new one', async () => {
+  const share = { ...FILMS, apps: ['jellyfin'], devicePath: null, fileSystem: 'cifs', id: 'share-0123456789ab', kind: 'share', mountPath: null, name: 'NAS films', share: { address: '\\\\nas\\films', folder: '', server: 'nas', share: 'films', username: 'mos' }, transport: 'network' };
+  const listing = (drive) => new StorageService({ appAgent: { storageInventory: async () => ({ buckets: [], drives: [drive], installerSticks: [], system: null }) }, backupAgent: { status: async () => null } }).inventory();
+  const [, refused] = (await listing({ ...share, signInRefused: true, state: 'failed' })).storage;
+  assert.deepEqual([refused.signInRefused, refused.capabilities.needsNewPassword], [true, true]);
+  const [, away] = (await listing({ ...share, state: 'unreachable' })).storage;
+  assert.deepEqual([away.signInRefused, away.capabilities.needsNewPassword], [false, false]);
+});
+
+test('a drive still on an older MOS mount offers Reopen while it is open', async () => {
+  const listing = (drive) => new StorageService({ appAgent: { storageInventory: async () => ({ buckets: [], drives: [drive], installerSticks: [], system: null }) }, backupAgent: { status: async () => null } }).inventory();
+  const [, stale] = (await listing({ ...DRAWER, connected: true, mountPath: '/var/lib/mos/drives/x', outdated: true, state: 'ready' })).storage;
+  assert.equal(stale.capabilities.needsReopen, true);
+  const [, ejected] = (await listing({ ...DRAWER, connected: true, mountPath: null, outdated: true, state: 'ejected' })).storage;
+  assert.equal(ejected.capabilities.needsReopen, false);
 });
 
 test('forgetting the place backups default to clears that default rather than refusing', async () => {
