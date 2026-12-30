@@ -61,7 +61,7 @@ const CHECKS = [
     // The guard compares against the catalog installed boxes actually read, so
     // it needs origin/main. A shallow CI checkout does not have it; offline the
     // fetch just fails and whatever ref is already here is used instead.
-    prep: 'git fetch --depth=1 origin main',
+    prep: 'git fetch origin main',
     command: 'npm run apps:version:check -- --require-baseline',
   },
   {
@@ -71,7 +71,7 @@ const CHECKS = [
     // Reads the catalog at every release tag and at origin/main, so the tags
     // must be here. A shallow CI checkout has none; offline the fetch fails and
     // whatever tags are already present are used.
-    prep: "git fetch --depth=1 origin main 'refs/tags/v*:refs/tags/v*'",
+    prep: "git fetch origin main 'refs/tags/v*:refs/tags/v*'",
     command: 'node scripts/published-packages-check.cjs',
   },
   {
@@ -81,7 +81,7 @@ const CHECKS = [
     // The first run on a machine builds the previous release's state with that
     // release's own code and installs its dependencies; later runs reuse
     // .cache/release-state. Needs the release tags, as published-packages does.
-    prep: "git fetch --depth=1 origin 'refs/tags/v*:refs/tags/v*'",
+    prep: "git fetch origin 'refs/tags/v*:refs/tags/v*'",
     command: 'node scripts/release-state-check.cjs',
   },
   {
@@ -273,13 +273,19 @@ function stopTree(child) {
   }
 }
 
+// --depth on a full clone makes it shallow and cuts the history the release gate's upgrade proof walks.
+function prepCommand(prep) {
+  const shallow = spawnSync('git rev-parse --is-shallow-repository', { cwd: repoRoot, encoding: 'utf8', shell: true });
+  return shallow.stdout.trim() === 'true' ? prep.replace(/^git fetch /u, 'git fetch --depth=1 ') : prep;
+}
+
 async function runCheck(check) {
   const started = Date.now();
   let server = null;
   group(check.title);
   try {
     if (check.prep) {
-      spawnSync(check.prep, { cwd: repoRoot, shell: true, stdio: 'inherit' });
+      spawnSync(prepCommand(check.prep), { cwd: repoRoot, shell: true, stdio: 'inherit' });
     }
     if (check.servesSite) server = await startSite();
     const result = spawnSync(check.command, {
